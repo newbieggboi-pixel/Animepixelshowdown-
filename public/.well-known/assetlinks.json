@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.animepixelshowdown.twa",
+        "sha256_cert_fingerprints": ["ED:8B:B3:EE:B8:71:46:CB:D9:42:3B:23:5F:C9:99:CC:19:30:7D:0B:31:40:04:89:C6:15:4D:FE:E4:A5:80:7B"]
+      }
+    }]
