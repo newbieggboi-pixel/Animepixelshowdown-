@@ -19,7 +19,15 @@ import {
   Shield,
   ChevronRight,
   RefreshCw,
+  Maximize2,
+  Minimize2,
+  Wrench,
+  Code2,
+  BookOpen,
+  Archive,
+  Sparkles,
 } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   HEROES,
   HERO_LIST,
@@ -158,7 +166,19 @@ interface RaidVictoryLootState {
 
 const BOSS_ELEMENTS_ORDER: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
 
-export const PlayableGame: React.FC = () => {
+export interface PlayableGameProps {
+  onOpenRobloxCode?: () => void;
+  onOpenGuide?: () => void;
+  onExportZip?: () => void;
+  exportingZip?: boolean;
+}
+
+export const PlayableGame: React.FC<PlayableGameProps> = ({
+  onOpenRobloxCode,
+  onOpenGuide,
+  onExportZip,
+  exportingZip = false,
+}) => {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadSavedProfile());
   const [mode, setMode] = useState<GameMode>('Endless');
   const [raidElement, setRaidElement] = useState<ElementType>('Fire');
@@ -166,8 +186,20 @@ export const PlayableGame: React.FC = () => {
   const [isPaused, setIsPaused] = useState(false);
   const [activeTab, setActiveTab] = useState<GameTab>('Play');
   const [muted, setMuted] = useState(false);
+  const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
   const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('FireDragonFighter');
+  const [isLandscape, setIsLandscape] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(orientation: landscape)').matches
+      : true
+  );
+  const [isShortLandscape, setIsShortLandscape] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(orientation: landscape) and (max-height: 550px)').matches
+      : false
+  );
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const spriteUploadInputRef = useRef<HTMLInputElement | null>(null);
   const uiKitUploadInputRef = useRef<HTMLInputElement | null>(null);
   const itemSheetUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -248,6 +280,34 @@ export const PlayableGame: React.FC = () => {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
       unsub();
+    };
+  }, []);
+
+  // Track mobile/desktop landscape orientation, short-height landscape (<=550px), and fullscreen status
+  useEffect(() => {
+    const mqLandscape = window.matchMedia('(orientation: landscape)');
+    const mqShort = window.matchMedia('(orientation: landscape) and (max-height: 550px)');
+    const updateMedia = () => {
+      setIsLandscape(mqLandscape.matches);
+      setIsShortLandscape(mqShort.matches);
+    };
+    const updateFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    updateMedia();
+    updateFs();
+    mqLandscape.addEventListener('change', updateMedia);
+    mqShort.addEventListener('change', updateMedia);
+    window.addEventListener('resize', updateMedia);
+    document.addEventListener('fullscreenchange', updateFs);
+    document.addEventListener('webkitfullscreenchange', updateFs);
+    return () => {
+      mqLandscape.removeEventListener('change', updateMedia);
+      mqShort.removeEventListener('change', updateMedia);
+      window.removeEventListener('resize', updateMedia);
+      document.removeEventListener('fullscreenchange', updateFs);
+      document.removeEventListener('webkitfullscreenchange', updateFs);
     };
   }, []);
 
@@ -1169,33 +1229,315 @@ export const PlayableGame: React.FC = () => {
   const unequippedGearBadge = profile.gearInventory.filter((g) => !g.equippedHeroId).length;
   const raidEnrageTier = Math.floor(wave / 5);
 
+  const handleToggleFullscreenLandscape = async () => {
+    soundFX.playUiClick();
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      const el = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      const activeFs = doc.fullscreenElement || doc.webkitFullscreenElement;
+      if (!activeFs) {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
+        const orient = screen.orientation as
+          | (ScreenOrientation & { lock?: (orientation: string) => Promise<void> })
+          | undefined;
+        if (orient && typeof orient.lock === 'function') {
+          try {
+            await orient.lock('landscape');
+          } catch {
+            // Desktop browsers or iOS Safari may disallow programmatic orientation lock
+          }
+        }
+        showToast('เปิดโหมดเต็มจอแนวนอนแล้ว');
+      } else {
+        if (doc.exitFullscreen) {
+          await doc.exitFullscreen();
+        } else if (doc.webkitExitFullscreen) {
+          await doc.webkitExitFullscreen();
+        }
+        const orient = screen.orientation as
+          | (ScreenOrientation & { unlock?: () => void })
+          | undefined;
+        if (orient && typeof orient.unlock === 'function') {
+          try {
+            orient.unlock();
+          } catch {
+            // Ignore unlock errors
+          }
+        }
+        showToast('ออกจากโหมดเต็มจอแล้ว');
+      }
+    } catch {
+      showToast('ไม่สามารถเปิดเต็มจออัตโนมัติได้ กรุณาหมุนเครื่องเป็นแนวนอน');
+    }
+  };
+
   const sidebarItems: { key: GameTab; label: string; icon?: React.ReactNode; badge?: number }[] = [
-    { key: 'Play', label: 'เล่น', icon: <Swords className="h-5 w-5" /> },
-    { key: 'Heroes', label: 'ฮีโร่', icon: <Users className="h-5 w-5" /> },
-    { key: 'Bag', label: 'กระเป๋า', icon: <Briefcase className="h-5 w-5" />, badge: unequippedGearBadge },
-    { key: 'Summon', label: 'อัญเชิญ', badge: summonBadge },
-    { key: 'Modes', label: 'โหมดด่าน', icon: <Flag className="h-5 w-5" /> },
+    { key: 'Play', label: 'เล่น', icon: <Swords className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} /> },
+    { key: 'Heroes', label: 'ฮีโร่', icon: <Users className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} /> },
+    {
+      key: 'Bag',
+      label: 'กระเป๋า',
+      icon: <Briefcase className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} />,
+      badge: unequippedGearBadge,
+    },
+    ...(isLandscape ? [] : [{ key: 'Summon' as GameTab, label: 'อัญเชิญ', badge: summonBadge }]),
+    { key: 'Modes', label: 'โหมดด่าน', icon: <Flag className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} /> },
   ];
 
-  return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden bg-[#0B0E17] select-none">
-      {/* ==================== 1. MODERN DARK-OBSIDIAN & CHAMPAGNE-GOLD TOP HUD ==================== */}
-      <div className="z-20 flex flex-wrap items-center justify-between gap-2.5 border-b border-[#E6C786]/32 bg-gradient-to-b from-[#13182B] to-[#0B0E17] px-3 py-2 sm:px-4">
-        {/* Player Level & EXP Obsidian-Gold Card */}
-        <div className="ui-obsidian-pill flex items-center gap-2.5 rounded-lg px-3 py-1.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E6C786]/65 bg-[#191E35]">
-            <Crown className="h-4 w-4 text-[#E6C786]" />
+  const renderSquadCard = (slot: number, compactLandscapeCard: boolean) => {
+    const heroId = profile.equippedSquad[slot];
+    const owned = heroId ? profile.ownedHeroes[heroId] : null;
+    const def = heroId ? HEROES[heroId] : null;
+    const liveUnit = squadHud.find((h) => h.slotIndex === slot);
+
+    if (!owned || !def || !liveUnit) {
+      return (
+        <button
+          key={slot}
+          type="button"
+          onClick={() => {
+            soundFX.playModalOpen();
+            setActiveTab('Heroes');
+          }}
+          className={`ui-spring-btn flex min-h-0 items-center justify-center rounded-xl border border-dashed border-[#E6C786]/35 bg-[#0E1322] text-xs text-slate-400 hover:border-[#E6C786] hover:text-[#FFF2CC] ${
+            compactLandscapeCard ? 'h-full px-2 py-1 text-[11px]' : 'p-3'
+          }`}
+        >
+          + เพิ่มฮีโร่ช่องที่ {slot + 1}
+        </button>
+      );
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (liveUnit.hp / Math.max(1, liveUnit.maxHP)) * 100));
+    const enPct = Math.max(0, Math.min(100, liveUnit.energy));
+    const ultReady = enPct >= 100 && liveUnit.hp > 0;
+    const isUR = def.rarity === 'UR';
+    const rInfo = RARITY_INFO[def.rarity];
+    const elem = ELEMENT_INFO[def.element];
+
+    if (compactLandscapeCard) {
+      return (
+        <button
+          key={slot}
+          type="button"
+          onClick={() => {
+            if (ultReady) {
+              soundFX.playConfirmChime();
+              castUltimate(slot);
+            }
+          }}
+          className={`ui-spring-btn min-h-0 h-full w-full text-left ${
+            ultReady ? 'cursor-pointer' : 'cursor-default'
+          }`}
+        >
+          <div
+            className={`ui-chamfer-card h-full w-full ${
+              ultReady ? 'ui-chamfer-card-gold shadow-[0_0_16px_rgba(230,199,134,0.34)]' : ''
+            }`}
+          >
+            <div
+              className={`ui-chamfer-card-inner relative flex h-full items-center gap-2 px-2 py-1 ${
+                ultReady && isUR
+                  ? 'bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424]'
+                  : ''
+              }`}
+            >
+              <div className="shrink-0">
+                <HeroPortraitFrame
+                  heroId={def.id}
+                  size={isShortLandscape ? 34 : 42}
+                  facing="right"
+                  frameCol={SPRITE_COL.IDLE}
+                />
+              </div>
+
+              <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
+                {/* Row 1: Rarity + Non-clipping Hero Name + Level & Star */}
+                <div className="flex min-w-0 items-center justify-between gap-1">
+                  <div className="flex min-w-0 flex-1 items-center gap-1">
+                    <RarityBadge rarity={def.rarity} compact />
+                    <span
+                      className={`truncate font-display text-[11px] font-bold leading-tight sm:text-xs ${rInfo.textClass}`}
+                      title={def.nameThai}
+                    >
+                      {def.nameThai}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums whitespace-nowrap">
+                    <span className="font-semibold text-slate-200">Lv.{owned.level}</span>
+                    <span className="text-[#E6C786]">★{owned.stars}</span>
+                  </div>
+                </div>
+
+                {/* Row 2: Element + HP bar + Energy/Ult bar */}
+                {!isShortLandscape && (
+                  <div className="flex items-center justify-between gap-1 text-[10px] leading-none text-slate-400">
+                    <span className="truncate">
+                      {elem.nameThai}
+                      {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
+                    </span>
+                    <span className="shrink-0 font-mono text-[9px] text-slate-400 tabular-nums">
+                      /{owned.levelCap}
+                    </span>
+                  </div>
+                )}
+
+                <div className="h-1.5 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+
+                {ultReady ? (
+                  <div
+                    className={`flex h-3.5 items-center justify-center rounded-full border text-[9px] font-bold tracking-wide whitespace-nowrap ${
+                      isUR
+                        ? 'border-[#FFF2CC]/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
+                        : 'border-[#E6C786]/80 bg-gradient-to-r from-amber-700/90 to-amber-500/80 text-[#FFF2CC]'
+                    }`}
+                  >
+                    {isUR ? 'ULT พร้อมใช้!' : 'สกิลพร้อม!'}
+                  </div>
+                ) : (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
+                      }`}
+                      style={{ width: `${enPct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-display text-sm font-bold text-[#FFF2CC] whitespace-nowrap">
-                เลเวล {profile.level}
+        </button>
+      );
+    }
+
+    // Portrait stacked hero card (cleanly sized with zero name/level clipping)
+    return (
+      <button
+        key={slot}
+        type="button"
+        onClick={() => {
+          if (ultReady) {
+            soundFX.playConfirmChime();
+            castUltimate(slot);
+          }
+        }}
+        className={`ui-spring-btn text-left ${ultReady ? 'cursor-pointer' : 'cursor-default'}`}
+      >
+        <div
+          className={`ui-chamfer-card h-full w-full ${
+            ultReady ? 'ui-chamfer-card-gold shadow-[0_0_20px_rgba(230,199,134,0.36)]' : ''
+          }`}
+        >
+          <div
+            className={`ui-chamfer-card-inner relative flex h-full items-center gap-2 p-2 ${
+              ultReady && isUR
+                ? 'bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424]'
+                : ''
+            }`}
+          >
+            <div className="shrink-0">
+              <HeroPortraitFrame heroId={def.id} size={46} facing="right" frameCol={SPRITE_COL.IDLE} />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center justify-between gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1">
+                  <RoleDiamondBadge role={resolveHeroRoleKind(def)} size={18} />
+                  <RarityBadge rarity={def.rarity} compact />
+                  <span
+                    className={`truncate font-display text-xs font-bold sm:text-sm ${rInfo.textClass}`}
+                    title={def.nameThai}
+                  >
+                    {def.nameThai}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] text-[#E6C786] tabular-nums whitespace-nowrap">
+                  ★{owned.stars}
+                </span>
+              </div>
+              <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] text-slate-300">
+                <span className="truncate">
+                  {elem.nameThai} · Lv.{owned.level}/{owned.levelCap}
+                  {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
+                </span>
+              </div>
+
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
+                  style={{ width: `${hpPct}%` }}
+                />
+              </div>
+
+              {ultReady ? (
+                <UltimateReadyBar
+                  className="mt-1"
+                  isUR={isUR}
+                  label={isUR ? 'ULTIMATE READY' : rInfo.readyLabelThai}
+                />
+              ) : (
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
+                  <div
+                    className={`h-full transition-all duration-150 ${
+                      isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
+                    }`}
+                    style={{ width: `${enPct}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <div className="safe-landscape-pad relative flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] select-none portrait:h-full portrait:w-full">
+      {/* ==================== 1. COMPACT SINGLE-ROW TOP HUD ==================== */}
+      <div
+        className={`z-20 flex shrink-0 items-center justify-between gap-1.5 border-b border-[#E6C786]/30 bg-gradient-to-b from-[#13182B] to-[#09090b] px-2.5 ${
+          isLandscape
+            ? isShortLandscape
+              ? 'h-10 flex-nowrap overflow-x-auto no-scrollbar py-0.5'
+              : 'h-12 flex-nowrap overflow-x-auto no-scrollbar py-1 sm:px-3.5'
+            : 'flex-wrap py-2 sm:px-4'
+        }`}
+      >
+        {/* Level & EXP Bar */}
+        <div className="ui-obsidian-pill flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
+          <div
+            className={`flex shrink-0 items-center justify-center rounded-full border border-[#E6C786]/65 bg-[#191E35] ${
+              isShortLandscape ? 'h-6 w-6' : 'h-7 w-7'
+            }`}
+          >
+            <Crown className={isShortLandscape ? 'h-3.5 w-3.5 text-[#E6C786]' : 'h-4 w-4 text-[#E6C786]'} />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-display text-xs font-bold text-[#FFF2CC] whitespace-nowrap">
+                Lv.{profile.level}
               </span>
-              <span className="font-mono text-[11px] font-semibold text-slate-300 tabular-nums whitespace-nowrap">
+              <span className="hidden font-mono text-[10px] font-semibold text-slate-300 tabular-nums whitespace-nowrap md:inline">
                 {profile.exp}/{expNeeded}
               </span>
             </div>
-            <div className="mt-1 h-1.5 w-28 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#070910] sm:w-32">
+            <div className="mt-0.5 h-1.5 w-16 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#070910] sm:w-24">
               <div
                 className="h-full bg-gradient-to-r from-[#B08B45] via-[#E6C786] to-[#FFF2CC] transition-all duration-200"
                 style={{ width: `${expPct}%` }}
@@ -1204,84 +1546,91 @@ export const PlayableGame: React.FC = () => {
           </div>
         </div>
 
-        {/* Center Orbital WAVE Ring Gauge + Mode Status */}
+        {/* Center Wave Counter */}
         <div
-          className={`ui-obsidian-pill flex items-center gap-3 rounded-xl px-3.5 py-1 ${
-            isBossWave ? 'border-rose-400/75 shadow-[0_0_16px_rgba(244,63,94,0.28)]' : ''
+          className={`ui-obsidian-pill flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-0.5 ${
+            isBossWave ? 'border-rose-400/75 shadow-[0_0_12px_rgba(244,63,94,0.28)]' : ''
           }`}
         >
-          <WaveOrbitalGauge
-            wave={wave}
-            totalCycle={20}
-            isBossWave={isBossWave}
-            isRaidMode={isRaidMode}
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="font-display text-sm font-bold tracking-wide text-[#FFF2CC] tabular-nums whitespace-nowrap sm:text-base">
-                {isRaidMode ? `RAID WAVE ${wave}` : `WAVE ${wave}`}
-              </span>
-              <span className="hidden text-xs font-medium text-slate-300 sm:inline whitespace-nowrap">
-                {isRaidMode
-                  ? `· ${ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai}`
-                  : `· ${GAME_MODES[mode].nameThai}`}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] font-semibold tabular-nums whitespace-nowrap">
-              <AlertTriangle
-                className={`h-3.5 w-3.5 shrink-0 ${isBossWave ? 'text-rose-400' : 'text-[#E6C786]'}`}
-              />
-              <span className={isBossWave ? 'text-rose-300' : 'text-[#E6C786]'}>
-                {isRaidMode
-                  ? raidEnrageTier > 0
-                    ? `Enrage Lv.${raidEnrageTier} (+${raidEnrageTier * 10}% SPD)`
-                    : 'บอสเรดธาตุ 5 ธาตุ'
-                  : isBossWave
-                    ? 'คลื่นบอสปรากฏตัว!'
-                    : `บอสในอีก ${bossIn} คลื่น`}
-              </span>
-            </div>
+          {!isShortLandscape && (
+            <WaveOrbitalGauge
+              wave={wave}
+              totalCycle={20}
+              isBossWave={isBossWave}
+              isRaidMode={isRaidMode}
+            />
+          )}
+          <div className="flex items-center gap-2 whitespace-nowrap">
+            <span className="font-display text-xs font-bold tracking-wide text-[#FFF2CC] tabular-nums sm:text-sm">
+              {isRaidMode ? `RAID W.${wave}` : `WAVE ${wave}`}
+            </span>
+            <span className="text-[#E6C786]/35">·</span>
+            <span
+              className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
+                isBossWave ? 'text-rose-300' : 'text-[#E6C786]'
+              }`}
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              {isRaidMode
+                ? raidEnrageTier > 0
+                  ? `Enrage ${raidEnrageTier}`
+                  : ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai
+                : isBossWave
+                  ? 'คลื่นบอส!'
+                  : `บอสอีก ${bossIn}`}
+            </span>
           </div>
         </div>
 
-        {/* Right Currency Pills & Tactical Controls (Auto Toggle, Speed 2x/3x Pill, Pause, Sprite Sheet, + UI Kit) */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="ui-obsidian-pill flex items-center gap-3 rounded-full px-3.5 py-1.5 font-mono text-xs font-bold tabular-nums sm:text-sm">
-            <span className="flex items-center gap-1.5 text-sky-200 whitespace-nowrap">
-              <CurrencyKitIcon kind="gem" size={20} />
+        {/* Right: Gems / Gold + Compact Tactical Controls + Fullscreen Landscape + Dev/Assets */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {/* Currencies */}
+          <div className="ui-obsidian-pill flex shrink-0 items-center gap-2 rounded-full px-2.5 py-1 font-mono text-[11px] font-bold tabular-nums sm:gap-2.5 sm:text-xs">
+            <span className="flex items-center gap-1 text-sky-200 whitespace-nowrap">
+              <CurrencyKitIcon kind="gem" size={isShortLandscape ? 15 : 18} />
               {profile.gems.toLocaleString()}
             </span>
             <span className="text-[#E6C786]/35">|</span>
-            <span className="flex items-center gap-1.5 text-[#FFF2CC] whitespace-nowrap">
-              <CurrencyKitIcon kind="gold" size={20} />
+            <span className="flex items-center gap-1 text-[#FFF2CC] whitespace-nowrap">
+              <CurrencyKitIcon kind="gold" size={isShortLandscape ? 15 : 18} />
               {profile.gold.toLocaleString()}
             </span>
-            <span className="hidden text-[#E6C786]/35 md:inline">|</span>
+            <span className="hidden text-[#E6C786]/35 xl:inline">|</span>
             <span
-              className="hidden items-center gap-1.5 text-purple-200 whitespace-nowrap md:flex"
+              className="hidden items-center gap-1 text-purple-200 whitespace-nowrap xl:flex"
               title="เศษดาว (Star Fragments)"
             >
-              <CurrencyKitIcon kind="shard" size={19} />
+              <CurrencyKitIcon kind="shard" size={16} />
               {profile.starFragments.toLocaleString()}
             </span>
           </div>
 
+          {/* Pause / Play */}
           <button
             type="button"
             onClick={() => {
               soundFX.playUiClick();
               setIsPaused((p) => !p);
             }}
-            className={`ui-spring-btn flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-bold whitespace-nowrap shrink-0 ${
+            title={isPaused ? 'เล่นต่อ' : 'หยุดชั่วคราว'}
+            aria-label={isPaused ? 'เล่นต่อ' : 'หยุดชั่วคราว'}
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
               isPaused
                 ? 'border-[#E6C786] bg-[#E6C786]/20 text-[#FFF2CC]'
                 : 'ui-obsidian-pill text-slate-200'
             }`}
           >
-            {isPaused ? <Play className="h-3.5 w-3.5 text-[#E6C786]" /> : <Pause className="h-3.5 w-3.5 text-[#E6C786]" />}
-            {isPaused ? 'เล่นต่อ' : 'หยุด'}
+            {isPaused ? (
+              <Play className="h-3.5 w-3.5 text-[#E6C786]" />
+            ) : (
+              <Pause className="h-3.5 w-3.5 text-[#E6C786]" />
+            )}
+            <span className="hidden lg:inline">{isPaused ? 'เล่นต่อ' : 'หยุด'}</span>
           </button>
 
+          {/* Speed 1x / 2x / 3x */}
           <button
             type="button"
             onClick={() => {
@@ -1294,13 +1643,16 @@ export const PlayableGame: React.FC = () => {
                 },
               }));
             }}
-            className="ui-spring-btn ui-obsidian-pill flex h-9 items-center gap-1 rounded-full px-3 font-mono text-xs font-bold text-[#FFF2CC] whitespace-nowrap shrink-0 tabular-nums"
+            title="เปลี่ยนความเร็วการต่อสู้"
+            className={`ui-spring-btn ui-obsidian-pill flex items-center gap-1 rounded-full px-2 font-mono text-[11px] font-bold text-[#FFF2CC] whitespace-nowrap shrink-0 tabular-nums ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            }`}
           >
-            <span>Speed {profile.settings.speed}x</span>
-            <FastForward className="h-3.5 w-3.5 text-[#E6C786]" />
+            <span>{profile.settings.speed}x</span>
+            <FastForward className="h-3 w-3 text-[#E6C786]" />
           </button>
 
-          {/* Auto Toggle Switch styled like UI Kit Section 3 */}
+          {/* Auto Toggle */}
           <button
             type="button"
             onClick={() => {
@@ -1310,7 +1662,10 @@ export const PlayableGame: React.FC = () => {
                 settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
               }));
             }}
-            className={`ui-spring-btn flex h-9 items-center gap-2 rounded-full border px-3 text-xs font-bold whitespace-nowrap shrink-0 ${
+            title="เปิด/ปิดระบบต่อสู้อัตโนมัติ"
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
               profile.settings.autoBattle
                 ? 'border-[#E6C786]/80 bg-[#181D33] text-[#FFF2CC]'
                 : 'border-slate-700 bg-[#0F1322] text-slate-400'
@@ -1318,111 +1673,237 @@ export const PlayableGame: React.FC = () => {
           >
             <Bot className="h-3.5 w-3.5 text-[#E6C786]" />
             <span>Auto</span>
-            <span
-              className={`relative inline-flex h-4 w-7 items-center rounded-full border transition-colors ${
-                profile.settings.autoBattle
-                  ? 'border-[#FFF2CC] bg-[#E6C786]/35'
-                  : 'border-slate-600 bg-slate-900'
-              }`}
-            >
-              <span
-                className={`h-3 w-3 rounded-full transition-transform ${
-                  profile.settings.autoBattle
-                    ? 'translate-x-3.5 bg-[#FFF2CC] shadow-[0_0_8px_#E6C786]'
-                    : 'translate-x-0.5 bg-slate-500'
-                }`}
-              />
-            </span>
           </button>
 
+          {/* Fullscreen Landscape Lock Button */}
+          <button
+            type="button"
+            onClick={handleToggleFullscreenLandscape}
+            title="เต็มจอแนวนอน"
+            aria-label="เต็มจอแนวนอน"
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              isFullscreen
+                ? 'border-emerald-400/75 bg-emerald-600/25 text-emerald-100'
+                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            }`}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5 text-emerald-300" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5 text-[#E6C786]" />
+            )}
+            <span className="hidden xl:inline">{isFullscreen ? 'ออกเต็มจอ' : 'เต็มจอแนวนอน'}</span>
+          </button>
+
+          {/* Collapsible Dev / Assets Drawer Trigger */}
           <button
             type="button"
             onClick={() => {
               soundFX.playUiClick();
-              setSpritePanelOpen((open) => !open);
+              setDevDrawerOpen(true);
             }}
-            className={`ui-spring-btn flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-bold whitespace-nowrap shrink-0 ${
-              spritePanelOpen || spriteSnap.isCustomUpload
+            title="เครื่องมือ Dev / Assets และโค้ด Roblox"
+            aria-label="เปิดเมนู Dev / Assets"
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              devDrawerOpen || spriteSnap.isCustomUpload || uiKitSnap.isCustomUpload || itemSheetSnap.isCustom
                 ? 'ui-gold-bevel text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-slate-200'
+                : 'ui-obsidian-pill text-slate-200 hover:border-[#E6C786]'
             }`}
-            title="อัปโหลด Master Sprite Sheet และปรับตำแหน่งตัดเฟรมแบบเรียลไทม์"
           >
-            <Upload className="h-3.5 w-3.5 text-[#E6C786]" />
-            + Sprite Sheet
+            <Wrench className="h-3.5 w-3.5 text-[#E6C786]" />
+            <span className="hidden md:inline">Dev / Assets</span>
           </button>
-
-          {/* Direct + UI Kit Upload Button right next to + Sprite Sheet */}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                soundFX.playUiClick();
-                uiKitUploadInputRef.current?.click();
-              }}
-              className={`ui-spring-btn flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-bold whitespace-nowrap shrink-0 ${
-                uiKitSnap.isCustomUpload
-                  ? 'ui-gold-bevel text-[#FFF2CC]'
-                  : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
-              }`}
-              title="อัปโหลดภาพ Fantasy RPG UI Asset Kit PNG เพื่อตัดชิ้นส่วน UI ใหม่ทันที"
-            >
-              <Upload className="h-3.5 w-3.5 text-[#E6C786]" />
-              + UI Kit
-            </button>
-            {uiKitSnap.isCustomUpload && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playUiClick();
-                  uiKitTextureManager.resetToDefault();
-                  showToast('คืนค่าภาพ Fantasy RPG UI Asset Kit หลักแล้ว');
-                }}
-                aria-label="คืนค่า UI Kit เริ่มต้น"
-                title="คืนค่า UI Kit เริ่มต้น"
-                className="ui-spring-btn ui-obsidian-pill flex h-9 w-9 items-center justify-center rounded-full text-[#E6C786]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Direct + Item Sheet Upload Button right next to + UI Kit */}
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                soundFX.playUiClick();
-                itemSheetUploadInputRef.current?.click();
-              }}
-              className={`ui-spring-btn flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-bold whitespace-nowrap shrink-0 ${
-                itemSheetSnap.isCustom
-                  ? 'ui-gold-bevel text-[#FFF2CC]'
-                  : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
-              }`}
-              title="อัปโหลดภาพ Fantasy RPG Item Icon Collection PNG เพื่อตัดไอคอนอาวุธ เกราะ เครื่องประดับ และกล่องสมบัติใหม่"
-            >
-              <Upload className="h-3.5 w-3.5 text-[#E6C786]" />
-              + Item Sheet
-            </button>
-            {itemSheetSnap.isCustom && (
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playUiClick();
-                  itemSheetRegistry.resetToDefault();
-                  showToast('คืนค่าภาพ Fantasy RPG Item Icon Collection หลักแล้ว');
-                }}
-                aria-label="คืนค่า Item Sheet เริ่มต้น"
-                title="คืนค่า Item Sheet เริ่มต้น"
-                className="ui-spring-btn ui-obsidian-pill flex h-9 w-9 items-center justify-center rounded-full text-[#E6C786]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
         </div>
       </div>
+
+      {/* Collapsible Dev / Assets Drawer Modal */}
+      {devDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-xs"
+          onClick={() => setDevDrawerOpen(false)}
+        >
+          <div
+            className="flex h-full w-80 max-w-[92vw] flex-col overflow-y-auto border-l border-[#E6C786]/45 bg-[#0F1426] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-700/80 pb-3">
+              <div className="flex items-center gap-2">
+                <Wrench className="h-4 w-4 text-[#E6C786]" />
+                <h2 className="font-display text-sm font-bold text-[#FFF2CC]">
+                  Dev / Assets & เครื่องมือ
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDevDrawerOpen(false)}
+                aria-label="ปิดหน้าต่าง Dev / Assets"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-700 bg-[#192038] text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 space-y-2.5">
+              <div className="text-[11px] font-semibold text-slate-400">
+                ปรับแต่งภาพ Sprite & Asset Sheets
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setDevDrawerOpen(false);
+                  setSpritePanelOpen(true);
+                }}
+                className="flex w-full items-center justify-between rounded-lg border border-purple-400/50 bg-purple-600/20 px-3 py-2 text-xs font-bold text-purple-100 hover:bg-purple-600/30"
+              >
+                <span className="flex items-center gap-2">
+                  <Upload className="h-3.5 w-3.5 text-[#E6C786]" />
+                  + Sprite Sheet (15×5 & บอสธาตุ)
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+              </button>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    uiKitUploadInputRef.current?.click();
+                  }}
+                  className="flex flex-1 items-center gap-2 rounded-lg border border-slate-700 bg-[#171E35] px-3 py-2 text-xs font-bold text-[#FFF2CC] hover:border-[#E6C786]"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#E6C786]" />
+                  + UI Kit
+                </button>
+                {uiKitSnap.isCustomUpload && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      uiKitTextureManager.resetToDefault();
+                      showToast('คืนค่าภาพ UI Asset Kit หลักแล้ว');
+                    }}
+                    aria-label="คืนค่า UI Kit เริ่มต้น"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#171E35] text-[#E6C786]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    itemSheetUploadInputRef.current?.click();
+                  }}
+                  className="flex flex-1 items-center gap-2 rounded-lg border border-slate-700 bg-[#171E35] px-3 py-2 text-xs font-bold text-[#FFF2CC] hover:border-[#E6C786]"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#E6C786]" />
+                  + Item Sheet
+                </button>
+                {itemSheetSnap.isCustom && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      itemSheetRegistry.resetToDefault();
+                      showToast('คืนค่าภาพ Item Icon Sheet หลักแล้ว');
+                    }}
+                    aria-label="คืนค่า Item Sheet เริ่มต้น"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#171E35] text-[#E6C786]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="border-t border-slate-800 pt-3 text-[11px] font-semibold text-slate-400">
+                Roblox Studio & ส่งออกโปรเจกต์
+              </div>
+
+              {onOpenRobloxCode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    setDevDrawerOpen(false);
+                    onOpenRobloxCode();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-700 bg-[#171E35] px-3 py-2 text-xs font-bold text-slate-100 hover:border-purple-400"
+                >
+                  <span className="flex items-center gap-2">
+                    <Code2 className="h-3.5 w-3.5 text-purple-300" />
+                    โค้ด Roblox Luau
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                </button>
+              )}
+
+              {onOpenGuide && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    setDevDrawerOpen(false);
+                    onOpenGuide();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-700 bg-[#171E35] px-3 py-2 text-xs font-bold text-slate-100 hover:border-purple-400"
+                >
+                  <span className="flex items-center gap-2">
+                    <BookOpen className="h-3.5 w-3.5 text-sky-300" />
+                    คู่มือติดตั้ง
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                </button>
+              )}
+
+              {onExportZip && (
+                <button
+                  type="button"
+                  disabled={exportingZip}
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    onExportZip();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-purple-600 px-3 py-2 text-xs font-bold text-white hover:bg-purple-500 disabled:opacity-60"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  {exportingZip ? 'กำลังบีบอัด Rojo ZIP...' : 'ดาวน์โหลด Rojo ZIP'}
+                </button>
+              )}
+
+              <div className="border-t border-slate-800 pt-3 space-y-2">
+                <div className="text-[11px] font-semibold text-slate-400">
+                  หน้าจอเต็มจอ & ติดตั้งแอป Android / PWA
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDevDrawerOpen(false);
+                    handleToggleFullscreenLandscape();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#E6C786]/50 bg-[#182038] px-3 py-2 text-xs font-bold text-[#FFF2CC] hover:border-[#E6C786]"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="h-3.5 w-3.5 text-emerald-300" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5 text-[#E6C786]" />
+                  )}
+                  <span>{isFullscreen ? 'ออกจากโหมดเต็มจอ' : 'เปิดเต็มจอแนวนอน'}</span>
+                </button>
+                <PWAInstallButton />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Hidden File Picker for Master Sprite Sheet PNG */}
       <input
@@ -1762,14 +2243,22 @@ export const PlayableGame: React.FC = () => {
         </div>
       )}
 
-      {/* ==================== 2. MIDDLE: LEFT SIDEBAR + 2D BATTLEFIELD ==================== */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <aside className="z-20 flex w-20 flex-col items-center justify-between border-r border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#0B0E17] py-3 sm:w-24">
-          <div className="flex flex-col items-center gap-2">
+      {/* ==================== 2. MIDDLE: 3-COLUMN LANDSCAPE (LEFT NAV + CENTER ARENA + RIGHT SQUAD) / PORTRAIT STACK ==================== */}
+      <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
+        <aside
+          className={`z-20 flex shrink-0 flex-col items-center justify-between border-r border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#09090b] ${
+            isLandscape
+              ? isShortLandscape
+                ? 'w-14 py-1.5'
+                : 'w-16 py-2.5 sm:w-[72px]'
+              : 'w-20 py-3 sm:w-24'
+          }`}
+        >
+          <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1' : 'gap-2'}`}>
             {sidebarItems.map((item) => {
               const active = activeTab === item.key;
 
-              // Section 3: Direct-sliced Cosmic 4-Point Star Emblem for the Summon sidebar button
+              // Portrait mode Summon sidebar emblem
               if (item.key === 'Summon') {
                 return (
                   <div key={item.key} className="relative">
@@ -1802,7 +2291,13 @@ export const PlayableGame: React.FC = () => {
                     }
                     setActiveTab(item.key);
                   }}
-                  className="ui-spring-btn relative h-15 w-16 sm:w-18"
+                  className={`ui-spring-btn relative ${
+                    isLandscape
+                      ? isShortLandscape
+                        ? 'h-11 w-11'
+                        : 'h-13 w-13 sm:w-14'
+                      : 'h-15 w-16 sm:w-18'
+                  }`}
                 >
                   <div
                     className={`ui-chamfer-card h-full w-full ${
@@ -1810,7 +2305,9 @@ export const PlayableGame: React.FC = () => {
                     }`}
                   >
                     <div
-                      className={`ui-chamfer-card-inner flex h-full w-full flex-col items-center justify-center gap-1 text-xs font-bold ${
+                      className={`ui-chamfer-card-inner flex h-full w-full flex-col items-center justify-center gap-0.5 font-bold ${
+                        isShortLandscape ? 'text-[10px]' : 'text-[11px] sm:text-xs'
+                      } ${
                         active
                           ? 'bg-gradient-to-b from-[#3A2D1C] to-[#1A1624] text-[#FFF2CC]'
                           : 'text-slate-300 hover:text-[#FFF2CC]'
@@ -1819,11 +2316,11 @@ export const PlayableGame: React.FC = () => {
                       <span className={active ? 'text-[#FFF2CC]' : 'text-[#E6C786]/85'}>
                         {item.icon}
                       </span>
-                      <span className="whitespace-nowrap">{item.label}</span>
+                      <span className="whitespace-nowrap leading-none">{item.label}</span>
                     </div>
                   </div>
                   {item.badge !== undefined && item.badge > 0 && (
-                    <span className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 flex h-5 min-w-5 items-center justify-center rounded-full border border-[#FFF2CC]/60 bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums">
+                    <span className="pointer-events-none absolute -top-1 -right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border border-[#FFF2CC]/60 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
                       {item.badge > 99 ? '99+' : item.badge}
                     </span>
                   )}
@@ -1832,29 +2329,35 @@ export const PlayableGame: React.FC = () => {
             })}
           </div>
 
-          {/* Dedicated Speaker Mute / Unmute Toggle right on the Left Icon Bar (UI Kit Section 3) */}
+          {/* Dedicated Speaker Mute / Unmute Toggle */}
           <button
             type="button"
             onClick={() => soundFX.toggleMute()}
             aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
             title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
-            className="ui-spring-btn h-11 w-16 sm:w-18"
+            className={`ui-spring-btn ${
+              isLandscape
+                ? isShortLandscape
+                  ? 'h-9 w-11'
+                  : 'h-10 w-13 sm:w-14'
+                : 'h-11 w-16 sm:w-18'
+            }`}
           >
             <div className="ui-chamfer-card h-full w-full">
               <div
-                className={`ui-chamfer-card-inner flex h-full w-full flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
+                className={`ui-chamfer-card-inner flex h-full w-full flex-col items-center justify-center gap-0.5 text-[9px] font-bold ${
                   muted ? 'bg-rose-950/70 text-rose-200' : 'text-[#E6C786]'
                 }`}
               >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                <span>{muted ? 'ปิดเสียง' : 'เสียงเปิด'}</span>
+                {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                {!isShortLandscape && <span>{muted ? 'ปิดเสียง' : 'เสียง'}</span>}
               </div>
             </div>
           </button>
         </aside>
 
         {/* Center 2D Parallax Battlefield + 60 FPS Collision-Synced Canvas */}
-        <main className="relative flex-1 overflow-hidden bg-[#0E1324]">
+        <main className="relative h-full min-w-0 flex-1 overflow-hidden bg-[#0E1324]">
           {/* Scrolling Parallax Background */}
           <div
             className="pixelated pointer-events-none absolute inset-0 bg-repeat-x bg-cover opacity-90 transition-opacity duration-500"
@@ -2231,130 +2734,63 @@ export const PlayableGame: React.FC = () => {
             onResetSave={handleResetSave}
           />
         </main>
+
+        {/* Right Compact Sidebar (Landscape Mode ONLY): 4 Active Hero Cards + Summon Button below */}
+        {isLandscape && (
+          <aside
+            className={`z-20 flex h-full shrink-0 flex-col justify-between gap-1.5 overflow-hidden border-l border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#09090b] p-2 ${
+              isShortLandscape ? 'w-64' : 'w-64 lg:w-72'
+            }`}
+          >
+            <div className="grid min-h-0 flex-1 grid-rows-4 gap-1.5">
+              {[0, 1, 2, 3].map((slot) => renderSquadCard(slot, true))}
+            </div>
+
+            {/* Compact High-Impact Summon Button below the 4 Hero Cards */}
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playConfirmChime();
+                setActiveTab('Summon');
+              }}
+              className={`ui-spring-btn ui-gold-sheen relative flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#E6C786]/80 bg-gradient-to-r from-[#2D1A47] via-[#4C2476] to-[#2B1842] px-3 shadow-[0_0_18px_rgba(168,85,247,0.32)] ${
+                isShortLandscape ? 'h-9' : 'h-11'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 font-display text-xs font-bold text-[#FFF2CC] whitespace-nowrap sm:text-sm">
+                <Sparkles className="h-4 w-4 shrink-0 text-[#E6C786]" />
+                อัญเชิญฮีโร่
+              </span>
+              <span className="flex items-center gap-1 font-mono text-[11px] font-bold text-sky-200 tabular-nums whitespace-nowrap">
+                <CurrencyKitIcon kind="gem" size={16} />
+                {profile.gems.toLocaleString()}
+              </span>
+              {summonBadge > 0 && (
+                <span className="pointer-events-none absolute -top-1.5 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border border-[#FFF2CC]/75 bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums shadow">
+                  {summonBadge > 99 ? '99+' : summonBadge}
+                </span>
+              )}
+            </button>
+          </aside>
+        )}
       </div>
 
-      {/* ==================== 3. BOTTOM SQUAD BAR + COSMIC STAR SUMMON BUTTON ==================== */}
-      <div className="z-20 flex items-stretch gap-3 border-t border-[#E6C786]/30 bg-gradient-to-t from-[#090C14] to-[#111626] px-4 py-2.5">
-        <div className="grid flex-1 grid-cols-2 gap-2.5 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((slot) => {
-            const heroId = profile.equippedSquad[slot];
-            const owned = heroId ? profile.ownedHeroes[heroId] : null;
-            const def = heroId ? HEROES[heroId] : null;
-            const liveUnit = squadHud.find((h) => h.slotIndex === slot);
+      {/* ==================== 3. PORTRAIT BOTTOM SQUAD BAR + COSMIC STAR SUMMON BUTTON ==================== */}
+      {!isLandscape && (
+        <div className="z-20 flex shrink-0 items-stretch gap-3 border-t border-[#E6C786]/30 bg-gradient-to-t from-[#09090b] to-[#111626] px-3 py-2 sm:px-4 sm:py-2.5">
+          <div className="grid flex-1 grid-cols-2 gap-2 lg:grid-cols-4">
+            {[0, 1, 2, 3].map((slot) => renderSquadCard(slot, false))}
+          </div>
 
-            if (!owned || !def || !liveUnit) {
-              return (
-                <button
-                  key={slot}
-                  type="button"
-                  onClick={() => {
-                    soundFX.playModalOpen();
-                    setActiveTab('Heroes');
-                  }}
-                  className="ui-spring-btn flex items-center justify-center rounded-xl border border-dashed border-[#E6C786]/35 bg-[#0E1322] p-3 text-xs text-slate-400 hover:border-[#E6C786] hover:text-[#FFF2CC]"
-                >
-                  + เพิ่มฮีโร่ช่องที่ {slot + 1}
-                </button>
-              );
-            }
-
-            const hpPct = Math.max(0, Math.min(100, (liveUnit.hp / Math.max(1, liveUnit.maxHP)) * 100));
-            const enPct = Math.max(0, Math.min(100, liveUnit.energy));
-            const ultReady = enPct >= 100 && liveUnit.hp > 0;
-            const isUR = def.rarity === 'UR';
-            const rInfo = RARITY_INFO[def.rarity];
-            const elem = ELEMENT_INFO[def.element];
-
-            return (
-              <button
-                key={slot}
-                type="button"
-                onClick={() => {
-                  if (ultReady) {
-                    soundFX.playConfirmChime();
-                    castUltimate(slot);
-                  }
-                }}
-                className={`ui-spring-btn text-left ${ultReady ? 'cursor-pointer' : 'cursor-default'}`}
-              >
-                <div
-                  className={`ui-chamfer-card h-full w-full ${
-                    ultReady
-                      ? 'ui-chamfer-card-gold shadow-[0_0_20px_rgba(230,199,134,0.36)]'
-                      : ''
-                  }`}
-                >
-                  <div
-                    className={`ui-chamfer-card-inner relative flex h-full items-center gap-2.5 p-2.5 ${
-                      ultReady && isUR
-                        ? 'bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424]'
-                        : ''
-                    }`}
-                  >
-                    <HeroPortraitFrame heroId={def.id} size={52} facing="right" frameCol={SPRITE_COL.IDLE} />
-
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <RoleDiamondBadge role={resolveHeroRoleKind(def)} size={20} />
-                          <RarityBadge rarity={def.rarity} compact />
-                          <span className={`truncate font-display text-sm font-bold ${rInfo.textClass}`}>
-                            {def.nameThai}
-                          </span>
-                        </div>
-                        <span className="shrink-0 font-mono text-[10px] text-[#E6C786] tabular-nums">
-                          ★{owned.stars}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] text-slate-400">
-                        <span className="truncate">
-                          {elem.nameThai} Lv.{owned.level}/{owned.levelCap}
-                          {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
-                        </span>
-                      </div>
-
-                      {/* Sleek Obsidian-Gold HP Bar */}
-                      <div className="mt-1 h-2 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
-                        <div
-                          className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
-                          style={{ width: `${hpPct}%` }}
-                        />
-                      </div>
-
-                      {/* Pointed Hexagonal ULTIMATE READY Bar (Section 4) when full, else Energy Gauge */}
-                      {ultReady ? (
-                        <UltimateReadyBar
-                          className="mt-1"
-                          isUR={isUR}
-                          label={isUR ? 'ULTIMATE READY' : rInfo.readyLabelThai}
-                        />
-                      ) : (
-                        <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
-                          <div
-                            className={`h-full transition-all duration-150 ${
-                              isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
-                            }`}
-                            style={{ width: `${enPct}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+          <CosmicSummonButton
+            gems={profile.gems}
+            onClick={() => {
+              soundFX.playConfirmChime();
+              setActiveTab('Summon');
+            }}
+          />
         </div>
-
-        {/* Cosmic Star SUMMON Button with Opposing Rotating Rings & Twinkling Sparkles */}
-        <CosmicSummonButton
-          gems={profile.gems}
-          onClick={() => {
-            soundFX.playConfirmChime();
-            setActiveTab('Summon');
-          }}
-        />
-      </div>
+      )}
     </div>
   );
 };

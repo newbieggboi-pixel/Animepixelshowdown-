@@ -3,6 +3,7 @@ import { Archive } from 'lucide-react';
 import { PlayableGame } from './components/PlayableGame';
 import { LuauExplorer } from './components/LuauExplorer';
 import { SetupGuide } from './components/SetupGuide';
+import { OfflineIndicator } from './components/PWAInstallButton';
 import { downloadRojoZip } from './luau';
 
 type WorkspaceView = 'arena' | 'code' | 'guide';
@@ -21,16 +22,20 @@ export default function App() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0E17] text-slate-100">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-8 border-b border-slate-800 bg-[#0F1322] px-5">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] text-slate-100">
+      {/* Top Studio Bar: Hidden in landscape arena mode so the battle fills 100dvh; accessible via Dev / Assets drawer */}
+      <header
+        className={`z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-800 bg-[#0F1322] px-4 sm:h-14 sm:gap-8 sm:px-5 ${
+          view === 'arena' ? 'landscape:hidden' : ''
+        }`}
+      >
         {/* Zone 1: Single-line Brand Wordmark */}
-        <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+        <span className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-lg">
           ตำนานพิกเซลจันทราทมิฬ
         </span>
 
         {/* Zone 2: Clean Single-line Navigation Links */}
-        <nav className="flex items-center gap-6 text-sm font-medium">
+        <nav className="flex items-center gap-4 overflow-x-auto no-scrollbar text-xs font-medium sm:gap-6 sm:text-sm">
           <button
             type="button"
             onClick={() => setView('arena')}
@@ -72,20 +77,30 @@ export default function App() {
             type="button"
             disabled={exporting}
             onClick={handleExportZip}
-            className="flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-purple-500 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-purple-500 whitespace-nowrap shrink-0 sm:px-4 sm:py-2"
           >
             <Archive className="h-3.5 w-3.5" />
-            {exporting ? 'กำลังบีบอัด...' : 'ดาวน์โหลด Rojo ZIP'}
+            <span className="hidden sm:inline">{exporting ? 'กำลังบีบอัด...' : 'ดาวน์โหลด Rojo ZIP'}</span>
+            <span className="sm:hidden">{exporting ? '...' : 'ZIP'}</span>
           </button>
         </div>
       </header>
 
       {/* Main Workspace */}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {view === 'arena' && <PlayableGame />}
+        {view === 'arena' && (
+          <PlayableGame
+            onOpenRobloxCode={() => setView('code')}
+            onOpenGuide={() => setView('guide')}
+            onExportZip={handleExportZip}
+            exportingZip={exporting}
+          />
+        )}
         {view === 'code' && <LuauExplorer />}
         {view === 'guide' && <SetupGuide />}
       </div>
+
+      <OfflineIndicator />
     </div>
   );
 }
