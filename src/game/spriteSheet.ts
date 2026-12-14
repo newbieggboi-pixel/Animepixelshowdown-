@@ -18,7 +18,48 @@ export const ROBLOX_MASTER_SHEET_ASSET_ID = 'rbxassetid://76534252804516';
 
 export const REF_SHEET_WIDTH = 768;
 export const REF_SHEET_HEIGHT = 1024;
-export const TOTAL_HERO_ROWS = 15;
+export const MASTER_HERO_ROWS = 15;
+export const TOTAL_HERO_ROWS = 16;
+
+export type StandaloneAnimState = 'idle' | 'run' | 'attack' | 'skill' | 'hit';
+
+export interface StandaloneAnimSpec {
+  row: number;
+  frames: number;
+  fps: number;
+  bodyAnchor: number;
+}
+
+export interface StandaloneHeroSheetConfig {
+  heroId: string;
+  spriteRow: number;
+  imageUrl: string;
+  frameWidth: number;
+  frameHeight: number;
+  cols: number;
+  rows: number;
+  animations: Record<StandaloneAnimState, StandaloneAnimSpec>;
+}
+
+// Standalone per-hero multi-row transparent pixel art sprite sheets (5 standard rows: Idle, Run, Attack, Skill/Ult, Hit/Death)
+export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> = {
+  15: {
+    heroId: 'CurseKingSukuna',
+    spriteRow: 15,
+    imageUrl: '/assets/aistudio/sukuna_pixel_spritesheet.png',
+    frameWidth: 128,
+    frameHeight: 128,
+    cols: 4,
+    rows: 5,
+    animations: {
+      idle: { row: 0, frames: 4, fps: 6, bodyAnchor: 0.5 },
+      run: { row: 1, frames: 4, fps: 10, bodyAnchor: 0.5 },
+      attack: { row: 2, frames: 4, fps: 10, bodyAnchor: 0.38 },
+      skill: { row: 3, frames: 4, fps: 8, bodyAnchor: 0.38 },
+      hit: { row: 4, frames: 4, fps: 7, bodyAnchor: 0.5 },
+    },
+  },
+};
 
 export interface SpriteGridConfig {
   startX: number;         // Reference 768px scale
@@ -101,6 +142,19 @@ export interface SpriteSheetSnapshot {
   version: number;
 }
 
+export interface DrawFrameOptions {
+  whiteFlash?: boolean;
+  silhouette?: boolean;
+  enemyShadowTint?: boolean;
+  zoomPortrait?: boolean;
+  centerCrop?: boolean;
+  maxWidth?: number;
+  animTimeSec?: number;
+  animProgress?: number; // 0..1 progress within active state (WINDUP / STRIKE / FOLLOW_THROUGH)
+  isUltimate?: boolean;
+  isDead?: boolean;
+}
+
 class SpriteSheetManager {
   private image: HTMLImageElement | null = null;
   private loaded = false;
@@ -110,10 +164,29 @@ class SpriteSheetManager {
   private version = 1;
   private listeners = new Set<() => void>();
   private scratchCanvas: HTMLCanvasElement | null = null;
+  private standaloneImages = new Map<number, { image: HTMLImageElement; loaded: boolean }>();
 
   constructor() {
     if (typeof window !== 'undefined') {
       this.loadImage(DEFAULT_MASTER_SHEET_URL, false);
+      this.preloadStandaloneSheets();
+    }
+  }
+
+  private preloadStandaloneSheets() {
+    for (const cfg of Object.values(STANDALONE_HERO_SHEETS)) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const entry = { image: img, loaded: false };
+      this.standaloneImages.set(cfg.spriteRow, entry);
+      img.onload = () => {
+        entry.loaded = true;
+        this.emit();
+      };
+      img.onerror = () => {
+        entry.loaded = false;
+      };
+      img.src = cfg.imageUrl;
     }
   }
 
@@ -203,7 +276,7 @@ class SpriteSheetManager {
     }
   }
 
-  // Compute exact pixel source rectangle on the loaded 15x5 image using percentage coordinates
+  // Compute exact pixel source rectangle on the loaded 15x5 Master Sheet
   getSourceRect(
     row: number,
     col: SpriteFrameCol
@@ -219,7 +292,7 @@ class SpriteSheetManager {
     const nh = this.image.naturalHeight;
     if (nw <= 0 || nh <= 0) return null;
 
-    const clampedRow = Math.max(0, Math.min(TOTAL_HERO_ROWS - 1, Math.floor(row)));
+    const clampedRow = Math.max(0, Math.min(MASTER_HERO_ROWS - 1, Math.floor(row)));
     const startYPct = this.grid.startY / REF_SHEET_HEIGHT;
     const cellHPct = this.grid.cellHeight / REF_SHEET_HEIGHT;
     const sh = Math.max(1, cellHPct * nh);
@@ -242,6 +315,80 @@ class SpriteSheetManager {
     return { sx, sy, sw, sh, bodyAnchor: 0.5 };
   }
 
+  // Resolve exact frame on a standalone 5-row hero sprite sheet (Idle / Run / Attack / Skill / Hit-Death)
+  private getStandaloneSource(
+    row: number,
+    col: SpriteFrameCol,
+    options?: DrawFrameOptions
+  ): {
+    image: HTMLImageElement;
+    sx: number;
+    sy: number;
+    sw: number;
+    sh: number;
+    bodyAnchor: number;
+  } | null {
+    const cfg = STANDALONE_HERO_SHEETS[row];
+    if (!cfg) return null;
+    const entry = this.standaloneImages.get(row);
+    if (!entry || !entry.loaded) return null;
+    const nw = entry.image.naturalWidth;
+    const nh = entry.image.naturalHeight;
+    if (nw <= 0 || nh <= 0) return null;
+
+    const cellW = nw / cfg.cols;
+    const cellH = nh / cfg.rows;
+    const t = options?.animTimeSec ?? 0;
+    const progress = Math.max(0, Math.min(0.999, options?.animProgress ?? 0.5));
+
+    let animKey: StandaloneAnimState = 'idle';
+    let frameIdx = 0;
+
+    if (options?.isDead) {
+      animKey = 'hit';
+      frameIdx = cfg.animations.hit.frames - 1;
+    } else if (options?.whiteFlash && col === SPRITE_COL.IDLE) {
+      animKey = 'hit';
+      frameIdx = Math.floor(t * cfg.animations.hit.fps) % 2;
+    } else if (col === SPRITE_COL.DASH) {
+      animKey = 'run';
+      frameIdx = Math.floor(t * cfg.animations.run.fps) % cfg.animations.run.frames;
+    } else if (col === SPRITE_COL.WINDUP) {
+      animKey = options?.isUltimate ? 'skill' : 'attack';
+      frameIdx = 0;
+    } else if (col === SPRITE_COL.STRIKE) {
+      animKey = options?.isUltimate ? 'skill' : 'attack';
+      const spec = cfg.animations[animKey];
+      // Cycle smoothly across active strike frames (1..N-1) during STRIKE, or iconic mid-slash frame when static
+      frameIdx =
+        options?.animProgress !== undefined
+          ? Math.min(spec.frames - 1, 1 + Math.floor(progress * Math.max(1, spec.frames - 1)))
+          : Math.min(spec.frames - 1, 2);
+    } else if (col === SPRITE_COL.FOLLOW_THROUGH) {
+      animKey = options?.isUltimate ? 'skill' : 'attack';
+      frameIdx = cfg.animations[animKey].frames - 1;
+    } else {
+      animKey = 'idle';
+      frameIdx =
+        options?.animTimeSec !== undefined
+          ? Math.floor(t * cfg.animations.idle.fps) % cfg.animations.idle.frames
+          : 0;
+    }
+
+    const spec = cfg.animations[animKey];
+    const safeRow = Math.max(0, Math.min(cfg.rows - 1, spec.row));
+    const safeCol = Math.max(0, Math.min(cfg.cols - 1, frameIdx));
+
+    return {
+      image: entry.image,
+      sx: safeCol * cellW,
+      sy: safeRow * cellH,
+      sw: cellW,
+      sh: cellH,
+      bodyAnchor: spec.bodyAnchor,
+    };
+  }
+
   private getScratchCanvas(w: number, h: number): HTMLCanvasElement {
     if (!this.scratchCanvas) {
       this.scratchCanvas = document.createElement('canvas');
@@ -255,9 +402,9 @@ class SpriteSheetManager {
     return this.scratchCanvas;
   }
 
-  // Draw a sliced frame from the 15x5 Master Sprite Sheet onto any 2D Canvas context
-  // with ctx.imageSmoothingEnabled = false, body-anchored alignment (zero jump on wide STRIKE/DASH frames),
-  // enemy horizontal flip, and exact alpha-masked solid #FFFFFF HIT flash!
+  // Draw a sliced frame from either a Standalone 5-Row Hero Sheet or the 15x5 Master Sprite Sheet
+  // onto any 2D Canvas context with ctx.imageSmoothingEnabled = false, body-anchored alignment,
+  // horizontal flip, and exact alpha-masked solid #FFFFFF HIT flash or silhouette!
   drawFrame(
     ctx: CanvasRenderingContext2D,
     row: number,
@@ -266,26 +413,43 @@ class SpriteSheetManager {
     centerY: number,
     drawHeight: number,
     facing: SpriteFacing = 'right',
-    options?: {
-      whiteFlash?: boolean;
-      silhouette?: boolean;
-      enemyShadowTint?: boolean;
-      zoomPortrait?: boolean;
-      centerCrop?: boolean;
-      maxWidth?: number;
-    }
+    options?: DrawFrameOptions
   ): boolean {
-    if (!this.image || !this.loaded) return false;
-    const rect = this.getSourceRect(row, col);
-    if (!rect) return false;
+    let sourceImg: HTMLImageElement | null = null;
+    let sx = 0;
+    let sy = 0;
+    let sw = 0;
+    let sh = 0;
+    let bodyAnchor = 0.5;
+    let isStandalone = false;
 
-    const { sx, sy, sw, sh, bodyAnchor } = rect;
+    const standalone = this.getStandaloneSource(row, col, options);
+    if (standalone) {
+      sourceImg = standalone.image;
+      sx = standalone.sx;
+      sy = standalone.sy;
+      sw = standalone.sw;
+      sh = standalone.sh;
+      bodyAnchor = standalone.bodyAnchor;
+      isStandalone = true;
+    } else {
+      if (!this.image || !this.loaded) return false;
+      const rect = this.getSourceRect(row, col);
+      if (!rect) return false;
+      sourceImg = this.image;
+      sx = rect.sx;
+      sy = rect.sy;
+      sw = rect.sw;
+      sh = rect.sh;
+      bodyAnchor = rect.bodyAnchor;
+    }
+
     const aspect = sw / sh;
-    const zoom = options?.zoomPortrait ? 1.16 : 1.0;
+    const zoom = options?.zoomPortrait ? (isStandalone ? 1.06 : 1.16) : 1.0;
     let dh = Math.round(drawHeight * zoom);
     let dw = Math.round(dh * aspect);
 
-    // Clamp width for square portraits / preview thumbnails so wide Col 2/Col 4 frames never overflow
+    // Clamp width for square portraits / preview thumbnails so wide frames never overflow
     if (options?.maxWidth && dw > options.maxWidth) {
       const ratio = options.maxWidth / dw;
       dw = Math.max(1, Math.round(dw * ratio));
@@ -310,7 +474,7 @@ class SpriteSheetManager {
         sCtx.imageSmoothingEnabled = false;
         sCtx.clearRect(0, 0, scratch.width, scratch.height);
         sCtx.globalCompositeOperation = 'source-over';
-        sCtx.drawImage(this.image, sx, sy, sw, sh, 0, 0, dw, dh);
+        sCtx.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, dw, dh);
         sCtx.globalCompositeOperation = 'source-in';
         sCtx.fillStyle = options.whiteFlash ? '#FFFFFF' : '#000000';
         sCtx.fillRect(0, 0, dw, dh);
@@ -324,17 +488,17 @@ class SpriteSheetManager {
         sCtx.imageSmoothingEnabled = false;
         sCtx.clearRect(0, 0, scratch.width, scratch.height);
         sCtx.globalCompositeOperation = 'source-over';
-        sCtx.drawImage(this.image, sx, sy, sw, sh, 0, 0, dw, dh);
+        sCtx.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, dw, dh);
         sCtx.globalCompositeOperation = 'source-atop';
         sCtx.fillStyle = 'rgba(139, 28, 72, 0.22)';
         sCtx.fillRect(0, 0, dw, dh);
         sCtx.globalCompositeOperation = 'source-over';
         ctx.drawImage(scratch, 0, 0, dw, dh, dx, dy, dw, dh);
       } else {
-        ctx.drawImage(this.image, sx, sy, sw, sh, dx, dy, dw, dh);
+        ctx.drawImage(sourceImg, sx, sy, sw, sh, dx, dy, dw, dh);
       }
     } else {
-      ctx.drawImage(this.image, sx, sy, sw, sh, dx, dy, dw, dh);
+      ctx.drawImage(sourceImg, sx, sy, sw, sh, dx, dy, dw, dh);
     }
 
     ctx.restore();

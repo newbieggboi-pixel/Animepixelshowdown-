@@ -726,6 +726,7 @@ const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void
   sr_water_swordsman: buildWaterSwordsman,
   ur_golden_warrior: buildGoldenWarrior,
   ssr_curse_king: buildCurseKing,
+  CurseKingSukuna: buildCurseKing,
   ur_sun_captain: buildSunCaptain,
   ssr_crescent_reaper: buildCrescentReaper,
   sr_three_sword_master: buildThreeSwordMaster,

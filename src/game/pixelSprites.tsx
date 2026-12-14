@@ -18,6 +18,7 @@ interface MasterSheetCanvasProps {
   silhouette?: boolean;
   enemyShadowTint?: boolean;
   zoomPortrait?: boolean;
+  isUltimate?: boolean;
   filter: string;
   label: string;
   className?: string;
@@ -34,6 +35,7 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
     silhouette = false,
     enemyShadowTint = false,
     zoomPortrait = false,
+    isUltimate = false,
     filter,
     label,
     className = '',
@@ -69,6 +71,7 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
           silhouette,
           enemyShadowTint,
           zoomPortrait,
+          isUltimate,
           centerCrop: true,
           maxWidth: canvas.width * 0.96,
         }
@@ -82,6 +85,7 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
       silhouette,
       enemyShadowTint,
       zoomPortrait,
+      isUltimate,
       sheetSnap.version,
     ]);
 
@@ -113,10 +117,11 @@ interface PixelHeroSpriteProps {
   silhouette?: boolean;
   silhouetteGlowColor?: string;
   zoomPortrait?: boolean;
+  isUltimate?: boolean;
   className?: string;
 }
 
-// Renders real hero sprites directly from the 15x5 Master Sprite Sheet (Rows 0-14, Cols 0-4)
+// Renders real hero sprites from the Master Sprite Sheet (Rows 0-14) or Standalone 5-Row Hero Sheets (Row 15+)
 export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
   ({
     heroId,
@@ -128,6 +133,7 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
     silhouette = false,
     silhouetteGlowColor,
     zoomPortrait = false,
+    isUltimate = false,
     className = '',
   }) => {
     const hero = HEROES[heroId] ?? HEROES.FireDragonFighter;
@@ -157,6 +163,7 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
         whiteFlash={hitFlash}
         silhouette={silhouette}
         zoomPortrait={zoomPortrait}
+        isUltimate={isUltimate}
         filter={filterStyle}
         label={hero.nameThai}
         className={className}

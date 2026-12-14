@@ -672,6 +672,106 @@ function drawMassiveUltimateVfx(
     ctx.beginPath();
     ctx.arc(ox, oy, 26 * scale, 0, Math.PI * 2);
     ctx.stroke();
+  } else if (ult.vfxType === 'MalevolentShrineSlash') {
+    // ==================== 6. SUKUNA: MALEVOLENT SHRINE WORLD SLASH + DIVINE FLAME (FUGA) ====================
+    // Crimson Domain Expansion radial pulse over the enemy side
+    const domainR = (76 + extendT * 52) * scale;
+    const domainGrad = ctx.createRadialGradient(
+      enemyCenterX,
+      enemyCenterY,
+      4 * scale,
+      enemyCenterX,
+      enemyCenterY,
+      domainR
+    );
+    domainGrad.addColorStop(0, `rgba(251, 146, 60, ${(0.55 * fadeAlpha).toFixed(3)})`);
+    domainGrad.addColorStop(0.45, `rgba(225, 29, 72, ${(0.42 * fadeAlpha).toFixed(3)})`);
+    domainGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = domainGrad;
+    ctx.beginPath();
+    ctx.arc(enemyCenterX, enemyCenterY, domainR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Looming crimson Malevolent Shrine Torii gate silhouette behind enemies
+    const toriiW = 86 * scale;
+    const toriiH = 56 * scale;
+    const toriiTopY = enemyCenterY - toriiH * 0.72;
+    ctx.save();
+    ctx.strokeStyle = `rgba(225, 29, 72, ${(0.72 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#E11D48';
+    ctx.shadowBlur = 16 * scale;
+    ctx.lineWidth = Math.max(3, 4.2 * scale);
+    ctx.beginPath();
+    ctx.moveTo(enemyCenterX - toriiW * 0.56, toriiTopY);
+    ctx.quadraticCurveTo(enemyCenterX, toriiTopY + 7 * scale, enemyCenterX + toriiW * 0.56, toriiTopY);
+    ctx.moveTo(enemyCenterX - toriiW * 0.44, toriiTopY + 11 * scale);
+    ctx.lineTo(enemyCenterX + toriiW * 0.44, toriiTopY + 11 * scale);
+    ctx.moveTo(enemyCenterX - toriiW * 0.34, toriiTopY + 4 * scale);
+    ctx.lineTo(enemyCenterX - toriiW * 0.38, enemyCenterY + 34 * scale);
+    ctx.moveTo(enemyCenterX + toriiW * 0.34, toriiTopY + 4 * scale);
+    ctx.lineTo(enemyCenterX + toriiW * 0.38, enemyCenterY + 34 * scale);
+    ctx.stroke();
+    ctx.restore();
+
+    // Sweeping Divine Flame (Fuga) fire wave rushing from Sukuna to the enemy formation
+    const flameEndX = ox + (rightEdgeX - ox) * extendT;
+    const flameH = 26 * scale * (isFollowThrough ? fadeAlpha : 1);
+    const flameGrad = ctx.createLinearGradient(0, oy - flameH, 0, oy + flameH);
+    flameGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    flameGrad.addColorStop(0.25, '#E11D48bb');
+    flameGrad.addColorStop(0.5, '#FB923Cee');
+    flameGrad.addColorStop(0.75, '#E11D48bb');
+    flameGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = flameGrad;
+    ctx.fillRect(ox, oy - flameH, Math.max(0, flameEndX - ox), flameH * 2);
+
+    // Relentless Dismantle & Cleave crimson-white X-slash lattice tearing through every enemy
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const slashRadius = (24 + ((ult.age * 12 + i * 0.37) % 1) * 18) * scale;
+      for (let s = 0; s < 3; s++) {
+        const ang = (s * Math.PI) / 3 + ult.age * 4.5 + i * 1.1;
+        const dx = Math.cos(ang) * slashRadius;
+        const dy = Math.sin(ang) * slashRadius;
+
+        ctx.strokeStyle = '#E11D48';
+        ctx.shadowColor = '#F43F5E';
+        ctx.shadowBlur = 14 * scale;
+        ctx.lineWidth = Math.max(3, 5.2 * scale * fadeAlpha);
+        ctx.beginPath();
+        ctx.moveTo(tgt.x - dx, tgt.y - dy);
+        ctx.lineTo(tgt.x + dx, tgt.y + dy);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFF1F2';
+        ctx.lineWidth = Math.max(1.5, 2.0 * scale * fadeAlpha);
+        ctx.beginPath();
+        ctx.moveTo(tgt.x - dx * 0.9, tgt.y - dy * 0.9);
+        ctx.lineTo(tgt.x + dx * 0.9, tgt.y + dy * 0.9);
+        ctx.stroke();
+      }
+    }
+
+    // World-Cutting Diagonal Crimson-Gold Cleave across the entire enemy half
+    ctx.strokeStyle = '#FB923C';
+    ctx.shadowColor = '#F97316';
+    ctx.shadowBlur = 18 * scale;
+    ctx.lineWidth = Math.max(4, 6.5 * scale * fadeAlpha);
+    ctx.beginPath();
+    ctx.moveTo(enemyCenterX - 88 * scale, enemyCenterY - 54 * scale);
+    ctx.lineTo(enemyCenterX + 92 * scale, enemyCenterY + 50 * scale);
+    ctx.moveTo(enemyCenterX - 82 * scale, enemyCenterY + 52 * scale);
+    ctx.lineTo(enemyCenterX + 86 * scale, enemyCenterY - 48 * scale);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(2, 2.6 * scale * fadeAlpha);
+    ctx.beginPath();
+    ctx.moveTo(enemyCenterX - 82 * scale, enemyCenterY - 50 * scale);
+    ctx.lineTo(enemyCenterX + 86 * scale, enemyCenterY + 46 * scale);
+    ctx.moveTo(enemyCenterX - 76 * scale, enemyCenterY + 48 * scale);
+    ctx.lineTo(enemyCenterX + 80 * scale, enemyCenterY - 44 * scale);
+    ctx.stroke();
   } else {
     // ==================== 5. SASUKE: MASSIVE CHIDORI SPEAR / KIRIN AZURE LIGHTNING BEAM ====================
     const beamEndX = ox + (rightEdgeX - ox) * extendT;
@@ -1263,7 +1363,11 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
                 gx,
                 gy,
                 ghostH,
-                ghost.facing
+                ghost.facing,
+                {
+                  animTimeSec: ghost.age * 3,
+                  isUltimate: ghost.isUltimate,
+                }
               );
             }
             dCtx.restore();
@@ -1380,6 +1484,10 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
                 });
               }
             } else {
+              const animProgress =
+                unit.stateDuration > 0
+                  ? Math.max(0, Math.min(1, 1 - unit.stateTimer / unit.stateDuration))
+                  : 0;
               spriteSheetManager.drawFrame(
                 dCtx,
                 unit.spriteRow,
@@ -1391,6 +1499,10 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
                 {
                   whiteFlash: unit.hitFlashTimer > 0, // Crisp solid #FFFFFF flash on HIT
                   enemyShadowTint: unit.isEnemy,
+                  animTimeSec: unit.idlePhase,
+                  animProgress,
+                  isUltimate: unit.isUltimateStrike || unit.castKind === 'SKILL',
+                  isDead,
                 }
               );
             }

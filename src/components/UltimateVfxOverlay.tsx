@@ -160,6 +160,7 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({ scene })
                 facing="right"
                 frameCol={SPRITE_COL.STRIKE}
                 zoomPortrait
+                isUltimate
                 className="scale-110"
               />
             </div>

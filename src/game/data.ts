@@ -21,7 +21,8 @@ export type UltimateVfxType =
   | 'HollowPurpleSphere'
   | 'RedHawkFlameBurst'
   | 'EmeraldDragonTornado'
-  | 'RengokuFlameDragon';
+  | 'RengokuFlameDragon'
+  | 'MalevolentShrineSlash';
 
 import type { ItemSheetSliceKey } from './itemSheetTexture';
 
@@ -181,6 +182,7 @@ export const RARITY_ORDER: Record<RarityType, number> = {
 };
 
 export const LIMITED_UR_HERO_IDS: string[] = [
+  'CurseKingSukuna',
   'ShadowMonarch',
   'SlimeMonarch',
   'BlindfoldedSorcerer',
@@ -1432,6 +1434,33 @@ export const HEROES: Record<string, HeroDefinition> = {
     accentHex: '#F97316',
     secondaryHex: '#FDE047',
   },
+
+  // Row 15: CurseKingSukuna (UR | Fire | Melee | Standalone 4x5 Sprite Sheet | True Ultimate 5.5x AoE + 25% DEF Ignore)
+  CurseKingSukuna: {
+    id: 'CurseKingSukuna',
+    spriteRow: 15,
+    nameThai: 'ราชันย์คำสาป (สึคุนะ)',
+    titleThai: 'จอมอสูรผู้ปกครองอารามสงฆ์ซ่อนมาร',
+    rarity: 'UR',
+    element: 'Fire',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · อัลติทั้งสนาม 5.5x',
+    baseHP: 3550,
+    baseATK: 375,
+    baseDEF: 140,
+    baseSPD: 142,
+    critRate: 0.33,
+    critDamage: 2.12,
+    ultimateNameThai: 'อารามสงฆ์ซ่อนมาร: ผ่ามิติ',
+    ultimateDescThai:
+      'กางอาณาเขตอารามสงฆ์ซ่อนมารปลดปล่อยคมมีดผ่ามิติและเพลิงเทพสวรรค์กวาดล้างศัตรูทั้งสนาม 550% ATK (เจาะเกราะ 25%)',
+    ultimateMultiplier: 5.5,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'MalevolentShrineSlash',
+    accentHex: '#E11D48',
+    secondaryHex: '#FB923C',
+  },
 };
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
@@ -2238,22 +2267,17 @@ function resolveGearTemplateId(rawId: string): string | null {
   return mapped && GEAR_TEMPLATES[mapped] ? mapped : null;
 }
 
-export function loadSavedProfile(): PlayerProfile {
+export function normalizeProfile(raw: unknown): PlayerProfile {
+  const base = createStarterProfile();
   try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ??
-      localStorage.getItem('anime_pixel_moon_legends_save_v4') ??
-      localStorage.getItem('anime_pixel_moon_legends_save_v3');
-    if (!raw) return createStarterProfile();
-    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
-    const base = createStarterProfile();
-    if (!parsed || typeof parsed !== 'object') return base;
+    if (!raw || typeof raw !== 'object') return base;
+    const parsed = raw as Partial<PlayerProfile>;
 
     const validOwned: Record<string, OwnedHeroData> = {};
-    if (parsed.ownedHeroes) {
+    if (parsed.ownedHeroes && typeof parsed.ownedHeroes === 'object') {
       for (const [rawId, data] of Object.entries(parsed.ownedHeroes)) {
         const id = resolveHeroId(rawId);
-        if (id && data) {
+        if (id && data && typeof data === 'object') {
           const cap =
             data.levelCap === 40 || data.levelCap === 60 || data.levelCap === 80 ? data.levelCap : 20;
           const prev = validOwned[id];
@@ -2274,7 +2298,7 @@ export function loadSavedProfile(): PlayerProfile {
     const validSquad: string[] = [];
     if (Array.isArray(parsed.equippedSquad)) {
       for (const rawId of parsed.equippedSquad) {
-        const id = resolveHeroId(rawId);
+        const id = resolveHeroId(String(rawId ?? ''));
         if (id && ownedHeroes[id] && !validSquadSet.has(id) && validSquad.length < 4) {
           validSquadSet.add(id);
           validSquad.push(id);
@@ -2288,10 +2312,11 @@ export function loadSavedProfile(): PlayerProfile {
     const migratedGear: GearInstance[] = [];
     if (Array.isArray(parsed.gearInventory)) {
       for (const g of parsed.gearInventory) {
+        if (!g || typeof g !== 'object') continue;
         const tplId = resolveGearTemplateId(String(g?.templateId ?? ''));
         if (!tplId) continue;
         const tpl = GEAR_TEMPLATES[tplId];
-        const mappedHero = g.equippedHeroId ? resolveHeroId(g.equippedHeroId) : null;
+        const mappedHero = g.equippedHeroId ? resolveHeroId(String(g.equippedHeroId)) : null;
         let finalHero: string | null =
           mappedHero && ownedHeroes[mappedHero] ? mappedHero : null;
         if (finalHero) {
@@ -2315,17 +2340,24 @@ export function loadSavedProfile(): PlayerProfile {
 
     return {
       ...base,
-      ...parsed,
-      urPityCount: Math.max(0, Number(parsed.urPityCount) || 0),
-      traitTokens: Math.max(0, Number(parsed.traitTokens ?? base.traitTokens)),
-      soulShards: Math.max(0, Number(parsed.soulShards ?? base.soulShards)),
-      starFragments: Math.max(0, Number(parsed.starFragments ?? base.starFragments)),
+      gems: Math.max(0, Math.floor(Number(parsed.gems ?? base.gems) || 0)),
+      gold: Math.max(0, Math.floor(Number(parsed.gold ?? base.gold) || 0)),
+      level: Math.max(1, Math.floor(Number(parsed.level ?? base.level) || 1)),
+      exp: Math.max(0, Math.floor(Number(parsed.exp ?? base.exp) || 0)),
+      pityCount: Math.max(0, Math.floor(Number(parsed.pityCount ?? base.pityCount) || 0)),
+      urPityCount: Math.max(0, Math.floor(Number(parsed.urPityCount) || 0)),
+      totalPulls: Math.max(0, Math.floor(Number(parsed.totalPulls ?? base.totalPulls) || 0)),
+      highestWave: Math.max(1, Math.floor(Number(parsed.highestWave ?? base.highestWave) || 1)),
+      campaignStage: Math.max(1, Math.floor(Number(parsed.campaignStage ?? base.campaignStage) || 1)),
+      traitTokens: Math.max(0, Math.floor(Number(parsed.traitTokens ?? base.traitTokens) || 0)),
+      soulShards: Math.max(0, Math.floor(Number(parsed.soulShards ?? base.soulShards) || 0)),
+      starFragments: Math.max(0, Math.floor(Number(parsed.starFragments ?? base.starFragments) || 0)),
       elementalStones: {
-        Fire: Math.max(0, Number(parsed.elementalStones?.Fire ?? base.elementalStones.Fire)),
-        Water: Math.max(0, Number(parsed.elementalStones?.Water ?? base.elementalStones.Water)),
-        Wind: Math.max(0, Number(parsed.elementalStones?.Wind ?? base.elementalStones.Wind)),
-        Light: Math.max(0, Number(parsed.elementalStones?.Light ?? base.elementalStones.Light)),
-        Dark: Math.max(0, Number(parsed.elementalStones?.Dark ?? base.elementalStones.Dark)),
+        Fire: Math.max(0, Math.floor(Number(parsed.elementalStones?.Fire ?? base.elementalStones.Fire) || 0)),
+        Water: Math.max(0, Math.floor(Number(parsed.elementalStones?.Water ?? base.elementalStones.Water) || 0)),
+        Wind: Math.max(0, Math.floor(Number(parsed.elementalStones?.Wind ?? base.elementalStones.Wind) || 0)),
+        Light: Math.max(0, Math.floor(Number(parsed.elementalStones?.Light ?? base.elementalStones.Light) || 0)),
+        Dark: Math.max(0, Math.floor(Number(parsed.elementalStones?.Dark ?? base.elementalStones.Dark) || 0)),
       },
       ownedHeroes,
       gearInventory: migratedGear.length > 0 ? migratedGear : base.gearInventory,
@@ -2336,6 +2368,20 @@ export function loadSavedProfile(): PlayerProfile {
         autoSalvageRSR: Boolean(parsed.settings?.autoSalvageRSR),
       },
     };
+  } catch {
+    return base;
+  }
+}
+
+export function loadSavedProfile(): PlayerProfile {
+  try {
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ??
+      localStorage.getItem('anime_pixel_moon_legends_save_v4') ??
+      localStorage.getItem('anime_pixel_moon_legends_save_v3');
+    if (!raw) return createStarterProfile();
+    const parsed = JSON.parse(raw) as unknown;
+    return normalizeProfile(parsed);
   } catch {
     return createStarterProfile();
   }

@@ -26,8 +26,19 @@ import {
   BookOpen,
   Archive,
   Sparkles,
+  User,
+  UserCheck,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
+import { AuthModal } from './AuthModal';
+import {
+  extractUsernameFromUser,
+  fetchCloudSave,
+  isSupabaseConfigured,
+  supabase,
+  uploadCloudSave,
+  type CloudPlayerSession,
+} from '../lib/supabase';
 import {
   HEROES,
   HERO_LIST,
@@ -186,6 +197,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [isPaused, setIsPaused] = useState(false);
   const [activeTab, setActiveTab] = useState<GameTab>('Play');
   const [muted, setMuted] = useState(false);
+  const [authSession, setAuthSession] = useState<CloudPlayerSession | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
   const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('FireDragonFighter');
@@ -258,6 +273,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const pausedRef = useRef(isPaused);
   const raidVictoryOpenRef = useRef(false);
   const fxIdRef = useRef(10);
+  const authSessionRef = useRef<CloudPlayerSession | null>(null);
+  const cloudDebounceRef = useRef<number | null>(null);
+  const skipNextCloudDebounceRef = useRef(false);
 
   profileRef.current = profile;
   waveRef.current = wave;
@@ -265,10 +283,128 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   raidElementRef.current = raidElement;
   pausedRef.current = isPaused;
   raidVictoryOpenRef.current = raidVictoryLoot !== null;
+  authSessionRef.current = authSession;
 
+  const saveToCloudNow = useCallback(
+    async (profileToSave: PlayerProfile, silent = true) => {
+      const activeSession = authSessionRef.current;
+      if (!activeSession || !isSupabaseConfigured) return;
+
+      if (cloudDebounceRef.current !== null) {
+        window.clearTimeout(cloudDebounceRef.current);
+        cloudDebounceRef.current = null;
+      }
+
+      setCloudSyncing(true);
+      try {
+        const res = await uploadCloudSave(
+          activeSession.id,
+          activeSession.username,
+          profileToSave
+        );
+        if (res.ok) {
+          setLastCloudSyncAt(Date.now());
+          if (!silent) {
+            setToast('บันทึกเซฟขึ้นคลาวด์สำเร็จ!');
+            window.setTimeout(() => {
+              setToast((prev) => (prev === 'บันทึกเซฟขึ้นคลาวด์สำเร็จ!' ? null : prev));
+            }, 2500);
+          }
+        } else if (!silent) {
+          setToast('ซิงค์คลาวด์ไม่สำเร็จ (ข้อมูลยังปลอดภัยในเครื่อง)');
+          window.setTimeout(() => {
+            setToast((prev) =>
+              prev === 'ซิงค์คลาวด์ไม่สำเร็จ (ข้อมูลยังปลอดภัยในเครื่อง)' ? null : prev
+            );
+          }, 3000);
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    []
+  );
+
+  // Always save locally + debounced 5-second cloud auto-save when signed in
   useEffect(() => {
     saveProfile(profile);
-  }, [profile]);
+
+    if (!authSession || !isSupabaseConfigured) return;
+    if (skipNextCloudDebounceRef.current) {
+      skipNextCloudDebounceRef.current = false;
+      return;
+    }
+
+    if (cloudDebounceRef.current !== null) {
+      window.clearTimeout(cloudDebounceRef.current);
+    }
+    cloudDebounceRef.current = window.setTimeout(() => {
+      cloudDebounceRef.current = null;
+      void saveToCloudNow(profileRef.current, true);
+    }, 5000);
+
+    return () => {
+      if (cloudDebounceRef.current !== null) {
+        window.clearTimeout(cloudDebounceRef.current);
+        cloudDebounceRef.current = null;
+      }
+    };
+  }, [profile, authSession, saveToCloudNow]);
+
+  // Restore existing Supabase session on load & hydrate cloud save if available
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !isSupabaseConfigured) return;
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      try {
+        const { data } = await client.auth.getSession();
+        if (cancelled || !data.session?.user) return;
+        const user = data.session.user;
+        const username = extractUsernameFromUser(user);
+        const restoredSession: CloudPlayerSession = { id: user.id, username };
+        setAuthSession(restoredSession);
+        authSessionRef.current = restoredSession;
+
+        const cloudRes = await fetchCloudSave(user.id);
+        if (cancelled) return;
+        if (cloudRes.username) {
+          const updatedSession: CloudPlayerSession = {
+            id: user.id,
+            username: cloudRes.username,
+          };
+          setAuthSession(updatedSession);
+          authSessionRef.current = updatedSession;
+        }
+        if (cloudRes.profile) {
+          skipNextCloudDebounceRef.current = true;
+          saveProfile(cloudRes.profile);
+          setProfile(cloudRes.profile);
+          setLastCloudSyncAt(Date.now());
+          if (worldRef.current) {
+            worldRef.current.heroes = buildHeroCombatUnits(cloudRes.profile);
+          }
+        }
+      } catch {
+        // Safely continue in LocalStorage mode if offline
+      }
+    };
+
+    void restoreSession();
+
+    const { data: authListener } = client.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        setAuthSession(null);
+        authSessionRef.current = null;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
 
   // Unlock Web Audio cleanly on first user interaction & sync mute subscription
   useEffect(() => {
@@ -450,33 +586,36 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const loot = getRaidBossWaveLoot(rElem, clearedWave);
       const droppedGearId = rollRaidBossRelicDrop(clearedWave);
 
-      setProfile((prev) => {
-        const nextGear = droppedGearId
-          ? [
-              ...prev.gearInventory,
-              {
-                uid: `raid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                templateId: droppedGearId,
-                level: 0,
-                limitBroken: false,
-                equippedHeroId: null,
-              },
-            ]
-          : prev.gearInventory;
+      const prevProfile = profileRef.current;
+      const nextGear = droppedGearId
+        ? [
+            ...prevProfile.gearInventory,
+            {
+              uid: `raid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              templateId: droppedGearId,
+              level: 0,
+              limitBroken: false,
+              equippedHeroId: null,
+            },
+          ]
+        : prevProfile.gearInventory;
 
-        return {
-          ...prev,
-          gold: prev.gold + loot.gold,
-          gems: prev.gems + loot.gems,
-          traitTokens: prev.traitTokens + loot.traitTokens,
-          starFragments: prev.starFragments + loot.starFragments,
-          elementalStones: {
-            ...prev.elementalStones,
-            [rElem]: (prev.elementalStones[rElem] ?? 0) + loot.stones,
-          },
-          gearInventory: nextGear,
-        };
-      });
+      const updatedRaidProfile: PlayerProfile = {
+        ...prevProfile,
+        gold: prevProfile.gold + loot.gold,
+        gems: prevProfile.gems + loot.gems,
+        traitTokens: prevProfile.traitTokens + loot.traitTokens,
+        starFragments: prevProfile.starFragments + loot.starFragments,
+        elementalStones: {
+          ...prevProfile.elementalStones,
+          [rElem]: (prevProfile.elementalStones[rElem] ?? 0) + loot.stones,
+        },
+        gearInventory: nextGear,
+      };
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedRaidProfile;
+      setProfile(updatedRaidProfile);
+      void saveToCloudNow(updatedRaidProfile, true);
 
       world.afterimages = [];
       world.bossSkillVfx = [];
@@ -527,58 +666,61 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const bonusStones = isBoss ? 3 : 0;
     const bonusTraitTokens = isBoss ? 1 : 0;
 
-    setProfile((prev) => {
-      let nextExp = prev.exp + expReward;
-      let nextLevel = prev.level;
-      let bonusGems = 0;
-      const nextOwned = { ...prev.ownedHeroes };
+    const prevProfile = profileRef.current;
+    let nextExp = prevProfile.exp + expReward;
+    let nextLevel = prevProfile.level;
+    let bonusGems = 0;
+    const nextOwned = { ...prevProfile.ownedHeroes };
 
-      while (nextExp >= getExpNeeded(nextLevel)) {
-        nextExp -= getExpNeeded(nextLevel);
-        nextLevel += 1;
-        bonusGems += 50;
-        for (const key of Object.keys(nextOwned)) {
-          const cur = nextOwned[key];
-          nextOwned[key] = {
-            ...cur,
-            level: Math.min(cur.levelCap, Math.max(cur.level, nextLevel)),
-          };
-        }
+    while (nextExp >= getExpNeeded(nextLevel)) {
+      nextExp -= getExpNeeded(nextLevel);
+      nextLevel += 1;
+      bonusGems += 50;
+      for (const key of Object.keys(nextOwned)) {
+        const cur = nextOwned[key];
+        nextOwned[key] = {
+          ...cur,
+          level: Math.min(cur.levelCap, Math.max(cur.level, nextLevel)),
+        };
       }
+    }
 
-      const nextGear = dropTplId
-        ? [
-            ...prev.gearInventory,
-            {
-              uid: `drop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              templateId: dropTplId,
-              level: 0,
-              limitBroken: false,
-              equippedHeroId: null,
-            },
-          ]
-        : prev.gearInventory;
+    const nextGear = dropTplId
+      ? [
+          ...prevProfile.gearInventory,
+          {
+            uid: `drop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            templateId: dropTplId,
+            level: 0,
+            limitBroken: false,
+            equippedHeroId: null,
+          },
+        ]
+      : prevProfile.gearInventory;
 
-      return {
-        ...prev,
-        gold: prev.gold + goldReward,
-        gems: prev.gems + gemReward + bonusGems,
-        level: nextLevel,
-        exp: nextExp,
-        traitTokens: prev.traitTokens + bonusTraitTokens,
-        elementalStones:
-          bonusStones > 0
-            ? {
-                ...prev.elementalStones,
-                [bonusStoneElem]: (prev.elementalStones[bonusStoneElem] ?? 0) + bonusStones,
-              }
-            : prev.elementalStones,
-        highestWave: curMode === 'Endless' ? Math.max(prev.highestWave, clearedWave) : prev.highestWave,
-        campaignStage: curMode === 'Campaign' ? Math.max(prev.campaignStage, clearedWave + 1) : prev.campaignStage,
-        ownedHeroes: nextOwned,
-        gearInventory: nextGear,
-      };
-    });
+    const updatedWaveProfile: PlayerProfile = {
+      ...prevProfile,
+      gold: prevProfile.gold + goldReward,
+      gems: prevProfile.gems + gemReward + bonusGems,
+      level: nextLevel,
+      exp: nextExp,
+      traitTokens: prevProfile.traitTokens + bonusTraitTokens,
+      elementalStones:
+        bonusStones > 0
+          ? {
+              ...prevProfile.elementalStones,
+              [bonusStoneElem]: (prevProfile.elementalStones[bonusStoneElem] ?? 0) + bonusStones,
+            }
+          : prevProfile.elementalStones,
+      highestWave: curMode === 'Endless' ? Math.max(prevProfile.highestWave, clearedWave) : prevProfile.highestWave,
+      campaignStage: curMode === 'Campaign' ? Math.max(prevProfile.campaignStage, clearedWave + 1) : prevProfile.campaignStage,
+      ownedHeroes: nextOwned,
+      gearInventory: nextGear,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updatedWaveProfile;
+    setProfile(updatedWaveProfile);
+    void saveToCloudNow(updatedWaveProfile, true);
 
     const dropNote = dropTplId ? ` · ดรอป ${GEAR_TEMPLATES[dropTplId]?.nameThai}` : '';
     const gemNote = gemReward > 0 ? ` · +${gemReward} เพชร` : '';
@@ -610,7 +752,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
     syncSquadHudNow();
-  }, [showToast, syncSquadHudNow, triggerWaveBanner]);
+  }, [saveToCloudNow, showToast, syncSquadHudNow, triggerWaveBanner]);
 
   const handleWaveLose = useCallback(() => {
     const world = worldRef.current;
@@ -814,7 +956,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         gems: profile.gems - cost,
         gearInventory: nextInv,
       };
+      skipNextCloudDebounceRef.current = true;
       setProfile(updated);
+      void saveToCloudNow(updated, true);
       rebuildSquadInArena(updated);
       soundFX.playEnhanceSuccess();
       showToast(`เสริมพลัง ${tpl.nameThai} เป็น +${nextLv} สำเร็จ! (-${cost} เพชร)`);
@@ -826,7 +970,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       ...profile,
       gems: profile.gems - cost,
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     soundFX.playEnhanceFail();
     showToast(`ตีบวกไม่สำเร็จ (-${cost} เพชร) แต่อุปกรณ์ปลอดภัย!`);
     return false;
@@ -857,7 +1003,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       ...profile,
       gearInventory: nextInv,
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playLimitBreak();
     showToast(`ปลดลิมิต ${tpl.nameThai} สำเร็จ! (ใช้ซ้ำ ${reqDupes} ชิ้น · ตีบวกต่อได้ถึง +10)`);
@@ -1000,7 +1148,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       starFragments,
       ownedHeroes: nextOwned,
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     return results;
   };
@@ -1021,7 +1171,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         [heroId]: { ...owned, traitId: rolled.id },
       },
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
     showToast(
@@ -1058,7 +1210,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         },
       },
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
     showToast(`อัปดาว ${def.nameThai} ขึ้นสู่ระดับ ★${req.nextStar} สำเร็จ!`);
@@ -1106,7 +1260,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         [heroId]: { ...owned, level: owned.level + 1 },
       },
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
     showToast(`อัปเลเวล ${def.nameThai} เป็น Lv.${owned.level + 1} สำเร็จ!`);
@@ -1148,7 +1304,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         [heroId]: { ...owned, levelCap: req.toCap },
       },
     };
+    skipNextCloudDebounceRef.current = true;
     setProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playWaveClear();
     showToast(`ปลดลิมิต ${def.nameThai} สำเร็จ! ขยายเพดานเลเวลเป็น Lv.${req.toCap}`);
@@ -1207,7 +1365,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
   const handleResetSave = () => {
     const fresh = createStarterProfile();
+    skipNextCloudDebounceRef.current = true;
     setProfile(fresh);
+    void saveToCloudNow(fresh, true);
     setRaidVictoryLoot(null);
     setBossWarning(null);
     setMode('Endless');
@@ -1218,6 +1378,53 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     worldRef.current = createCombatWorld(fresh, 1, 'Endless', 'Fire', 'Normal');
     syncSquadHudNow();
     showToast('รีเซ็ตเซฟเรียบร้อย! ได้รับเพชร 3,600 และหินสุ่มนิสัยเริ่มต้น 12 ชิ้น');
+  };
+
+  const handleAuthSuccess = (
+    nextSession: CloudPlayerSession,
+    loadedProfile: PlayerProfile | null,
+    authMode: 'login' | 'register'
+  ) => {
+    setAuthSession(nextSession);
+    authSessionRef.current = nextSession;
+    setLastCloudSyncAt(Date.now());
+
+    if (loadedProfile) {
+      skipNextCloudDebounceRef.current = true;
+      saveProfile(loadedProfile);
+      setProfile(loadedProfile);
+      profileRef.current = loadedProfile;
+      rebuildSquadInArena(loadedProfile);
+      showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
+    } else if (authMode === 'register') {
+      showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! บันทึกเซฟปัจจุบันขึ้นคลาวด์แล้ว`);
+    } else {
+      showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! ซิงค์เซฟปัจจุบันขึ้นคลาวด์แล้ว`);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (authSessionRef.current && isSupabaseConfigured) {
+      await uploadCloudSave(
+        authSessionRef.current.id,
+        authSessionRef.current.username,
+        profileRef.current
+      );
+    }
+    if (cloudDebounceRef.current !== null) {
+      window.clearTimeout(cloudDebounceRef.current);
+      cloudDebounceRef.current = null;
+    }
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setAuthSession(null);
+    authSessionRef.current = null;
+    showToast('ออกจากระบบแล้ว (เล่นต่อแบบ Guest)');
+  };
+
+  const handleManualCloudSync = async () => {
+    await saveToCloudNow(profileRef.current, false);
   };
 
   const isRaidMode = mode === 'ElementalRaid';
@@ -1335,90 +1542,82 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               castUltimate(slot);
             }
           }}
-          className={`ui-spring-btn min-h-0 h-full w-full text-left ${
-            ultReady ? 'cursor-pointer' : 'cursor-default'
+          className={`ui-spring-btn min-h-0 h-full w-full overflow-hidden rounded-lg border text-left transition-colors ${
+            ultReady
+              ? isUR
+                ? 'cursor-pointer border-[#E6C786] bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424] shadow-[0_0_12px_rgba(230,199,134,0.34)]'
+                : 'cursor-pointer border-[#E6C786] bg-[#161D35] shadow-[0_0_12px_rgba(230,199,134,0.28)]'
+              : 'cursor-default border-[#E6C786]/30 bg-[#111629]'
           }`}
         >
-          <div
-            className={`ui-chamfer-card h-full w-full ${
-              ultReady ? 'ui-chamfer-card-gold shadow-[0_0_16px_rgba(230,199,134,0.34)]' : ''
-            }`}
-          >
-            <div
-              className={`ui-chamfer-card-inner relative flex h-full items-center gap-2 px-2 py-1 ${
-                ultReady && isUR
-                  ? 'bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424]'
-                  : ''
-              }`}
-            >
-              <div className="shrink-0">
-                <HeroPortraitFrame
-                  heroId={def.id}
-                  size={isShortLandscape ? 34 : 42}
-                  facing="right"
-                  frameCol={SPRITE_COL.IDLE}
+          <div className="relative flex h-full w-full items-center gap-1.5 overflow-hidden px-1.5 pr-2 py-1">
+            <div className="shrink-0">
+              <HeroPortraitFrame
+                heroId={def.id}
+                size={isShortLandscape ? 30 : 36}
+                facing="right"
+                frameCol={SPRITE_COL.IDLE}
+                showRarityTag={false}
+              />
+            </div>
+
+            <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 overflow-hidden">
+              {/* Row 1: Rarity + Non-clipping Hero Name + Guaranteed-Visible Level */}
+              <div className="flex min-w-0 items-center justify-between gap-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                  <RarityBadge rarity={def.rarity} compact />
+                  <span
+                    className={`min-w-0 flex-1 truncate font-display text-[11px] font-bold leading-tight ${rInfo.textClass}`}
+                    title={def.nameThai}
+                  >
+                    {def.nameThai}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] font-semibold text-slate-200 tabular-nums whitespace-nowrap">
+                  Lv.{owned.level}
+                </span>
+              </div>
+
+              {/* Row 2: Element + Stars (non-short landscape) */}
+              {!isShortLandscape && (
+                <div className="flex min-w-0 items-center justify-between gap-1 text-[9px] leading-none text-slate-400">
+                  <span className="min-w-0 flex-1 truncate">
+                    {elem.nameThai}
+                    {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
+                  </span>
+                  <span className="shrink-0 font-mono text-[9px] text-[#E6C786] tabular-nums whitespace-nowrap">
+                    ★{owned.stars}
+                  </span>
+                </div>
+              )}
+
+              <div className="h-1.5 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
+                  style={{ width: `${hpPct}%` }}
                 />
               </div>
 
-              <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5">
-                {/* Row 1: Rarity + Non-clipping Hero Name + Level & Star */}
-                <div className="flex min-w-0 items-center justify-between gap-1">
-                  <div className="flex min-w-0 flex-1 items-center gap-1">
-                    <RarityBadge rarity={def.rarity} compact />
-                    <span
-                      className={`truncate font-display text-[11px] font-bold leading-tight sm:text-xs ${rInfo.textClass}`}
-                      title={def.nameThai}
-                    >
-                      {def.nameThai}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums whitespace-nowrap">
-                    <span className="font-semibold text-slate-200">Lv.{owned.level}</span>
-                    <span className="text-[#E6C786]">★{owned.stars}</span>
-                  </div>
+              {ultReady ? (
+                <div
+                  className={`flex h-3.5 items-center justify-center rounded-full border text-[9px] font-bold tracking-wide whitespace-nowrap ${
+                    isUR
+                      ? 'border-[#FFF2CC]/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
+                      : 'border-[#E6C786]/80 bg-gradient-to-r from-amber-700/90 to-amber-500/80 text-[#FFF2CC]'
+                  }`}
+                >
+                  {isUR ? 'ULT พร้อมใช้!' : 'สกิลพร้อม!'}
                 </div>
-
-                {/* Row 2: Element + HP bar + Energy/Ult bar */}
-                {!isShortLandscape && (
-                  <div className="flex items-center justify-between gap-1 text-[10px] leading-none text-slate-400">
-                    <span className="truncate">
-                      {elem.nameThai}
-                      {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
-                    </span>
-                    <span className="shrink-0 font-mono text-[9px] text-slate-400 tabular-nums">
-                      /{owned.levelCap}
-                    </span>
-                  </div>
-                )}
-
-                <div className="h-1.5 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+              ) : (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
                   <div
-                    className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
-                    style={{ width: `${hpPct}%` }}
+                    className={`h-full transition-all duration-150 ${
+                      isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
+                    }`}
+                    style={{ width: `${enPct}%` }}
                   />
                 </div>
-
-                {ultReady ? (
-                  <div
-                    className={`flex h-3.5 items-center justify-center rounded-full border text-[9px] font-bold tracking-wide whitespace-nowrap ${
-                      isUR
-                        ? 'border-[#FFF2CC]/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
-                        : 'border-[#E6C786]/80 bg-gradient-to-r from-amber-700/90 to-amber-500/80 text-[#FFF2CC]'
-                    }`}
-                  >
-                    {isUR ? 'ULT พร้อมใช้!' : 'สกิลพร้อม!'}
-                  </div>
-                ) : (
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
-                    <div
-                      className={`h-full transition-all duration-150 ${
-                        isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
-                      }`}
-                      style={{ width: `${enPct}%` }}
-                    />
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           </div>
         </button>
@@ -1697,6 +1896,40 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             <span className="hidden xl:inline">{isFullscreen ? 'ออกเต็มจอ' : 'เต็มจอแนวนอน'}</span>
           </button>
 
+          {/* Account / Cloud Save Button */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setAuthModalOpen(true);
+            }}
+            title={
+              authSession
+                ? `บัญชี: ${authSession.username} (Cloud Save)`
+                : 'เข้าสู่ระบบ / สมัครบัญชีเพื่อบันทึกเซฟบนคลาวด์'
+            }
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              authSession
+                ? 'border-emerald-400/75 bg-emerald-950/55 text-emerald-100 hover:border-emerald-300'
+                : 'ui-obsidian-pill border-[#E6C786]/45 text-[#FFF2CC] hover:border-[#E6C786]'
+            }`}
+          >
+            {authSession ? (
+              <>
+                <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                <span className="max-w-[92px] truncate">{authSession.username}</span>
+              </>
+            ) : (
+              <>
+                <User className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
+                <span className="hidden sm:inline">เข้าสู่ระบบ / สมัครบัญชี</span>
+                <span className="sm:hidden">เข้าสู่ระบบ</span>
+              </>
+            )}
+          </button>
+
           {/* Collapsible Dev / Assets Drawer Trigger */}
           <button
             type="button"
@@ -1719,6 +1952,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Username & Password Cloud Save Auth Modal */}
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        session={authSession}
+        currentProfile={profile}
+        cloudSyncing={cloudSyncing}
+        lastCloudSyncAt={lastCloudSyncAt}
+        onAuthSuccess={handleAuthSuccess}
+        onLogout={handleLogout}
+        onManualCloudSync={handleManualCloudSync}
+      />
 
       {/* Collapsible Dev / Assets Drawer Modal */}
       {devDrawerOpen && (
@@ -2483,134 +2729,125 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
-          {/* Chamfered Winged VICTORY Boss Loot Summary Modal (UI Kit Section 1) */}
+          {/* Compact Winged VICTORY Boss Loot Summary Modal */}
           {raidVictoryLoot && activeTab === 'Play' && (
-            <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#04060D]/80 p-4 backdrop-blur-xs">
-              <ChamferedModalFrame className="w-full max-w-lg" surfaceClassName="p-6">
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060D]/82 p-2 sm:p-3 backdrop-blur-xs">
+              <ChamferedModalFrame
+                className="flex max-h-[85dvh] w-full max-w-lg flex-col"
+                surfaceClassName="overflow-y-auto p-3.5 sm:p-4"
+              >
                 <WingedVictoryBanner
                   subtitle={`${raidVictoryLoot.bossNameThai} · Wave ${raidVictoryLoot.wave} พิชิตสำเร็จ!`}
                 />
 
-                {/* Staggered Chamfered Reward Grid with Direct-Sliced Icons */}
-                <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {/* Compact Reward Grid */}
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
                   <div
                     style={{ '--stagger-i': 0 } as React.CSSProperties}
-                    className="ui-card-stagger ui-chamfer-card"
+                    className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
-                    <div className="ui-chamfer-card-inner p-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        <GlowingElementOrb element={raidVictoryLoot.element} size={18} />
-                        <span className="truncate">
-                          {ELEMENT_INFO[raidVictoryLoot.element].stoneNameThai}
-                        </span>
-                      </div>
-                      <div className="mt-1 font-mono text-lg font-bold text-[#FFF2CC] tabular-nums">
-                        +{raidVictoryLoot.stones.toLocaleString()}
-                      </div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <GlowingElementOrb element={raidVictoryLoot.element} size={15} />
+                      <span className="truncate">
+                        {ELEMENT_INFO[raidVictoryLoot.element].stoneNameThai}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#FFF2CC] tabular-nums">
+                      +{raidVictoryLoot.stones.toLocaleString()}
                     </div>
                   </div>
                   <div
                     style={{ '--stagger-i': 1 } as React.CSSProperties}
-                    className="ui-card-stagger ui-chamfer-card"
+                    className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
-                    <div className="ui-chamfer-card-inner p-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        <CurrencyKitIcon kind="gem" size={18} />
-                        <span>เพชร</span>
-                      </div>
-                      <div className="mt-1 font-mono text-lg font-bold text-sky-200 tabular-nums">
-                        +{raidVictoryLoot.gems.toLocaleString()}
-                      </div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <CurrencyKitIcon kind="gem" size={15} />
+                      <span>เพชร</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-sky-200 tabular-nums">
+                      +{raidVictoryLoot.gems.toLocaleString()}
                     </div>
                   </div>
                   <div
                     style={{ '--stagger-i': 2 } as React.CSSProperties}
-                    className="ui-card-stagger ui-chamfer-card"
+                    className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
-                    <div className="ui-chamfer-card-inner p-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        <CurrencyKitIcon kind="gold" size={18} />
-                        <span>ทอง</span>
-                      </div>
-                      <div className="mt-1 font-mono text-lg font-bold text-[#E6C786] tabular-nums">
-                        +{raidVictoryLoot.gold.toLocaleString()}
-                      </div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <CurrencyKitIcon kind="gold" size={15} />
+                      <span>ทอง</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#E6C786] tabular-nums">
+                      +{raidVictoryLoot.gold.toLocaleString()}
                     </div>
                   </div>
                   <div
                     style={{ '--stagger-i': 3 } as React.CSSProperties}
-                    className="ui-card-stagger ui-chamfer-card"
+                    className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
-                    <div className="ui-chamfer-card-inner p-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        <ItemKitIcon kind="crystal" size={18} />
-                        <span>หินสุ่มนิสัย</span>
-                      </div>
-                      <div className="mt-1 font-mono text-base font-bold text-purple-200 tabular-nums">
-                        +{raidVictoryLoot.traitTokens}
-                      </div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <ItemKitIcon kind="crystal" size={15} />
+                      <span className="truncate">หินสุ่มนิสัย</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-purple-200 tabular-nums">
+                      +{raidVictoryLoot.traitTokens}
                     </div>
                   </div>
                   <div
                     style={{ '--stagger-i': 4 } as React.CSSProperties}
-                    className="ui-card-stagger ui-chamfer-card"
+                    className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
-                    <div className="ui-chamfer-card-inner p-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        <CurrencyKitIcon kind="shard" size={18} />
-                        <span>เศษดาว</span>
-                      </div>
-                      <div className="mt-1 font-mono text-base font-bold text-fuchsia-200 tabular-nums">
-                        +{raidVictoryLoot.starFragments}
-                      </div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <CurrencyKitIcon kind="shard" size={15} />
+                      <span>เศษดาว</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-fuchsia-200 tabular-nums">
+                      +{raidVictoryLoot.starFragments}
                     </div>
                   </div>
                   <div
                     style={{ '--stagger-i': 5 } as React.CSSProperties}
-                    className="ui-card-stagger ui-chamfer-card"
+                    className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
-                    <div className="ui-chamfer-card-inner p-2.5">
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
-                        {raidVictoryLoot.droppedGearTemplateId &&
-                        GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId] ? (
-                          <ItemSheetIcon
-                            slice={GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].iconSlice}
-                            rarity={GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity}
-                            size={22}
-                          />
-                        ) : (
-                          <ChestSheetIcon slice="chest_raid" rarity="SSR" size={22} />
-                        )}
-                        <span>โบนัสหีบอุปกรณ์</span>
-                      </div>
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
                       {raidVictoryLoot.droppedGearTemplateId &&
                       GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId] ? (
-                        <div
-                          className={`mt-1 truncate text-xs font-bold ${
-                            GEAR_RARITY_INFO[
-                              GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity
-                            ].textClass
-                          }`}
-                        >
-                          [{GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity}]{' '}
-                          {GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].nameThai}
-                        </div>
+                        <ItemSheetIcon
+                          slice={GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].iconSlice}
+                          rarity={GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity}
+                          size={18}
+                        />
                       ) : (
-                        <div className="mt-1 text-xs font-semibold text-slate-500">
-                          ไม่ดรอปในรอบนี้
-                        </div>
+                        <ChestSheetIcon slice="chest_raid" rarity="SSR" size={18} />
                       )}
+                      <span className="truncate">หีบอุปกรณ์</span>
                     </div>
+                    {raidVictoryLoot.droppedGearTemplateId &&
+                    GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId] ? (
+                      <div
+                        className={`mt-0.5 truncate text-[11px] font-bold ${
+                          GEAR_RARITY_INFO[
+                            GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity
+                          ].textClass
+                        }`}
+                      >
+                        [{GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity}]{' '}
+                        {GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].nameThai}
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 truncate text-[10px] font-semibold text-slate-500">
+                        ไม่ดรอป
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                {/* Pointed Hexagonal Confirm / Cancel Action Buttons (UI Kit Section 3) */}
-                <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {/* Compact Action Buttons */}
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
                   <ChamferButton
                     variant="confirm"
                     shimmer
                     className="w-full"
-                    innerClassName="w-full py-2.5 px-3"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
                     onClick={() => {
                       soundFX.playConfirmChime();
                       handleStartElementalRaid(
@@ -2619,13 +2856,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       );
                     }}
                   >
-                    <span>ท้าทาย Wave {raidVictoryLoot.wave + 1}</span>
-                    <ChevronRight className="h-4 w-4 text-[#FFF2CC]" />
+                    <span className="truncate">Wave {raidVictoryLoot.wave + 1}</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FFF2CC]" />
                   </ChamferButton>
                   <ChamferButton
                     variant="cancel"
                     className="w-full"
-                    innerClassName="w-full py-2.5 px-3 text-sky-200"
+                    innerClassName="w-full py-1.5 px-2 text-[11px] text-sky-200"
                     onClick={() => {
                       soundFX.playUiClick();
                       handleStartElementalRaid(
@@ -2634,21 +2871,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       );
                     }}
                   >
-                    <RefreshCw className="h-3.5 w-3.5 text-sky-300" />
-                    <span>ฟาร์ม W.{raidVictoryLoot.wave} ซ้ำ</span>
+                    <RefreshCw className="h-3 w-3 shrink-0 text-sky-300" />
+                    <span className="truncate">ฟาร์ม W.{raidVictoryLoot.wave}</span>
                   </ChamferButton>
                   <ChamferButton
                     variant="cancel"
                     className="w-full"
-                    innerClassName="w-full py-2.5 px-3"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
                     onClick={() => {
                       soundFX.playModalOpen();
                       setRaidVictoryLoot(null);
                       setActiveTab('Modes');
                     }}
                   >
-                    <Flag className="h-3.5 w-3.5 text-[#E6C786]" />
-                    <span>เลือกโหมดอื่น</span>
+                    <Flag className="h-3 w-3 shrink-0 text-[#E6C786]" />
+                    <span className="truncate">เลือกโหมด</span>
                   </ChamferButton>
                 </div>
               </ChamferedModalFrame>
@@ -2711,6 +2948,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           <GameModals
             activeTab={activeTab}
             onClose={() => setActiveTab('Play')}
+            onSwitchTab={setActiveTab}
             profile={profile}
             currentMode={mode}
             currentRaidElement={raidElement}
@@ -2738,9 +2976,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         {/* Right Compact Sidebar (Landscape Mode ONLY): 4 Active Hero Cards + Summon Button below */}
         {isLandscape && (
           <aside
-            className={`z-20 flex h-full shrink-0 flex-col justify-between gap-1.5 overflow-hidden border-l border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#09090b] p-2 ${
-              isShortLandscape ? 'w-64' : 'w-64 lg:w-72'
-            }`}
+            style={{ paddingRight: 'max(0.625rem, env(safe-area-inset-right))' }}
+            className="z-20 flex h-full w-56 shrink-0 flex-col justify-between gap-1.5 overflow-hidden border-l border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#09090b] py-1.5 pl-1.5 sm:w-60"
           >
             <div className="grid min-h-0 flex-1 grid-rows-4 gap-1.5">
               {[0, 1, 2, 3].map((slot) => renderSquadCard(slot, true))}
@@ -2753,23 +2990,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 soundFX.playConfirmChime();
                 setActiveTab('Summon');
               }}
-              className={`ui-spring-btn ui-gold-sheen relative flex shrink-0 items-center justify-between gap-2 rounded-xl border border-[#E6C786]/80 bg-gradient-to-r from-[#2D1A47] via-[#4C2476] to-[#2B1842] px-3 shadow-[0_0_18px_rgba(168,85,247,0.32)] ${
-                isShortLandscape ? 'h-9' : 'h-11'
+              className={`ui-spring-btn ui-gold-sheen relative flex w-full shrink-0 items-center justify-between gap-1.5 overflow-hidden rounded-lg border border-[#E6C786]/80 bg-gradient-to-r from-[#2D1A47] via-[#4C2476] to-[#2B1842] px-2.5 shadow-[0_0_16px_rgba(168,85,247,0.3)] ${
+                isShortLandscape ? 'h-8' : 'h-10'
               }`}
             >
-              <span className="flex items-center gap-1.5 font-display text-xs font-bold text-[#FFF2CC] whitespace-nowrap sm:text-sm">
-                <Sparkles className="h-4 w-4 shrink-0 text-[#E6C786]" />
-                อัญเชิญฮีโร่
+              <span className="flex min-w-0 items-center gap-1 font-display text-xs font-bold text-[#FFF2CC] whitespace-nowrap">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
+                <span className="truncate">อัญเชิญฮีโร่</span>
               </span>
-              <span className="flex items-center gap-1 font-mono text-[11px] font-bold text-sky-200 tabular-nums whitespace-nowrap">
-                <CurrencyKitIcon kind="gem" size={16} />
+              <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] font-bold text-sky-200 tabular-nums whitespace-nowrap">
+                <CurrencyKitIcon kind="gem" size={14} />
                 {profile.gems.toLocaleString()}
+                {summonBadge > 0 && (
+                  <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-[#FFF2CC]/75 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                    {summonBadge > 99 ? '99+' : summonBadge}
+                  </span>
+                )}
               </span>
-              {summonBadge > 0 && (
-                <span className="pointer-events-none absolute -top-1.5 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full border border-[#FFF2CC]/75 bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums shadow">
-                  {summonBadge > 99 ? '99+' : summonBadge}
-                </span>
-              )}
             </button>
           </aside>
         )}

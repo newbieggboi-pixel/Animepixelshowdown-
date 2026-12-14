@@ -467,6 +467,7 @@ export function classifyUltimateStyle(vfx?: UltimateVfxType): MassiveUltStyle {
     case 'ShadowMonarchSlash':
     case 'AntiMagicSlash':
     case 'StarburstSlashWave':
+    case 'MalevolentShrineSlash':
       return 'SLASH';
     case 'RedHawkFlameBurst':
     case 'EmeraldSmashBurst':
@@ -504,6 +505,8 @@ function getUltimateSecondaryColor(vfx?: UltimateVfxType, fallback = '#FACC15'):
     case 'ChainsawCrimsonBurst':
     case 'BloodSpearBurst':
       return '#FDA4AF';
+    case 'MalevolentShrineSlash':
+      return '#FB923C';
     default:
       return fallback;
   }
