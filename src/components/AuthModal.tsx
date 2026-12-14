@@ -13,7 +13,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { type PlayerProfile } from '../game/data';
+import { createStarterProfile, type PlayerProfile } from '../game/data';
 import { soundFX } from '../game/sound';
 import {
   extractUsernameFromUser,
@@ -139,15 +139,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           username: cleanUsername,
         };
 
-        // First-time registration: upload current local/in-memory progress so nothing is lost
-        const uploadRes = await uploadCloudSave(user.id, cleanUsername, currentProfile);
+        // Newly registered Supabase accounts initialize with the exact clean starter state
+        const freshStarter = createStarterProfile();
+        const uploadRes = await uploadCloudSave(user.id, cleanUsername, freshStarter);
         if (!uploadRes.ok) {
           setInfoMsg('สมัครสำเร็จแล้ว! ระบบจะซิงค์ข้อมูลเซฟขึ้นคลาวด์ให้อัตโนมัติ');
         }
 
         soundFX.playConfirmChime();
         setPassword('');
-        onAuthSuccess(nextSession, null, 'register');
+        onAuthSuccess(nextSession, freshStarter, 'register');
         onClose();
         return;
       }

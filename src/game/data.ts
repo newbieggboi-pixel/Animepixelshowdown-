@@ -83,7 +83,7 @@ export interface OwnedHeroData {
   id: string;
   level: number;
   levelCap: 20 | 40 | 60 | 80;
-  stars: number; // 1 to 6
+  stars: number; // 0 to 6
   copies: number; // Hero Awakening Copies (ร่างซ้ำสำหรับอัปดาว)
   traitId: string | null;
 }
@@ -146,6 +146,49 @@ export interface EffectiveHeroStats {
 
 export type ElementalStoneBag = Record<ElementType, number>;
 
+export type QuestCategory = 'daily' | 'weekly';
+export type QuestMetricKey =
+  | 'enemiesKilled'
+  | 'wavesCleared'
+  | 'anyUpgrades'
+  | 'summons'
+  | 'bossesKilled'
+  | 'heroUpgrades';
+
+export interface QuestDefinition {
+  id: string;
+  category: QuestCategory;
+  titleThai: string;
+  metric: QuestMetricKey;
+  target: number;
+  rewardGems?: number;
+  rewardGold?: number;
+}
+
+export interface QuestProgressState {
+  dailyDateKey: string; // Local YYYY-MM-DD (resets at 00:00)
+  weeklyWeekKey: string; // Local ISO week YYYY-Www (resets Monday 00:00)
+  dailyProgress: Partial<Record<QuestMetricKey, number>>;
+  weeklyProgress: Partial<Record<QuestMetricKey, number>>;
+  dailyClaimedIds: string[];
+  weeklyClaimedIds: string[];
+}
+
+export interface RedeemCodeDefinition {
+  code: string;
+  titleThai: string;
+  gems: number;
+  gold: number;
+}
+
+export interface LoginRewardDefinition {
+  day: number; // 1..7
+  type: 'gems' | 'gold' | 'ssr_hero';
+  amount: number;
+  labelThai: string;
+  sublabelThai?: string;
+}
+
 export interface PlayerProfile {
   gems: number;
   gold: number;
@@ -163,6 +206,10 @@ export interface PlayerProfile {
   ownedHeroes: Record<string, OwnedHeroData>;
   gearInventory: GearInstance[];
   equippedSquad: string[];
+  quests: QuestProgressState;
+  redeemedCodes: string[];
+  loginDayCount: number; // 0..7 claimed days
+  lastLoginClaimDate: string | null; // Local YYYY-MM-DD
   settings: {
     speed: 1 | 2 | 3;
     autoBattle: boolean;
@@ -464,6 +511,7 @@ export interface StarUpgradeRequirement {
 }
 
 const BASE_STAR_TABLE: Record<number, { copies: number; fragments: number }> = {
+  1: { copies: 1, fragments: 15 },
   2: { copies: 1, fragments: 20 },
   3: { copies: 1, fragments: 50 },
   4: { copies: 2, fragments: 120 },
@@ -2175,10 +2223,219 @@ export function getExpNeeded(level: number): number {
   return Math.floor(100 * Math.pow(level, 1.35));
 }
 
+// ==================== DAILY / WEEKLY QUESTS, REDEEM CODES & 7-DAY LOGIN ====================
+
+export const DAILY_QUESTS: QuestDefinition[] = [
+  {
+    id: 'daily_kills_30',
+    category: 'daily',
+    titleThai: 'กำจัดศัตรู 30 ตัว',
+    metric: 'enemiesKilled',
+    target: 30,
+    rewardGems: 50,
+  },
+  {
+    id: 'daily_waves_5',
+    category: 'daily',
+    titleThai: 'ผ่านเวฟ 5 ครั้ง',
+    metric: 'wavesCleared',
+    target: 5,
+    rewardGold: 500,
+  },
+  {
+    id: 'daily_upgrade_1',
+    category: 'daily',
+    titleThai: 'อัปเกรดฮีโร่หรืออุปกรณ์ 1 ครั้ง',
+    metric: 'anyUpgrades',
+    target: 1,
+    rewardGems: 30,
+  },
+  {
+    id: 'daily_summon_1',
+    category: 'daily',
+    titleThai: 'อัญเชิญฮีโร่ 1 ครั้ง',
+    metric: 'summons',
+    target: 1,
+    rewardGems: 50,
+  },
+];
+
+export const WEEKLY_QUESTS: QuestDefinition[] = [
+  {
+    id: 'weekly_boss_5',
+    category: 'weekly',
+    titleThai: 'กำจัดบอส 5 ตัว',
+    metric: 'bossesKilled',
+    target: 5,
+    rewardGems: 300,
+  },
+  {
+    id: 'weekly_waves_40',
+    category: 'weekly',
+    titleThai: 'ผ่านเวฟ 40 ครั้ง',
+    metric: 'wavesCleared',
+    target: 40,
+    rewardGold: 3000,
+  },
+  {
+    id: 'weekly_summon_10',
+    category: 'weekly',
+    titleThai: 'อัญเชิญฮีโร่ 10 ครั้ง',
+    metric: 'summons',
+    target: 10,
+    rewardGems: 300,
+  },
+  {
+    id: 'weekly_upgrade_10',
+    category: 'weekly',
+    titleThai: 'อัปเกรดฮีโร่ 10 ครั้ง',
+    metric: 'heroUpgrades',
+    target: 10,
+    rewardGems: 200,
+  },
+];
+
+export const REDEEM_CODES: Record<string, RedeemCodeDefinition> = {
+  welcome: {
+    code: 'welcome',
+    titleThai: 'ของขวัญต้อนรับผู้เล่นใหม่',
+    gems: 300,
+    gold: 1000,
+  },
+};
+
+export const SEVEN_DAY_LOGIN_REWARDS: LoginRewardDefinition[] = [
+  { day: 1, type: 'gems', amount: 150, labelThai: '150 เพชร', sublabelThai: 'เพชรเริ่มต้น' },
+  { day: 2, type: 'gold', amount: 1500, labelThai: '1,500 ทอง', sublabelThai: 'ทุนอัปเลเวล' },
+  { day: 3, type: 'gems', amount: 200, labelThai: '200 เพชร', sublabelThai: 'เพชรอัญเชิญ' },
+  { day: 4, type: 'gold', amount: 3000, labelThai: '3,000 ทอง', sublabelThai: 'เสบียงนักรบ' },
+  { day: 5, type: 'gems', amount: 300, labelThai: '300 เพชร', sublabelThai: 'โบนัสกลางสัปดาห์' },
+  { day: 6, type: 'gold', amount: 5000, labelThai: '5,000 ทอง', sublabelThai: 'คลังทองคำ' },
+  {
+    day: 7,
+    type: 'ssr_hero',
+    amount: 1,
+    labelThai: 'สุ่มรับฮีโร่ระดับ SSR ฟรี 1 ตัว',
+    sublabelThai: 'รางวัลใหญ่ประจำสัปดาห์!',
+  },
+];
+
+export function getLocalDateKey(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getLocalIsoWeekKey(now: Date = new Date()): string {
+  // Compute ISO-8601 Monday-start week key based on local calendar date
+  const localMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayNum = (localMidnight.getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+  localMidnight.setDate(localMidnight.getDate() - dayNum + 3); // Thursday of this ISO week
+  const isoYear = localMidnight.getFullYear();
+  const firstThursday = new Date(isoYear, 0, 4);
+  const firstDayNum = (firstThursday.getDay() + 6) % 7;
+  firstThursday.setDate(firstThursday.getDate() - firstDayNum + 3);
+  const weekNo =
+    1 + Math.round((localMidnight.getTime() - firstThursday.getTime()) / (7 * 24 * 60 * 60 * 1000));
+  return `${isoYear}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+export function createInitialQuestProgress(now: Date = new Date()): QuestProgressState {
+  return {
+    dailyDateKey: getLocalDateKey(now),
+    weeklyWeekKey: getLocalIsoWeekKey(now),
+    dailyProgress: {},
+    weeklyProgress: {},
+    dailyClaimedIds: [],
+    weeklyClaimedIds: [],
+  };
+}
+
+export function refreshQuestResets(profile: PlayerProfile, now: Date = new Date()): PlayerProfile {
+  const todayKey = getLocalDateKey(now);
+  const weekKey = getLocalIsoWeekKey(now);
+  const cur = profile.quests ?? createInitialQuestProgress(now);
+  const needDailyReset = cur.dailyDateKey !== todayKey;
+  const needWeeklyReset = cur.weeklyWeekKey !== weekKey;
+  if (!needDailyReset && !needWeeklyReset) {
+    return profile;
+  }
+  return {
+    ...profile,
+    quests: {
+      dailyDateKey: todayKey,
+      weeklyWeekKey: weekKey,
+      dailyProgress: needDailyReset ? {} : cur.dailyProgress,
+      weeklyProgress: needWeeklyReset ? {} : cur.weeklyProgress,
+      dailyClaimedIds: needDailyReset ? [] : cur.dailyClaimedIds,
+      weeklyClaimedIds: needWeeklyReset ? [] : cur.weeklyClaimedIds,
+    },
+  };
+}
+
+export function incrementQuestMetrics(
+  profile: PlayerProfile,
+  deltas: Partial<Record<QuestMetricKey, number>>,
+  now: Date = new Date()
+): PlayerProfile {
+  const refreshed = refreshQuestResets(profile, now);
+  const nextDaily = { ...refreshed.quests.dailyProgress };
+  const nextWeekly = { ...refreshed.quests.weeklyProgress };
+
+  const dailyKeys: QuestMetricKey[] = ['enemiesKilled', 'wavesCleared', 'anyUpgrades', 'summons'];
+  const weeklyKeys: QuestMetricKey[] = ['bossesKilled', 'wavesCleared', 'summons', 'heroUpgrades'];
+
+  for (const key of dailyKeys) {
+    const add = deltas[key] ?? 0;
+    if (add > 0) {
+      nextDaily[key] = (nextDaily[key] ?? 0) + add;
+    }
+  }
+  for (const key of weeklyKeys) {
+    const add = deltas[key] ?? 0;
+    if (add > 0) {
+      nextWeekly[key] = (nextWeekly[key] ?? 0) + add;
+    }
+  }
+
+  return {
+    ...refreshed,
+    quests: {
+      ...refreshed.quests,
+      dailyProgress: nextDaily,
+      weeklyProgress: nextWeekly,
+    },
+  };
+}
+
+export function getClaimableQuestCount(profile: PlayerProfile, now: Date = new Date()): number {
+  const fresh = refreshQuestResets(profile, now);
+  let count = 0;
+  for (const q of DAILY_QUESTS) {
+    const progress = fresh.quests.dailyProgress[q.metric] ?? 0;
+    if (progress >= q.target && !fresh.quests.dailyClaimedIds.includes(q.id)) {
+      count += 1;
+    }
+  }
+  for (const q of WEEKLY_QUESTS) {
+    const progress = fresh.quests.weeklyProgress[q.metric] ?? 0;
+    if (progress >= q.target && !fresh.quests.weeklyClaimedIds.includes(q.id)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function canClaimDailyLogin(profile: PlayerProfile, now: Date = new Date()): boolean {
+  if (profile.loginDayCount >= SEVEN_DAY_LOGIN_REWARDS.length) return false;
+  return profile.lastLoginClaimDate !== getLocalDateKey(now);
+}
+
 export function createStarterProfile(): PlayerProfile {
   return {
-    gems: 3600,
-    gold: 4500,
+    gems: 100,
+    gold: 100,
     level: 1,
     exp: 0,
     pityCount: 0,
@@ -2186,65 +2443,32 @@ export function createStarterProfile(): PlayerProfile {
     totalPulls: 0,
     highestWave: 1,
     campaignStage: 1,
-    traitTokens: 12,
-    soulShards: 40,
-    starFragments: 80,
+    traitTokens: 0,
+    soulShards: 0,
+    starFragments: 0,
     elementalStones: {
-      Fire: 12,
-      Water: 12,
-      Wind: 12,
-      Light: 10,
-      Dark: 10,
+      Fire: 0,
+      Water: 0,
+      Wind: 0,
+      Light: 0,
+      Dark: 0,
     },
     ownedHeroes: {
-      FireDragonFighter: {
-        id: 'FireDragonFighter',
-        level: 18,
-        levelCap: 20,
-        stars: 1,
-        copies: 1,
-        traitId: 'strong',
-      },
       GoldenWarrior: {
         id: 'GoldenWarrior',
-        level: 16,
+        level: 1,
         levelCap: 20,
-        stars: 1,
+        stars: 0,
         copies: 0,
-        traitId: 'precise',
-      },
-      BlackSwordsman: {
-        id: 'BlackSwordsman',
-        level: 15,
-        levelCap: 20,
-        stars: 1,
-        copies: 1,
-        traitId: 'swift',
-      },
-      GreenSparkHero: {
-        id: 'GreenSparkHero',
-        level: 15,
-        levelCap: 20,
-        stars: 1,
-        copies: 0,
-        traitId: 'tough',
+        traitId: null,
       },
     },
-    gearInventory: [
-      // Ready-to-use 3-Piece VanguardIron (R) Set on FireDragonFighter
-      { uid: 'starter-1', templateId: 'wpn_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: 'FireDragonFighter' },
-      { uid: 'starter-2', templateId: 'arm_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: 'FireDragonFighter' },
-      { uid: 'starter-3', templateId: 'rel_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: 'FireDragonFighter' },
-      // Extra SR ArcaneMystic + duplicates for immediate Gear testing & +5 Limit Break preview
-      { uid: 'starter-4', templateId: 'wpn_arcane_mystic', level: 0, limitBroken: false, equippedHeroId: 'GoldenWarrior' },
-      { uid: 'starter-5', templateId: 'arm_arcane_mystic', level: 0, limitBroken: false, equippedHeroId: 'BlackSwordsman' },
-      { uid: 'starter-6', templateId: 'wpn_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: null },
-      { uid: 'starter-7', templateId: 'wpn_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: null },
-      { uid: 'starter-8', templateId: 'wpn_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: null },
-      { uid: 'starter-9', templateId: 'wpn_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: null },
-      { uid: 'starter-10', templateId: 'wpn_vanguard_iron', level: 0, limitBroken: false, equippedHeroId: null },
-    ],
-    equippedSquad: ['FireDragonFighter', 'GoldenWarrior', 'BlackSwordsman', 'GreenSparkHero'],
+    gearInventory: [],
+    equippedSquad: ['GoldenWarrior'],
+    quests: createInitialQuestProgress(),
+    redeemedCodes: [],
+    loginDayCount: 0,
+    lastLoginClaimDate: null,
     settings: {
       speed: 1,
       autoBattle: true,
@@ -2253,7 +2477,7 @@ export function createStarterProfile(): PlayerProfile {
   };
 }
 
-export const STORAGE_KEY = 'anime_pixel_moon_legends_save_v5';
+export const STORAGE_KEY = 'anime_pixel_moon_legends_save_v6';
 
 function resolveHeroId(rawId: string): string | null {
   if (HEROES[rawId]) return rawId;
@@ -2265,6 +2489,29 @@ function resolveGearTemplateId(rawId: string): string | null {
   if (GEAR_TEMPLATES[rawId]) return rawId;
   const mapped = LEGACY_GEAR_TEMPLATE_MAP[rawId];
   return mapped && GEAR_TEMPLATES[mapped] ? mapped : null;
+}
+
+function sanitizeQuestProgressRecord(
+  raw: unknown
+): Partial<Record<QuestMetricKey, number>> {
+  const out: Partial<Record<QuestMetricKey, number>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const keys: QuestMetricKey[] = [
+    'enemiesKilled',
+    'wavesCleared',
+    'anyUpgrades',
+    'summons',
+    'bossesKilled',
+    'heroUpgrades',
+  ];
+  const src = raw as Record<string, unknown>;
+  for (const k of keys) {
+    const val = Number(src[k]);
+    if (Number.isFinite(val) && val > 0) {
+      out[k] = Math.floor(val);
+    }
+  }
+  return out;
 }
 
 export function normalizeProfile(raw: unknown): PlayerProfile {
@@ -2281,11 +2528,14 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
           const cap =
             data.levelCap === 40 || data.levelCap === 60 || data.levelCap === 80 ? data.levelCap : 20;
           const prev = validOwned[id];
+          const parsedStars = Number.isFinite(Number(data.stars))
+            ? Math.max(0, Math.min(MAX_HERO_STARS, Math.floor(Number(data.stars))))
+            : 0;
           validOwned[id] = {
             id,
             level: Math.max(prev?.level ?? 1, Math.min(cap, Math.max(1, Number(data.level) || 1))),
             levelCap: prev ? (Math.max(prev.levelCap, cap) as 20 | 40 | 60 | 80) : cap,
-            stars: Math.max(prev?.stars ?? 1, Math.min(MAX_HERO_STARS, Math.max(1, Number(data.stars) || 1))),
+            stars: prev ? Math.max(prev.stars, parsedStars) : parsedStars,
             copies: (prev?.copies ?? 0) + Math.max(0, Number(data.copies) || 0),
             traitId: data.traitId && TRAITS[data.traitId] ? data.traitId : (prev?.traitId ?? null),
           };
@@ -2338,7 +2588,48 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       }
     }
 
-    return {
+    const rawQuests = parsed.quests && typeof parsed.quests === 'object' ? parsed.quests : null;
+    const normalizedQuests: QuestProgressState = {
+      dailyDateKey:
+        typeof rawQuests?.dailyDateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rawQuests.dailyDateKey)
+          ? rawQuests.dailyDateKey
+          : base.quests.dailyDateKey,
+      weeklyWeekKey:
+        typeof rawQuests?.weeklyWeekKey === 'string' && /^\d{4}-W\d{2}$/.test(rawQuests.weeklyWeekKey)
+          ? rawQuests.weeklyWeekKey
+          : base.quests.weeklyWeekKey,
+      dailyProgress: sanitizeQuestProgressRecord(rawQuests?.dailyProgress),
+      weeklyProgress: sanitizeQuestProgressRecord(rawQuests?.weeklyProgress),
+      dailyClaimedIds: Array.isArray(rawQuests?.dailyClaimedIds)
+        ? rawQuests.dailyClaimedIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      weeklyClaimedIds: Array.isArray(rawQuests?.weeklyClaimedIds)
+        ? rawQuests.weeklyClaimedIds.filter((x): x is string => typeof x === 'string')
+        : [],
+    };
+
+    const normalizedRedeemed = Array.isArray(parsed.redeemedCodes)
+      ? Array.from(
+          new Set(
+            parsed.redeemedCodes
+              .filter((c): c is string => typeof c === 'string')
+              .map((c) => c.trim().toLowerCase())
+              .filter(Boolean)
+          )
+        )
+      : [];
+
+    const normalizedLoginDayCount = Math.max(
+      0,
+      Math.min(SEVEN_DAY_LOGIN_REWARDS.length, Math.floor(Number(parsed.loginDayCount) || 0))
+    );
+    const normalizedLastLoginDate =
+      typeof parsed.lastLoginClaimDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastLoginClaimDate)
+        ? parsed.lastLoginClaimDate
+        : null;
+
+    const normalized: PlayerProfile = {
       ...base,
       gems: Math.max(0, Math.floor(Number(parsed.gems ?? base.gems) || 0)),
       gold: Math.max(0, Math.floor(Number(parsed.gold ?? base.gold) || 0)),
@@ -2360,14 +2651,20 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         Dark: Math.max(0, Math.floor(Number(parsed.elementalStones?.Dark ?? base.elementalStones.Dark) || 0)),
       },
       ownedHeroes,
-      gearInventory: migratedGear.length > 0 ? migratedGear : base.gearInventory,
+      gearInventory: Array.isArray(parsed.gearInventory) ? migratedGear : base.gearInventory,
       equippedSquad,
+      quests: normalizedQuests,
+      redeemedCodes: normalizedRedeemed,
+      loginDayCount: normalizedLoginDayCount,
+      lastLoginClaimDate: normalizedLastLoginDate,
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,
         autoBattle: parsed.settings?.autoBattle !== false,
         autoSalvageRSR: Boolean(parsed.settings?.autoSalvageRSR),
       },
     };
+
+    return refreshQuestResets(normalized);
   } catch {
     return base;
   }
@@ -2375,10 +2672,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
 
 export function loadSavedProfile(): PlayerProfile {
   try {
-    const raw =
-      localStorage.getItem(STORAGE_KEY) ??
-      localStorage.getItem('anime_pixel_moon_legends_save_v4') ??
-      localStorage.getItem('anime_pixel_moon_legends_save_v3');
+    const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createStarterProfile();
     const parsed = JSON.parse(raw) as unknown;
     return normalizeProfile(parsed);

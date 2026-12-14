@@ -11,6 +11,13 @@ import {
   Gem,
   Sword,
   Zap,
+  ScrollText,
+  Gift,
+  CalendarDays,
+  CheckCircle2,
+  Clock,
+  Ticket,
+  Crown,
 } from 'lucide-react';
 import {
   HEROES,
@@ -32,6 +39,11 @@ import {
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
   MAX_HERO_STARS,
+  DAILY_QUESTS,
+  WEEKLY_QUESTS,
+  SEVEN_DAY_LOGIN_REWARDS,
+  canClaimDailyLogin,
+  refreshQuestResets,
   calculateHeroStats,
   getStarUpgradeRequirement,
   getHeroLevelUpGoldCost,
@@ -50,6 +62,7 @@ import {
   type ElementType,
   type RarityType,
   type TraitRarity,
+  type QuestCategory,
 } from '../game/data';
 import { HeroPortraitFrame, RarityBadge } from '../game/pixelSprites';
 import { soundFX } from '../game/sound';
@@ -79,7 +92,19 @@ export interface SummonPullResult {
   starFragmentsGained: number;
 }
 
-export type GameTab = 'Play' | 'Heroes' | 'Bag' | 'Summon' | 'Modes';
+export interface RedeemCodeResult {
+  ok: boolean;
+  message: string;
+}
+
+export interface LoginClaimResult {
+  day: number;
+  rewardText: string;
+  ssrHeroId?: string;
+  isDuplicate?: boolean;
+}
+
+export type GameTab = 'Play' | 'Heroes' | 'Bag' | 'Summon' | 'Modes' | 'Quests' | 'Redeem' | 'Login7';
 type HeroSubTab = 'roster' | 'gear' | 'traits' | 'stars';
 
 function formatGearStatSummary(gear: GearInstance): string {
@@ -122,6 +147,9 @@ interface GameModalsProps {
   onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid'>) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onResetSave: () => void;
+  onClaimQuest: (category: QuestCategory, questId: string) => void;
+  onRedeemCode: (rawCode: string) => RedeemCodeResult;
+  onClaimLoginDay: () => LoginClaimResult | null;
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
@@ -149,10 +177,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onSwitchMode,
   onStartElementalRaid,
   onResetSave,
+  onClaimQuest,
+  onRedeemCode,
+  onClaimLoginDay,
 }) => {
   const [heroSubTab, setHeroSubTab] = useState<HeroSubTab>('roster');
   const [selectedTraitHeroId, setSelectedTraitHeroId] = useState<string>(
-    () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'FireDragonFighter'
+    () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'GoldenWarrior'
   );
   const [slotFilter, setSlotFilter] = useState<'All' | GearSlot | 'Items'>('All');
   const [selectedBagGearUid, setSelectedBagGearUid] = useState<string | null>(null);
@@ -164,6 +195,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
     uid: string;
     ok: boolean;
     msg: string;
+  } | null>(null);
+  const [questTab, setQuestTab] = useState<QuestCategory>('daily');
+  const [redeemInput, setRedeemInput] = useState('');
+  const [redeemFeedback, setRedeemFeedback] = useState<RedeemCodeResult | null>(null);
+  const [ssrCelebration, setSsrCelebration] = useState<{
+    heroId: string;
+    isDuplicate: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -255,6 +293,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       {activeTab === 'Bag' && 'กระเป๋าอุปกรณ์ & ไอเทม'}
                       {activeTab === 'Summon' && 'แท่นอัญเชิญจันทราทมิฬ'}
                       {activeTab === 'Modes' && 'เลือกโหมดด่าน & บอสเรด'}
+                      {activeTab === 'Quests' && 'ภารกิจรายวัน & รายสัปดาห์'}
+                      {activeTab === 'Redeem' && 'แลกรหัสรับของรางวัล'}
+                      {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
                     </h2>
                   </div>
                 </div>
@@ -288,6 +329,26 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 {activeTab === 'Modes' && (
                   <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
                     CP {totalSquadCP.toLocaleString()}
+                  </span>
+                )}
+                {activeTab === 'Quests' && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                    <Clock className="h-3 w-3 text-[#E6C786]" />
+                    รายวัน 00:00 · สัปดาห์ จันทร์ 00:00
+                  </span>
+                )}
+                {activeTab === 'Redeem' && (
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-sky-200 tabular-nums">
+                    <CurrencyKitIcon kind="gem" size={14} />
+                    {profile.gems.toLocaleString()}
+                    <span className="text-[#E6C786]/40">·</span>
+                    <CurrencyKitIcon kind="gold" size={14} />
+                    <span className="text-[#FFF2CC]">{profile.gold.toLocaleString()}</span>
+                  </span>
+                )}
+                {activeTab === 'Login7' && (
+                  <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
+                    เช็คอินแล้ว {profile.loginDayCount}/7 วัน · รีเซ็ต 00:00 น.
                   </span>
                 )}
               </div>
@@ -1544,6 +1605,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           );
                         })}
                       </div>
+                    ) : filteredBagGear.length === 0 ? (
+                      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#E6C786]/30 bg-[#0F1426]/80 px-4 py-8 text-center">
+                        <Sword className="h-7 w-7 text-slate-500" />
+                        <div className="mt-2 font-display text-xs font-bold text-[#FFF2CC]">
+                          ยังไม่มีอุปกรณ์ในหมวดนี้
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          ผ่านเวฟหรือปราบบอสเพื่อรับอุปกรณ์ใหม่และเพิ่มพลังรบให้ทีม!
+                        </p>
+                      </div>
                     ) : (
                       <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-5 md:grid-cols-6">
                         {filteredBagGear.map((gear) => {
@@ -1956,10 +2027,509 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   onClose={onClose}
                 />
               )}
+
+              {/* ================= DAILY & WEEKLY QUESTS TAB ================= */}
+              {activeTab === 'Quests' && (() => {
+                const freshProfile = refreshQuestResets(profile);
+                const dailyClaimable = DAILY_QUESTS.filter(
+                  (q) =>
+                    (freshProfile.quests.dailyProgress[q.metric] ?? 0) >= q.target &&
+                    !freshProfile.quests.dailyClaimedIds.includes(q.id)
+                ).length;
+                const weeklyClaimable = WEEKLY_QUESTS.filter(
+                  (q) =>
+                    (freshProfile.quests.weeklyProgress[q.metric] ?? 0) >= q.target &&
+                    !freshProfile.quests.weeklyClaimedIds.includes(q.id)
+                ).length;
+
+                const activeList = questTab === 'daily' ? DAILY_QUESTS : WEEKLY_QUESTS;
+                const progressMap =
+                  questTab === 'daily'
+                    ? freshProfile.quests.dailyProgress
+                    : freshProfile.quests.weeklyProgress;
+                const claimedIds =
+                  questTab === 'daily'
+                    ? freshProfile.quests.dailyClaimedIds
+                    : freshProfile.quests.weeklyClaimedIds;
+
+                return (
+                  <div className="space-y-2.5">
+                    {/* Sub-tabs: Daily / Weekly */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6C786]/20 pb-2">
+                      <div className="flex items-center gap-1 rounded-lg border border-[#E6C786]/25 bg-[#0B0E17] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setQuestTab('daily');
+                          }}
+                          className={`ui-spring-btn relative flex items-center gap-1.5 rounded px-3 py-1 text-xs font-bold whitespace-nowrap ${
+                            questTab === 'daily'
+                              ? 'ui-gold-bevel text-[#FFF2CC]'
+                              : 'text-slate-400 hover:text-slate-100'
+                          }`}
+                        >
+                          <ScrollText className="h-3.5 w-3.5" />
+                          <span>เควสรายวัน</span>
+                          {dailyClaimable > 0 && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                              {dailyClaimable}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setQuestTab('weekly');
+                          }}
+                          className={`ui-spring-btn relative flex items-center gap-1.5 rounded px-3 py-1 text-xs font-bold whitespace-nowrap ${
+                            questTab === 'weekly'
+                              ? 'ui-gold-bevel text-[#FFF2CC]'
+                              : 'text-slate-400 hover:text-slate-100'
+                          }`}
+                        >
+                          <Crown className="h-3.5 w-3.5" />
+                          <span>เควสสัปดาห์</span>
+                          {weeklyClaimable > 0 && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                              {weeklyClaimable}
+                            </span>
+                          )}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <Clock className="h-3 w-3 text-[#E6C786]" />
+                        <span>
+                          {questTab === 'daily'
+                            ? 'รีเซ็ตอัตโนมัติทุกวันเวลา 00:00 น.'
+                            : 'รีเซ็ตอัตโนมัติทุกวันจันทร์เวลา 00:00 น.'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Compact 2-column Quest Cards */}
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {activeList.map((q) => {
+                        const rawVal = progressMap[q.metric] ?? 0;
+                        const clamped = Math.min(q.target, rawVal);
+                        const pct = Math.min(100, Math.round((clamped / Math.max(1, q.target)) * 100));
+                        const isClaimed = claimedIds.includes(q.id);
+                        const canClaim = rawVal >= q.target && !isClaimed;
+
+                        return (
+                          <div
+                            key={q.id}
+                            className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                              canClaim
+                                ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.22)]'
+                                : isClaimed
+                                  ? 'border-emerald-500/30 bg-[#0E1524]/80 opacity-80'
+                                  : 'border-slate-800 bg-[#12182C]'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                                  {q.titleThai}
+                                </div>
+                                <div className="mt-1 flex items-center gap-2">
+                                  <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                                    <div
+                                      className={`h-full transition-all duration-200 ${
+                                        isClaimed
+                                          ? 'bg-emerald-500'
+                                          : canClaim
+                                            ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
+                                            : 'bg-gradient-to-r from-sky-600 to-sky-400'
+                                      }`}
+                                      style={{ width: `${pct}%` }}
+                                    />
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
+                                    {clamped}/{q.target}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Reward Pill */}
+                              <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
+                                {q.rewardGems ? (
+                                  <span className="inline-flex items-center gap-1 text-sky-200">
+                                    <CurrencyKitIcon kind="gem" size={14} />+{q.rewardGems.toLocaleString()}
+                                  </span>
+                                ) : null}
+                                {q.rewardGold ? (
+                                  <span className="inline-flex items-center gap-1 text-[#FFF2CC]">
+                                    <CurrencyKitIcon kind="gold" size={14} />+{q.rewardGold.toLocaleString()}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end">
+                              {isClaimed ? (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  รับรางวัลแล้ว
+                                </span>
+                              ) : canClaim ? (
+                                <ChamferButton
+                                  variant="confirm"
+                                  shimmer
+                                  innerClassName="px-3 py-1 text-xs"
+                                  onClick={() => {
+                                    soundFX.playConfirmChime();
+                                    onClaimQuest(q.category, q.id);
+                                  }}
+                                >
+                                  <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                                  <span>รับรางวัล</span>
+                                </ChamferButton>
+                              ) : (
+                                <span className="rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                                  กำลังดำเนินการ ({pct}%)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* ================= REDEEM CODE TAB ================= */}
+              {activeTab === 'Redeem' && (
+                <div className="mx-auto max-w-lg space-y-3 py-1">
+                  <div className="rounded-xl border border-[#E6C786]/35 bg-gradient-to-br from-[#171C35] to-[#0E1324] p-3.5">
+                    <div className="flex items-center gap-2">
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E6C786]/50 bg-[#231D3A]">
+                        <Ticket className="h-4 w-4 text-[#E6C786]" />
+                      </div>
+                      <div>
+                        <h3 className="font-display text-sm font-bold text-[#FFF2CC]">
+                          ใส่รหัสแลกรับของรางวัล (Redeem Code)
+                        </h3>
+                        <p className="text-[11px] text-slate-400">
+                          พิมพ์โค้ดกิจกรรมเพื่อรับเพชรและทองทันที (ไม่แยกตัวพิมพ์เล็ก-ใหญ่)
+                        </p>
+                      </div>
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const res = onRedeemCode(redeemInput);
+                        setRedeemFeedback(res);
+                        if (res.ok) {
+                          soundFX.playConfirmChime();
+                          setRedeemInput('');
+                        } else {
+                          soundFX.playUiClick();
+                        }
+                      }}
+                      className="mt-3 flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        value={redeemInput}
+                        onChange={(e) => {
+                          setRedeemInput(e.target.value);
+                          if (redeemFeedback) setRedeemFeedback(null);
+                        }}
+                        placeholder="กรอกรหัส เช่น welcome"
+                        maxLength={32}
+                        className="min-w-0 flex-1 rounded-lg border border-[#E6C786]/40 bg-[#090C16] px-3 py-2 font-mono text-xs font-bold text-[#FFF2CC] placeholder-slate-500 outline-none focus:border-[#E6C786]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!redeemInput.trim()}
+                        className="ui-spring-btn shrink-0 rounded-lg border border-[#E6C786] bg-gradient-to-b from-amber-500/85 to-amber-700/90 px-4 py-2 font-display text-xs font-bold text-[#FFF2CC] shadow hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        แลกรับรางวัล
+                      </button>
+                    </form>
+
+                    {redeemFeedback && (
+                      <div
+                        className={`mt-2.5 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold ${
+                          redeemFeedback.ok
+                            ? 'border-emerald-400/60 bg-emerald-950/55 text-emerald-200'
+                            : 'border-rose-400/60 bg-rose-950/55 text-rose-200'
+                        }`}
+                      >
+                        {redeemFeedback.ok ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" />
+                        ) : (
+                          <X className="h-4 w-4 shrink-0 text-rose-300" />
+                        )}
+                        <span>{redeemFeedback.message}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {profile.redeemedCodes.length > 0 && (
+                    <div className="rounded-xl border border-slate-800 bg-[#0F1426] p-3">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        รหัสที่แลกรับไปแล้ว ({profile.redeemedCodes.length})
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {profile.redeemedCodes.map((code) => (
+                          <span
+                            key={code}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-500/35 bg-emerald-950/35 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-200 uppercase"
+                          >
+                            <Check className="h-3 w-3" />
+                            {code}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ================= 7-DAY LOGIN REWARD TAB ================= */}
+              {activeTab === 'Login7' && (() => {
+                const claimableToday = canClaimDailyLogin(profile);
+                const nextDayNumber = profile.loginDayCount + 1;
+                const allClaimed = profile.loginDayCount >= SEVEN_DAY_LOGIN_REWARDS.length;
+
+                const triggerClaimToday = () => {
+                  const res = onClaimLoginDay();
+                  if (!res) return;
+                  soundFX.playConfirmChime();
+                  if (res.ssrHeroId) {
+                    setSsrCelebration({
+                      heroId: res.ssrHeroId,
+                      isDuplicate: Boolean(res.isDuplicate),
+                    });
+                  }
+                };
+
+                return (
+                  <div className="space-y-2.5">
+                    {/* Top Action Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6C786]/35 bg-[#0F1426] px-3 py-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                          <CalendarDays className="h-4 w-4 text-[#E6C786]" />
+                          <span>เช็คอินรับรางวัลต่อเนื่อง 7 วัน</span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          {allClaimed
+                            ? 'ยินดีด้วย! คุณรับรางวัลล็อกอินครบทั้ง 7 วันเรียบร้อยแล้ว'
+                            : claimableToday
+                              ? `วันนี้รับได้: วันที่ ${nextDayNumber} · รีเซ็ตสิทธิ์วันถัดไปเวลา 00:00 น.`
+                              : 'รับรางวัลของวันนี้ไปแล้ว · วันถัดไปจะปลดล็อกหลัง 00:00 น.'}
+                        </p>
+                      </div>
+
+                      {claimableToday && !allClaimed && (
+                        <ChamferButton
+                          variant="confirm"
+                          shimmer
+                          innerClassName="px-3.5 py-1.5 text-xs"
+                          onClick={triggerClaimToday}
+                        >
+                          <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                          <span>รับรางวัลวันที่ {nextDayNumber}</span>
+                        </ChamferButton>
+                      )}
+                    </div>
+
+                    {/* 7 Daily Reward Cards (Day 7 Highlight Span) */}
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {SEVEN_DAY_LOGIN_REWARDS.map((reward) => {
+                        const isClaimed = profile.loginDayCount >= reward.day;
+                        const isTodayClaimable = claimableToday && reward.day === nextDayNumber;
+                        const isDay7 = reward.day === 7;
+
+                        return (
+                          <button
+                            key={reward.day}
+                            type="button"
+                            disabled={!isTodayClaimable}
+                            onClick={() => {
+                              if (isTodayClaimable) triggerClaimToday();
+                            }}
+                            className={`relative flex flex-col items-center justify-between gap-1.5 rounded-xl border p-2.5 text-center transition-all ${
+                              isDay7 ? 'col-span-2' : ''
+                            } ${
+                              isTodayClaimable
+                                ? isDay7
+                                  ? 'cursor-pointer border-[#FFF2CC] bg-gradient-to-br from-[#42235C] via-[#2B1D48] to-[#1A1633] shadow-[0_0_20px_rgba(245,158,11,0.42)] ring-1 ring-amber-400/80 hover:brightness-110'
+                                  : 'cursor-pointer border-[#E6C786] bg-gradient-to-br from-[#272044] to-[#131932] shadow-[0_0_16px_rgba(230,199,134,0.3)] hover:brightness-110'
+                                : isClaimed
+                                  ? 'cursor-default border-emerald-500/40 bg-[#0E1826]/90 opacity-80'
+                                  : isDay7
+                                    ? 'cursor-default border-amber-400/50 bg-gradient-to-br from-[#29173B]/90 to-[#14172C]'
+                                    : 'cursor-default border-slate-800 bg-[#12172A]'
+                            }`}
+                          >
+                            {/* Day header badge */}
+                            <div className="flex w-full items-center justify-between gap-1">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                                  isDay7
+                                    ? 'bg-amber-500/30 text-amber-200'
+                                    : isTodayClaimable
+                                      ? 'bg-[#E6C786]/25 text-[#FFF2CC]'
+                                      : 'bg-slate-800/80 text-slate-300'
+                                }`}
+                              >
+                                วันที่ {reward.day}
+                              </span>
+                              {isClaimed && (
+                                <span className="inline-flex items-center gap-0.5 font-mono text-[10px] font-bold text-emerald-300">
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  รับแล้ว
+                                </span>
+                              )}
+                              {isTodayClaimable && (
+                                <span className="animate-pulse rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                                  กดรับ!
+                                </span>
+                              )}
+                              {!isClaimed && !isTodayClaimable && isDay7 && (
+                                <RarityBadge rarity="SSR" compact />
+                              )}
+                            </div>
+
+                            {/* Reward Visual */}
+                            <div className="flex flex-col items-center justify-center py-0.5">
+                              {reward.type === 'gems' && (
+                                <CurrencyKitIcon kind="gem" size={30} />
+                              )}
+                              {reward.type === 'gold' && (
+                                <CurrencyKitIcon kind="gold" size={30} />
+                              )}
+                              {reward.type === 'ssr_hero' && (
+                                <div className="flex items-center gap-2">
+                                  <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-300/80 bg-gradient-to-br from-amber-500/35 to-purple-700/45 shadow-[0_0_14px_rgba(251,191,36,0.4)]">
+                                    <Sparkles className="h-5 w-5 text-amber-200" />
+                                  </div>
+                                  <div className="text-left">
+                                    <div className="flex items-center gap-1">
+                                      <RarityBadge rarity="SSR" compact />
+                                      <span className="font-display text-xs font-bold text-amber-200">
+                                        ฮีโร่ SSR ฟรี!
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-amber-100/80">
+                                      {reward.sublabelThai}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Reward Label */}
+                            <div className="w-full">
+                              <div
+                                className={`truncate font-display text-xs font-bold ${
+                                  isDay7
+                                    ? 'text-amber-200'
+                                    : reward.type === 'gems'
+                                      ? 'text-sky-200'
+                                      : 'text-[#FFF2CC]'
+                                }`}
+                              >
+                                {reward.labelThai}
+                              </div>
+                              {!isDay7 && reward.sublabelThai && (
+                                <div className="truncate text-[10px] text-slate-400">
+                                  {reward.sublabelThai}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </ChamferedModalFrame>
         </div>
       )}
+
+      {/* Day 7 Free Random SSR Hero Celebration Popup */}
+      {ssrCelebration && HEROES[ssrCelebration.heroId] && (() => {
+        const hero = HEROES[ssrCelebration.heroId];
+        const elem = ELEMENT_INFO[hero.element];
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+          >
+            <ChamferedModalFrame className="w-full max-w-sm p-4 text-center">
+              <div className="flex flex-col items-center gap-2.5">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/70 bg-amber-500/20 px-3 py-0.5 font-display text-xs font-bold text-amber-200">
+                  <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                  <span>รางวัลล็อกอินวันที่ 7 · ฮีโร่ SSR ฟรี!</span>
+                </div>
+
+                <div className="mt-1 rounded-2xl border-2 border-amber-400/85 bg-gradient-to-b from-[#2A1B45] to-[#11152A] p-3 shadow-[0_0_28px_rgba(245,158,11,0.4)]">
+                  <HeroPortraitFrame heroId={hero.id} size={76} showRarityTag={false} />
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-center gap-1.5">
+                    <RarityBadge rarity={hero.rarity} />
+                    <h3 className="font-display text-lg font-bold text-amber-200">
+                      {hero.nameThai}
+                    </h3>
+                  </div>
+                  <div className="text-xs text-slate-300">
+                    {hero.titleThai} · ธาตุ{elem.nameThai} · ท่าไม้ตาย: {hero.ultimateNameThai}
+                  </div>
+                  <div className="pt-1 font-mono text-xs font-bold text-emerald-300">
+                    {ssrCelebration.isDuplicate
+                      ? 'มีฮีโร่นี้อยู่แล้ว · ได้รับร่างซ้ำ +1 สำหรับอัปดาว!'
+                      : 'เข้าร่วมทีมของคุณแล้ว! (Lv.1 · ★1)'}
+                  </div>
+                </div>
+
+                <div className="mt-2 flex w-full gap-2">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full py-2 text-xs"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      setSsrCelebration(null);
+                    }}
+                  >
+                    <span>ยอดเยี่ยม!</span>
+                  </ChamferButton>
+                  {onSwitchTab && (
+                    <ChamferButton
+                      variant="cancel"
+                      className="w-full"
+                      innerClassName="w-full py-2 text-xs"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setSsrCelebration(null);
+                        onSwitchTab('Heroes');
+                      }}
+                    >
+                      <span>จัดทีมเลย</span>
+                    </ChamferButton>
+                  )}
+                </div>
+              </div>
+            </ChamferedModalFrame>
+          </div>
+        );
+      })()}
     </>
   );
 };

@@ -669,12 +669,23 @@ export function spawnWaveEnemies(
     return spawnElementalRaidEnemies(raidElement, wave);
   }
   const isBossWave = wave % 5 === 0;
-  const scale = (1 + (wave - 1) * 0.24) * GAME_MODES[mode].enemyScale;
+  // Balanced early curve for Waves 1-9 (solo Lv.1-10 starter Goku can clear & earn initial gold/EXP),
+  // followed by a steeper exponential scaling wall starting at Stage/Wave 10++
+  const baseAtWave9 = 0.62 + 8 * 0.14; // 1.74
+  const rawWaveScale =
+    wave < 10
+      ? 0.62 + (Math.max(1, wave) - 1) * 0.14
+      : baseAtWave9 * Math.pow(1.3, wave - 9);
+  const scale = rawWaveScale * GAME_MODES[mode].enemyScale;
+  const bossHpMult = wave >= 10 ? (wave % 10 === 0 ? 1.75 : 1.45) : 1.0;
+  const bossAtkMult = wave >= 10 ? (wave % 10 === 0 ? 1.45 : 1.3) : 1.0;
+  const bossDefMult = wave >= 10 ? 1.35 : 1.0;
   const enemies: CombatUnit[] = [];
 
   if (isBossWave) {
     const boss = BOSS_TEMPLATES[(Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length];
     const [bx, by] = BOSS_SLOTS[0];
+    const bossMaxHP = Math.floor(1450 * scale * bossHpMult);
     enemies.push({
       unitId: `boss_${wave}`,
       rarity: 'SSR',
@@ -688,13 +699,13 @@ export function spawnWaveEnemies(
       isEnemy: true,
       isBoss: true,
       facing: 'left',
-      maxHP: Math.floor(1450 * scale),
-      hp: Math.floor(1450 * scale),
-      atk: Math.floor(98 * scale),
-      def: Math.floor(42 * scale),
-      spd: 88,
-      critRate: 0.15,
-      critDamage: 1.6,
+      maxHP: bossMaxHP,
+      hp: bossMaxHP,
+      atk: Math.floor(98 * scale * bossAtkMult),
+      def: Math.floor(42 * scale * bossDefMult),
+      spd: wave >= 10 ? Math.min(118, 88 + Math.floor((wave - 9) * 1.5)) : 88,
+      critRate: wave >= 10 ? 0.2 : 0.15,
+      critDamage: wave >= 10 ? 1.75 : 1.6,
       ultDmgBonus: 0,
       energyRegenMult: 1,
       defIgnore: 0,
@@ -709,6 +720,7 @@ export function spawnWaveEnemies(
     for (let i = 0; i < 2; i++) {
       const tpl = ENEMY_TEMPLATES[(wave + i) % ENEMY_TEMPLATES.length];
       const [gx, gy] = BOSS_SLOTS[i + 1];
+      const minionMaxHP = Math.floor(380 * scale);
       enemies.push({
         unitId: `minion_${wave}_${i}`,
         rarity: 'R',
@@ -722,8 +734,8 @@ export function spawnWaveEnemies(
         isEnemy: true,
         isBoss: false,
         facing: 'left',
-        maxHP: Math.floor(380 * scale),
-        hp: Math.floor(380 * scale),
+        maxHP: minionMaxHP,
+        hp: minionMaxHP,
         atk: Math.floor(48 * scale),
         def: Math.floor(20 * scale),
         spd: 82 + i * 4,
@@ -741,10 +753,11 @@ export function spawnWaveEnemies(
       });
     }
   } else {
-    const count = Math.min(4, Math.max(2, 2 + Math.floor(wave / 3)));
+    const count = wave <= 2 ? 2 : wave <= 6 ? 3 : 4;
     for (let i = 0; i < count; i++) {
       const tpl = ENEMY_TEMPLATES[(wave * 2 + i) % ENEMY_TEMPLATES.length];
       const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
+      const mobMaxHP = Math.floor(340 * scale);
       enemies.push({
         unitId: `enemy_${wave}_${i}`,
         rarity: 'R',
@@ -758,12 +771,12 @@ export function spawnWaveEnemies(
         isEnemy: true,
         isBoss: false,
         facing: 'left',
-        maxHP: Math.floor(340 * scale),
-        hp: Math.floor(340 * scale),
+        maxHP: mobMaxHP,
+        hp: mobMaxHP,
         atk: Math.floor(44 * scale),
         def: Math.floor(18 * scale),
         spd: 78 + ((i * 5) % 14),
-        critRate: 0.08,
+        critRate: wave >= 10 ? 0.12 : 0.08,
         critDamage: 1.45,
         ultDmgBonus: 0,
         energyRegenMult: 1,
@@ -1742,6 +1755,7 @@ export interface StepWorldOptions {
   autoBattle: boolean;
   onCutIn?: (payload: UltimateCutInCallbackPayload) => void;
   onBossWarning?: (payload: BossWarningCallbackPayload) => void;
+  onEnemyKilled?: (isBoss: boolean) => void;
   onWaveWin: () => void;
   onWaveLose: () => void;
 }
@@ -1749,6 +1763,11 @@ export interface StepWorldOptions {
 export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions): void {
   const dt = Math.min(0.05, opts.dt);
   world.waveElapsed += dt;
+
+  // Snapshot alive enemies at tick start so we detect every kill reliably (melee/ranged/ult/burn)
+  const aliveEnemyIdsBefore = opts.onEnemyKilled
+    ? new Set(world.enemies.filter((e) => e.hp > 0).map((e) => e.unitId))
+    : null;
 
   if (world.screenShakeTimer > 0) {
     world.screenShakeTimer = Math.max(0, world.screenShakeTimer - dt);
@@ -2159,6 +2178,15 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
     p.age += dt;
     return p.age < p.maxLife;
   });
+
+  // 5B. Emit kill events for any enemies defeated during this tick
+  if (aliveEnemyIdsBefore && opts.onEnemyKilled) {
+    for (const enemy of world.enemies) {
+      if (enemy.hp <= 0 && aliveEnemyIdsBefore.has(enemy.unitId)) {
+        opts.onEnemyKilled(Boolean(enemy.isBoss || enemy.isElementalRaidBoss));
+      }
+    }
+  }
 
   // 6. Check Wave Win / Loss
   const aliveHeroes = world.heroes.filter((h) => h.hp > 0);

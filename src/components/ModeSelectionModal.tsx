@@ -465,7 +465,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
       {/* Slim Reset Save Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6C786]/20 pt-2.5">
         <span className="text-[11px] text-slate-400">
-          รีเซ็ตข้อมูลเซฟตัวอย่างในเบราว์เซอร์ (เริ่มใหม่พร้อมเพชร 3,600)
+          รีเซ็ตข้อมูลเซฟในเบราว์เซอร์ (เริ่มใหม่จาก Lv.1 · 100 เพชร · 100 ทอง)
         </span>
         {confirmReset ? (
           <div className="flex items-center gap-1.5">

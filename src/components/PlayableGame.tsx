@@ -28,6 +28,9 @@ import {
   Sparkles,
   User,
   UserCheck,
+  ScrollText,
+  CalendarDays,
+  Ticket,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
@@ -53,6 +56,15 @@ import {
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
   MAX_HERO_STARS,
+  DAILY_QUESTS,
+  WEEKLY_QUESTS,
+  REDEEM_CODES,
+  SEVEN_DAY_LOGIN_REWARDS,
+  getLocalDateKey,
+  refreshQuestResets,
+  incrementQuestMetrics,
+  getClaimableQuestCount,
+  canClaimDailyLogin,
   rollRandomTrait,
   getStarUpgradeRequirement,
   getHeroLevelUpGoldCost,
@@ -75,6 +87,7 @@ import {
   type GameMode,
   type ElementType,
   type RarityType,
+  type QuestCategory,
 } from '../game/data';
 import { soundFX } from '../game/sound';
 import {
@@ -110,7 +123,13 @@ import {
   type BossWarningCallbackPayload,
 } from '../game/combatEngine';
 import { BattlefieldCanvas } from './BattlefieldCanvas';
-import { GameModals, type GameTab, type SummonPullResult } from './GameModals';
+import {
+  GameModals,
+  type GameTab,
+  type SummonPullResult,
+  type RedeemCodeResult,
+  type LoginClaimResult,
+} from './GameModals';
 import { UltimateVfxOverlay, type ActiveUltimateScene } from './UltimateVfxOverlay';
 import {
   uiKitTextureManager,
@@ -203,7 +222,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
-  const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('FireDragonFighter');
+  const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('GoldenWarrior');
+  const [dateKeyTick, setDateKeyTick] = useState<string>(() => getLocalDateKey());
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(orientation: landscape)').matches
@@ -228,7 +248,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   // Authoritative 60 FPS collision-synced combat world ref
   const worldRef = useRef<CombatWorldState | null>(null);
   if (!worldRef.current) {
-    worldRef.current = createCombatWorld(loadSavedProfile(), 1, 'Endless', 'Fire', 'Normal');
+    worldRef.current = createCombatWorld(profile, 1, 'Endless', 'Fire', 'Normal');
   }
 
   // Lightweight HUD snapshot for Bottom Squad Bar HP/Energy bars (synced ~15Hz)
@@ -419,6 +439,29 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   }, []);
 
+  // Auto-check 00:00 local midnight / Monday 00:00 resets for Daily/Weekly Quests & 7-Day Login
+  useEffect(() => {
+    const checkPeriodResets = () => {
+      const todayKey = getLocalDateKey();
+      setDateKeyTick((prev) => (prev === todayKey ? prev : todayKey));
+      setProfile((prev) => {
+        const refreshed = refreshQuestResets(prev);
+        if (refreshed !== prev) {
+          profileRef.current = refreshed;
+        }
+        return refreshed;
+      });
+    };
+    const intervalId = window.setInterval(checkPeriodResets, 30000);
+    window.addEventListener('focus', checkPeriodResets);
+    document.addEventListener('visibilitychange', checkPeriodResets);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', checkPeriodResets);
+      document.removeEventListener('visibilitychange', checkPeriodResets);
+    };
+  }, []);
+
   // Track mobile/desktop landscape orientation, short-height landscape (<=550px), and fullscreen status
   useEffect(() => {
     const mqLandscape = window.matchMedia('(orientation: landscape)');
@@ -600,18 +643,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           ]
         : prevProfile.gearInventory;
 
-      const updatedRaidProfile: PlayerProfile = {
-        ...prevProfile,
-        gold: prevProfile.gold + loot.gold,
-        gems: prevProfile.gems + loot.gems,
-        traitTokens: prevProfile.traitTokens + loot.traitTokens,
-        starFragments: prevProfile.starFragments + loot.starFragments,
-        elementalStones: {
-          ...prevProfile.elementalStones,
-          [rElem]: (prevProfile.elementalStones[rElem] ?? 0) + loot.stones,
+      const updatedRaidProfile = incrementQuestMetrics(
+        {
+          ...prevProfile,
+          gold: prevProfile.gold + loot.gold,
+          gems: prevProfile.gems + loot.gems,
+          traitTokens: prevProfile.traitTokens + loot.traitTokens,
+          starFragments: prevProfile.starFragments + loot.starFragments,
+          elementalStones: {
+            ...prevProfile.elementalStones,
+            [rElem]: (prevProfile.elementalStones[rElem] ?? 0) + loot.stones,
+          },
+          gearInventory: nextGear,
         },
-        gearInventory: nextGear,
-      };
+        { wavesCleared: 1 }
+      );
       skipNextCloudDebounceRef.current = true;
       profileRef.current = updatedRaidProfile;
       setProfile(updatedRaidProfile);
@@ -698,25 +744,32 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         ]
       : prevProfile.gearInventory;
 
-    const updatedWaveProfile: PlayerProfile = {
-      ...prevProfile,
-      gold: prevProfile.gold + goldReward,
-      gems: prevProfile.gems + gemReward + bonusGems,
-      level: nextLevel,
-      exp: nextExp,
-      traitTokens: prevProfile.traitTokens + bonusTraitTokens,
-      elementalStones:
-        bonusStones > 0
-          ? {
-              ...prevProfile.elementalStones,
-              [bonusStoneElem]: (prevProfile.elementalStones[bonusStoneElem] ?? 0) + bonusStones,
-            }
-          : prevProfile.elementalStones,
-      highestWave: curMode === 'Endless' ? Math.max(prevProfile.highestWave, clearedWave) : prevProfile.highestWave,
-      campaignStage: curMode === 'Campaign' ? Math.max(prevProfile.campaignStage, clearedWave + 1) : prevProfile.campaignStage,
-      ownedHeroes: nextOwned,
-      gearInventory: nextGear,
-    };
+    const updatedWaveProfile = incrementQuestMetrics(
+      {
+        ...prevProfile,
+        gold: prevProfile.gold + goldReward,
+        gems: prevProfile.gems + gemReward + bonusGems,
+        level: nextLevel,
+        exp: nextExp,
+        traitTokens: prevProfile.traitTokens + bonusTraitTokens,
+        elementalStones:
+          bonusStones > 0
+            ? {
+                ...prevProfile.elementalStones,
+                [bonusStoneElem]: (prevProfile.elementalStones[bonusStoneElem] ?? 0) + bonusStones,
+              }
+            : prevProfile.elementalStones,
+        highestWave:
+          curMode === 'Endless' ? Math.max(prevProfile.highestWave, clearedWave) : prevProfile.highestWave,
+        campaignStage:
+          curMode === 'Campaign'
+            ? Math.max(prevProfile.campaignStage, clearedWave + 1)
+            : prevProfile.campaignStage,
+        ownedHeroes: nextOwned,
+        gearInventory: nextGear,
+      },
+      { wavesCleared: 1 }
+    );
     skipNextCloudDebounceRef.current = true;
     profileRef.current = updatedWaveProfile;
     setProfile(updatedWaveProfile);
@@ -789,6 +842,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     syncSquadHudNow();
   }, [showToast, syncSquadHudNow, triggerWaveBanner]);
 
+  const handleEnemyKilled = useCallback((isBoss: boolean) => {
+    setProfile((prev) => {
+      const next = incrementQuestMetrics(
+        prev,
+        isBoss ? { enemiesKilled: 1, bossesKilled: 1 } : { enemiesKilled: 1 }
+      );
+      profileRef.current = next;
+      return next;
+    });
+  }, []);
+
   // Unified 60 FPS Combat Simulation + Parallax Scrolling Loop
   useEffect(() => {
     let rafId = 0;
@@ -811,6 +875,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           autoBattle: curProfile.settings.autoBattle,
           onCutIn: showCutInBanner,
           onBossWarning: showBossWarningBanner,
+          onEnemyKilled: handleEnemyKilled,
           onWaveWin: handleWaveWin,
           onWaveLose: handleWaveLose,
         });
@@ -827,7 +892,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [handleWaveLose, handleWaveWin, showBossWarningBanner, showCutInBanner, syncSquadHudNow]);
+  }, [
+    handleEnemyKilled,
+    handleWaveLose,
+    handleWaveWin,
+    showBossWarningBanner,
+    showCutInBanner,
+    syncSquadHudNow,
+  ]);
 
   const rebuildSquadInArena = (updatedProfile: PlayerProfile) => {
     if (!worldRef.current) return;
@@ -951,12 +1023,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const nextInv = profile.gearInventory.map((g) =>
         g.uid === gearUid ? { ...g, level: nextLv } : g
       );
-      const updated: PlayerProfile = {
-        ...profile,
-        gems: profile.gems - cost,
-        gearInventory: nextInv,
-      };
+      const updated = incrementQuestMetrics(
+        {
+          ...profile,
+          gems: profile.gems - cost,
+          gearInventory: nextInv,
+        },
+        { anyUpgrades: 1 }
+      );
       skipNextCloudDebounceRef.current = true;
+      profileRef.current = updated;
       setProfile(updated);
       void saveToCloudNow(updated, true);
       rebuildSquadInArena(updated);
@@ -999,11 +1075,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       .filter((g) => !consumedUids.has(g.uid))
       .map((g) => (g.uid === gearUid ? { ...g, limitBroken: true } : g));
 
-    const updated: PlayerProfile = {
-      ...profile,
-      gearInventory: nextInv,
-    };
+    const updated = incrementQuestMetrics(
+      {
+        ...profile,
+        gearInventory: nextInv,
+      },
+      { anyUpgrades: 1 }
+    );
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
@@ -1138,17 +1218,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       }
     }
 
-    const updated: PlayerProfile = {
-      ...profile,
-      gems: profile.gems - cost,
-      pityCount: ssrPity,
-      urPityCount: urPity,
-      totalPulls,
-      soulShards,
-      starFragments,
-      ownedHeroes: nextOwned,
-    };
+    const updated = incrementQuestMetrics(
+      {
+        ...profile,
+        gems: profile.gems - cost,
+        pityCount: ssrPity,
+        urPityCount: urPity,
+        totalPulls,
+        soulShards,
+        starFragments,
+        ownedHeroes: nextOwned,
+      },
+      { summons: count }
+    );
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
@@ -1163,15 +1247,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
     const rolled = rollRandomTrait();
-    const updated: PlayerProfile = {
-      ...profile,
-      traitTokens: profile.traitTokens - 1,
-      ownedHeroes: {
-        ...profile.ownedHeroes,
-        [heroId]: { ...owned, traitId: rolled.id },
+    const updated = incrementQuestMetrics(
+      {
+        ...profile,
+        traitTokens: profile.traitTokens - 1,
+        ownedHeroes: {
+          ...profile.ownedHeroes,
+          [heroId]: { ...owned, traitId: rolled.id },
+        },
       },
-    };
+      { anyUpgrades: 1, heroUpgrades: 1 }
+    );
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
@@ -1198,19 +1286,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       showToast(`เศษดาวไม่พอ (ต้องการ ${req.starFragmentsNeeded.toLocaleString()} เศษดาว)`);
       return;
     }
-    const updated: PlayerProfile = {
-      ...profile,
-      starFragments: profile.starFragments - req.starFragmentsNeeded,
-      ownedHeroes: {
-        ...profile.ownedHeroes,
-        [heroId]: {
-          ...owned,
-          stars: req.nextStar,
-          copies: owned.copies - req.copiesNeeded,
+    const updated = incrementQuestMetrics(
+      {
+        ...profile,
+        starFragments: profile.starFragments - req.starFragmentsNeeded,
+        ownedHeroes: {
+          ...profile.ownedHeroes,
+          [heroId]: {
+            ...owned,
+            stars: req.nextStar,
+            copies: owned.copies - req.copiesNeeded,
+          },
         },
       },
-    };
+      { anyUpgrades: 1, heroUpgrades: 1 }
+    );
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
@@ -1252,15 +1344,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       showToast(`ทองไม่พอ (ต้องการ ${goldCost.toLocaleString()} ทอง)`);
       return;
     }
-    const updated: PlayerProfile = {
-      ...profile,
-      gold: profile.gold - goldCost,
-      ownedHeroes: {
-        ...profile.ownedHeroes,
-        [heroId]: { ...owned, level: owned.level + 1 },
+    const updated = incrementQuestMetrics(
+      {
+        ...profile,
+        gold: profile.gold - goldCost,
+        ownedHeroes: {
+          ...profile.ownedHeroes,
+          [heroId]: { ...owned, level: owned.level + 1 },
+        },
       },
-    };
+      { anyUpgrades: 1, heroUpgrades: 1 }
+    );
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
@@ -1292,19 +1388,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       showToast(`ทองไม่พอ (ต้องการ ${req.goldCost.toLocaleString()} ทอง)`);
       return;
     }
-    const updated: PlayerProfile = {
-      ...profile,
-      gold: profile.gold - req.goldCost,
-      elementalStones: {
-        ...profile.elementalStones,
-        [def.element]: ownedStones - req.stonesCost,
+    const updated = incrementQuestMetrics(
+      {
+        ...profile,
+        gold: profile.gold - req.goldCost,
+        elementalStones: {
+          ...profile.elementalStones,
+          [def.element]: ownedStones - req.stonesCost,
+        },
+        ownedHeroes: {
+          ...profile.ownedHeroes,
+          [heroId]: { ...owned, levelCap: req.toCap },
+        },
       },
-      ownedHeroes: {
-        ...profile.ownedHeroes,
-        [heroId]: { ...owned, levelCap: req.toCap },
-      },
-    };
+      { anyUpgrades: 1, heroUpgrades: 1 }
+    );
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
@@ -1363,9 +1463,148 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     showToast(`เข้าท้าทาย ${raidBoss.bossNameThai} (Wave ${safeWave})!`);
   };
 
+  const handleClaimQuest = (category: QuestCategory, questId: string) => {
+    const cur = refreshQuestResets(profileRef.current);
+    const list = category === 'daily' ? DAILY_QUESTS : WEEKLY_QUESTS;
+    const quest = list.find((q) => q.id === questId);
+    if (!quest) return;
+
+    const progressMap =
+      category === 'daily' ? cur.quests.dailyProgress : cur.quests.weeklyProgress;
+    const claimedIds =
+      category === 'daily' ? cur.quests.dailyClaimedIds : cur.quests.weeklyClaimedIds;
+
+    if ((progressMap[quest.metric] ?? 0) < quest.target || claimedIds.includes(quest.id)) {
+      return;
+    }
+
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + (quest.rewardGems ?? 0),
+      gold: cur.gold + (quest.rewardGold ?? 0),
+      quests: {
+        ...cur.quests,
+        dailyClaimedIds:
+          category === 'daily'
+            ? [...cur.quests.dailyClaimedIds, quest.id]
+            : cur.quests.dailyClaimedIds,
+        weeklyClaimedIds:
+          category === 'weekly'
+            ? [...cur.quests.weeklyClaimedIds, quest.id]
+            : cur.quests.weeklyClaimedIds,
+      },
+    };
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    const rewardParts: string[] = [];
+    if (quest.rewardGems) rewardParts.push(`+${quest.rewardGems.toLocaleString()} เพชร`);
+    if (quest.rewardGold) rewardParts.push(`+${quest.rewardGold.toLocaleString()} ทอง`);
+    showToast(`รับรางวัลเควสสำเร็จ! ${rewardParts.join(' · ')}`);
+  };
+
+  const handleRedeemCode = (rawCode: string): RedeemCodeResult => {
+    const normalized = rawCode.trim().toLowerCase();
+    if (!normalized) {
+      return { ok: false, message: 'รหัสไม่ถูกต้อง' };
+    }
+    const def = REDEEM_CODES[normalized];
+    if (!def) {
+      return { ok: false, message: 'รหัสไม่ถูกต้อง' };
+    }
+    const cur = profileRef.current;
+    if (cur.redeemedCodes.includes(normalized)) {
+      return { ok: false, message: 'คุณใช้รหัสนี้ไปแล้ว' };
+    }
+
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + def.gems,
+      gold: cur.gold + def.gold,
+      redeemedCodes: [...cur.redeemedCodes, normalized],
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    const summary = `แลกรับของรางวัลสำเร็จ! (+${def.gems.toLocaleString()} เพชร · +${def.gold.toLocaleString()} ทอง)`;
+    showToast(summary);
+    return { ok: true, message: summary };
+  };
+
+  const handleClaimLoginDay = (): LoginClaimResult | null => {
+    const cur = profileRef.current;
+    if (!canClaimDailyLogin(cur)) return null;
+
+    const nextDay = cur.loginDayCount + 1;
+    const reward = SEVEN_DAY_LOGIN_REWARDS[nextDay - 1];
+    if (!reward) return null;
+
+    const todayKey = getLocalDateKey();
+    let updated: PlayerProfile = {
+      ...cur,
+      loginDayCount: nextDay,
+      lastLoginClaimDate: todayKey,
+    };
+    let ssrHeroId: string | undefined;
+    let isDuplicate = false;
+    let rewardText = reward.labelThai;
+
+    if (reward.type === 'gems') {
+      updated = { ...updated, gems: cur.gems + reward.amount };
+      showToast(`เช็คอินวันที่ ${nextDay} สำเร็จ! +${reward.amount.toLocaleString()} เพชร`);
+    } else if (reward.type === 'gold') {
+      updated = { ...updated, gold: cur.gold + reward.amount };
+      showToast(`เช็คอินวันที่ ${nextDay} สำเร็จ! +${reward.amount.toLocaleString()} ทอง`);
+    } else if (reward.type === 'ssr_hero') {
+      const ssrPool = HERO_LIST.filter((h) => h.rarity === 'SSR');
+      const unownedSSR = ssrPool.filter((h) => !cur.ownedHeroes[h.id]);
+      const pickPool = unownedSSR.length > 0 ? unownedSSR : ssrPool;
+      const picked = pickPool[Math.floor(Math.random() * pickPool.length)] ?? ssrPool[0];
+      if (picked) {
+        ssrHeroId = picked.id;
+        const existing = cur.ownedHeroes[picked.id];
+        const nextOwned = { ...cur.ownedHeroes };
+        if (existing) {
+          isDuplicate = true;
+          nextOwned[picked.id] = { ...existing, copies: existing.copies + 1 };
+        } else {
+          nextOwned[picked.id] = {
+            id: picked.id,
+            level: 1,
+            levelCap: 20,
+            stars: 1,
+            copies: 0,
+            traitId: rollRandomTrait().id,
+          };
+        }
+        updated = { ...updated, ownedHeroes: nextOwned };
+        rewardText = `${picked.nameThai} (SSR)`;
+        showToast(`เช็คอินวันที่ 7 สำเร็จ! ได้รับฮีโร่ SSR ฟรี: ${picked.nameThai}!`);
+      }
+    }
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    return {
+      day: nextDay,
+      rewardText,
+      ssrHeroId,
+      isDuplicate,
+    };
+  };
+
   const handleResetSave = () => {
     const fresh = createStarterProfile();
     skipNextCloudDebounceRef.current = true;
+    profileRef.current = fresh;
     setProfile(fresh);
     void saveToCloudNow(fresh, true);
     setRaidVictoryLoot(null);
@@ -1377,7 +1616,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     triggerWaveBanner(1);
     worldRef.current = createCombatWorld(fresh, 1, 'Endless', 'Fire', 'Normal');
     syncSquadHudNow();
-    showToast('รีเซ็ตเซฟเรียบร้อย! ได้รับเพชร 3,600 และหินสุ่มนิสัยเริ่มต้น 12 ชิ้น');
+    showToast('รีเซ็ตเซฟเรียบร้อย! เริ่มใหม่จาก Lv.1 · 100 เพชร · 100 ทอง · นักรบผมทอง Lv.1');
   };
 
   const handleAuthSuccess = (
@@ -1394,10 +1633,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       saveProfile(loadedProfile);
       setProfile(loadedProfile);
       profileRef.current = loadedProfile;
-      rebuildSquadInArena(loadedProfile);
-      showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
+      if (authMode === 'register') {
+        setRaidVictoryLoot(null);
+        setBossWarning(null);
+        setMode('Endless');
+        modeRef.current = 'Endless';
+        setWave(1);
+        waveRef.current = 1;
+        worldRef.current = createCombatWorld(loadedProfile, 1, 'Endless', 'Fire', 'Normal');
+        syncSquadHudNow();
+        showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! เริ่มต้นการผจญภัย Lv.1 แล้ว`);
+      } else {
+        rebuildSquadInArena(loadedProfile);
+        showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
+      }
     } else if (authMode === 'register') {
-      showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! บันทึกเซฟปัจจุบันขึ้นคลาวด์แล้ว`);
+      showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! บันทึกเซฟขึ้นคลาวด์แล้ว`);
     } else {
       showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! ซิงค์เซฟปัจจุบันขึ้นคลาวด์แล้ว`);
     }
@@ -1435,6 +1686,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const summonBadge = Math.floor(profile.gems / 100);
   const unequippedGearBadge = profile.gearInventory.filter((g) => !g.equippedHeroId).length;
   const raidEnrageTier = Math.floor(wave / 5);
+  const nowForBadges = dateKeyTick ? new Date() : new Date();
+  const claimableQuestCount = getClaimableQuestCount(profile, nowForBadges);
+  const canClaimLoginToday = canClaimDailyLogin(profile, nowForBadges);
 
   const handleToggleFullscreenLandscape = async () => {
     soundFX.playUiClick();
@@ -1803,6 +2057,78 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               {profile.starFragments.toLocaleString()}
             </span>
           </div>
+
+          {/* Quests Button (with red claimable badge) */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setActiveTab('Quests');
+            }}
+            title="เควสรายวันและเควสสัปดาห์"
+            className={`ui-spring-btn relative flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              activeTab === 'Quests'
+                ? 'ui-gold-bevel text-[#FFF2CC]'
+                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            }`}
+          >
+            <ScrollText className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
+            <span>เควส</span>
+            {claimableQuestCount > 0 && (
+              <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-[#FFF2CC]/80 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums shadow">
+                {claimableQuestCount}
+              </span>
+            )}
+          </button>
+
+          {/* 7-Day Login Button (with red badge when today is unclaimed) */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setActiveTab('Login7');
+            }}
+            title="รางวัลล็อกอิน 7 วัน (รีเซ็ต 00:00 น.)"
+            className={`ui-spring-btn relative flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              activeTab === 'Login7'
+                ? 'ui-gold-bevel text-[#FFF2CC]'
+                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            }`}
+          >
+            <CalendarDays className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span className="hidden sm:inline">ล็อกอิน 7 วัน</span>
+            <span className="sm:hidden">7 วัน</span>
+            {canClaimLoginToday && (
+              <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 animate-pulse items-center justify-center rounded-full border border-[#FFF2CC]/80 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white shadow">
+                !
+              </span>
+            )}
+          </button>
+
+          {/* Redeem Code Button */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setActiveTab('Redeem');
+            }}
+            title="ใส่รหัสแลกรับของรางวัล"
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              activeTab === 'Redeem'
+                ? 'ui-gold-bevel text-[#FFF2CC]'
+                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            }`}
+          >
+            <Ticket className="h-3.5 w-3.5 shrink-0 text-sky-300" />
+            <span className="hidden md:inline">แลกโค้ด</span>
+            <span className="md:hidden">โค้ด</span>
+          </button>
 
           {/* Pause / Play */}
           <button
@@ -2970,6 +3296,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onSwitchMode={handleSwitchMode}
             onStartElementalRaid={handleStartElementalRaid}
             onResetSave={handleResetSave}
+            onClaimQuest={handleClaimQuest}
+            onRedeemCode={handleRedeemCode}
+            onClaimLoginDay={handleClaimLoginDay}
           />
         </main>
 
