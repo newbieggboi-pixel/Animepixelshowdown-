@@ -1,0 +1,6 @@
+{
+  "name": "ตำนานพิกเซลจันทราทมิฬ — Roblox Luau 2D Auto-Battler Studio",
+  "description": "Complete modular Roblox Luau codebase and playable 2D pixel-art dark mystic fantasy anime auto-battler in Thai, with Rojo ZIP export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

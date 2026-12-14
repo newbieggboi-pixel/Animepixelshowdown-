@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Mobile Vertical RPG — Supabase Gmail Save</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --panel-soft: #0e1528;
+      --panel-border: #263354;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --gold: #facc15;
+      --gem: #38bdf8;
+      --hp: #ef4444;
+      --accent: #7c3aed;
+      --accent-hover: #6d28d9;
+      --success: #22c55e;
+      --warning-bg: rgba(245, 158, 11, 0.14);
+      --warning-border: rgba(245, 158, 11, 0.45);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      min-height: 100dvh;
+      background: #060913;
+      color: var(--text);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+
+    .mobile-shell {
+      width: 100%;
+      max-width: 460px;
+      min-height: 100dvh;
+      margin: 0 auto;
+      padding: max(12px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom));
+      background: radial-gradient(circle at top, #182342 0%, var(--bg) 62%);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* แถบบัญชีผู้เล่นเมื่อล็อกอินแล้ว */
+    .auth-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+    }
+
+    .player-meta {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .player-name {
+      font-size: 0.96rem;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .player-email {
+      font-size: 0.78rem;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cloud-tag {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 0.7rem;
+      color: #86efac;
+    }
+
+    /* แบนเนอร์โหมดทดลองเล่น */
+    .guest-banner {
+      padding: 12px;
+      border-radius: 14px;
+      background: var(--warning-bg);
+      border: 1px solid var(--warning-border);
+      color: #fde68a;
+      font-size: 0.84rem;
+      line-height: 1.45;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* ปุ่มต่าง ๆ (ขนาดกดง่ายบนมือถือ) */
+    .btn {
+      min-height: 46px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: none;
+      font-size: 0.92rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-google {
+      width: 100%;
+      min-height: 50px;
+      background: #ffffff;
+      color: #1f2937;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+    }
+
+    .btn-logout {
+      min-height: 42px;
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.42);
+      white-space: nowrap;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-attack {
+      width: 100%;
+      min-height: 52px;
+      background: linear-gradient(135deg, #ef4444, #dc2626);
+      color: #ffffff;
+      font-size: 1rem;
+      box-shadow: 0 6px 16px rgba(220, 38, 38, 0.32);
+    }
+
+    .btn-secondary {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid var(--panel-border);
+    }
+
+    /* แถบค่าพลัง / ทรัพยากร */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .stat-card {
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 12px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+
+    .stat-label {
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .stat-value {
+      margin-top: 4px;
+      font-size: 1.12rem;
+      font-weight: 800;
+    }
+
+    .stat-value.gold { color: var(--gold); }
+    .stat-value.gems { color: var(--gem); }
+
+    /* สนามต่อสู้แนวตั้ง */
+    .arena-card {
+      flex: 1;
+      background: var(--panel);
+      border: 1px solid var(--panel-border);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .battle-stage {
+      background: linear-gradient(180deg, #1b2749 0%, #0d1427 100%);
+      border: 1px solid var(--panel-border);
+      border-radius: 14px;
+      padding: 14px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .enemy-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: #fda4af;
+    }
+
+    .hp-track {
+      width: 100%;
+      height: 16px;
+      background: #090d1a;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .hp-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #ef4444, #f97316);
+      transition: width 0.16s ease;
+    }
+
+    .hp-text {
+      font-size: 0.8rem;
+      color: #cbd5e1;
+    }
+
+    .section-title {
+      font-size: 0.76rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .list-box {
+      background: var(--panel-soft);
+      border: 1px solid var(--panel-border);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 0.84rem;
+      color: #e2e8f0;
+      min-height: 46px;
+      line-height: 1.5;
+    }
+
+    .actions-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .toast {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      font-size: 0.82rem;
+      text-align: center;
+      color: #e2e8f0;
+    }
+
+    .toast.success {
+      border-color: rgba(34, 197, 94, 0.55);
+      color: #86efac;
+    }
+
+    .toast.error {
+      border-color: rgba(239, 68, 68, 0.55);
+      color: #fca5a5;
+    }
+  </style>
+</head>
+<body>
+  <main class="mobile-shell">
+    <!-- 1. แถบผู้เล่น (แสดงเมื่อล็อกอิน Gmail สำเร็จ) -->
+    <section id="logged-in-bar" class="auth-bar hidden">
+      <div class="player-meta">
+        <div id="player-name" class="player-name">ผู้เล่น</div>
+        <div id="player-email" class="player-email"></div>
+        <div id="last-saved" class="cloud-tag">ซิงก์ข้อมูลคลาวด์แล้ว</div>
+      </div>
+      <button id="btn-logout" type="button" class="btn btn-logout">ออกจากระบบ</button>
+    </section>
+
+    <!-- 2. แบนเนอร์โหมดทดลองเล่น + ปุ่มล็อกอิน Gmail -->
+    <section id="guest-banner" class="guest-banner">
+      <div>
+        กำลังเล่นใน <strong>โหมดทดลองเล่น</strong> — ข้อมูลจะเก็บไว้ชั่วคราวในเครื่องเท่านั้น
+        กรุณาเข้าสู่ระบบด้วย Gmail เพื่อเซฟข้อมูลถาวรและเล่นต่อได้ทุกอุปกรณ์
+      </div>
+      <button id="btn-gmail-login" type="button" class="btn btn-google">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>เข้าสู่ระบบด้วย Gmail</span>
+      </button>
+    </section>
+
+    <!-- 3. ทรัพยากรและคลื่นปัจจุบัน -->
+    <section class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-label">คลื่น (Wave)</div>
+        <div id="stat-wave" class="stat-value">1</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">ทอง (Gold)</div>
+        <div id="stat-gold" class="stat-value gold">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">เพชร (Gems)</div>
+        <div id="stat-gems" class="stat-value gems">0</div>
+      </div>
+    </section>
+
+    <!-- 4. พื้นที่เกม RPG แนวตั้ง -->
+    <section class="arena-card">
+      <div class="battle-stage">
+        <div id="enemy-title" class="enemy-title">บอสคลื่นที่ 1</div>
+        <div class="hp-track">
+          <div id="enemy-hp-fill" class="hp-fill"></div>
+        </div>
+        <div id="enemy-hp-text" class="hp-text">HP 100 / 100</div>
+        <button id="btn-attack" type="button" class="btn btn-attack">โจมตีศัตรู (ATK: 25)</button>
+      </div>
+
+      <div>
+        <div class="section-title">ฮีโร่ในทีม (heroes)</div>
+        <div id="heroes-list" class="list-box">ยังไม่มีฮีโร่</div>
+      </div>
+
+      <div>
+        <div class="section-title">กระเป๋าไอเทม (inventory)</div>
+        <div id="inventory-list" class="list-box">ยังไม่มีไอเทม</div>
+      </div>
+
+      <div class="actions-grid">
+        <button id="btn-gacha" type="button" class="btn btn-primary">สุ่มกาชา (-100 เพชร)</button>
+        <button id="btn-upgrade" type="button" class="btn btn-secondary">อัปเกรดฮีโร่ (-100 ทอง)</button>
+        <button id="btn-clear-wave" type="button" class="btn btn-secondary">ข้ามคลื่นทดสอบ</button>
+        <button id="btn-save" type="button" class="btn btn-secondary">เซฟข้อมูลตอนนี้</button>
+      </div>
+    </section>
+
+    <!-- แถบแจ้งเตือนสถานะ -->
+    <div id="status-toast" class="toast">พร้อมเริ่มผจญภัย</div>
+  </main>
+
+  <script type="module">
+    import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+    // =========================================================
+    // 1. ตั้งค่า Supabase (นำค่าจริงจาก Project Settings -> API มาวาง)
+    // =========================================================
+    const SUPABASE_URL = 'https://YOUR_PROJECT_REF.supabase.co';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+
+    // ตรวจว่าผู้ใช้ใส่คีย์จริงแล้วหรือยัง
+    const isSupabaseConfigured =
+      !SUPABASE_URL.includes('YOUR_PROJECT_REF') &&
+      !SUPABASE_ANON_KEY.includes('YOUR_SUPABASE_ANON_KEY');
+
+    // คืน URL หน้าปัจจุบันแบบตัด ?code= และ #... ออก (รองรับ GitHub Pages subpath)
+    function getOAuthRedirectUrl() {
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.hash = '';
+      return url.toString();
+    }
+
+    function isInAppBrowser() {
+      const ua = navigator.userAgent || '';
+      return /\b(Line|FBAN|FBAV|Instagram|MicroMessenger)\b/i.test(ua);
+    }
+
+    // สร้าง Supabase Client แบบ PKCE (เสถียรบน iOS Safari, Android Chrome และ GitHub Pages)
+    const supabase = isSupabaseConfigured
+      ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+          auth: {
+            flowType: 'pkce',
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: true,
+          },
+        })
+      : null;
+
+    // =========================================================
+    // 2. โครงสร้างข้อมูลเซฟ & ระบบ Save / Load
+    // =========================================================
+    const LOCAL_GUEST_KEY = 'rpg_mobile_guest_save_v1';
+    const DEFAULT_GAME_STATE = {
+      wave: 1,
+      gold: 0,
+      gems: 0,
+      heroes: [],
+      inventory: [],
+    };
+
+    let isSaving = false;
+    let pendingSaveState = null;
+
+    function normalizeGameState(raw) {
+      const src = raw && typeof raw === 'object' ? raw : {};
+      return {
+        wave: Math.max(1, Math.floor(Number(src.wave) || 1)),
+        gold: Math.max(0, Math.floor(Number(src.gold) || 0)),
+        gems: Math.max(0, Math.floor(Number(src.gems) || 0)),
+        heroes: Array.isArray(src.heroes) ? src.heroes : [],
+        inventory: Array.isArray(src.inventory) ? src.inventory : [],
+        updated_at: src.updated_at || null,
+      };
+    }
+
+    function loadGuestState() {
+      try {
+        const raw = localStorage.getItem(LOCAL_GUEST_KEY);
+        return raw ? normalizeGameState(JSON.parse(raw)) : normalizeGameState(DEFAULT_GAME_STATE);
+      } catch {
+        return normalizeGameState(DEFAULT_GAME_STATE);
+      }
+    }
+
+    function saveGuestState(state) {
+      const normalized = normalizeGameState(state);
+      try {
+        localStorage.setItem(LOCAL_GUEST_KEY, JSON.stringify(normalized));
+      } catch {
+        // ละเว้นกรณีเบราว์เซอร์ปิด localStorage
+      }
+      return normalized;
+    }
+
+    function cleanOAuthCallbackUrl() {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('code') || url.hash.includes('access_token')) {
+        window.history.replaceState({}, document.title, getOAuthRedirectUrl());
+      }
+    }
+
+    async function getCurrentUser() {
+      if (!supabase) return null;
+      const { data, error } = await supabase.auth.getUser();
+      return error || !data?.user ? null : data.user;
+    }
+
+    async function signInWithGmail() {
+      if (!supabase) {
+        return {
+          ok: false,
+          error: 'กรุณาใส่ SUPABASE_URL และ SUPABASE_ANON_KEY ในโค้ดก่อนใช้งานล็อกอิน',
+        };
+      }
+      if (isInAppBrowser()) {
+        return {
+          ok: false,
+          error: 'กรุณาเปิดหน้านี้ใน Chrome หรือ Safari ก่อนเข้าสู่ระบบด้วย Gmail',
+        };
+      }
+
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: getOAuthRedirectUrl(),
+          queryParams: { prompt: 'select_account' },
+        },
+      });
+      return error ? { ok: false, error: error.message } : { ok: true };
+    }
+
+    async function signOut() {
+      if (!supabase) return { ok: true };
+      const { error } = await supabase.auth.signOut();
+      return error ? { ok: false, error: error.message } : { ok: true };
+    }
+
+    // ดึงข้อมูลเซฟจาก player_saves หากยังไม่มีแถวจะสร้างเริ่มต้นให้อัตโนมัติ
+    async function loadPlayerSave() {
+      const user = await getCurrentUser();
+      if (!user) {
+        return { ok: true, isGuest: true, user: null, data: loadGuestState() };
+      }
+
+      const { data, error } = await supabase
+        .from('player_saves')
+        .select('user_id, email, wave, gold, gems, heroes, inventory, updated_at')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (error) {
+        return { ok: false, isGuest: false, user, error: error.message, data: null };
+      }
+
+      if (!data) {
+        const initialRow = {
+          user_id: user.id,
+          email: user.email || '',
+          wave: DEFAULT_GAME_STATE.wave,
+          gold: DEFAULT_GAME_STATE.gold,
+          gems: DEFAULT_GAME_STATE.gems,
+          heroes: DEFAULT_GAME_STATE.heroes,
+          inventory: DEFAULT_GAME_STATE.inventory,
+        };
+
+        const { data: created, error: insertError } = await supabase
+          .from('player_saves')
+          .upsert(initialRow, { onConflict: 'user_id' })
+          .select('user_id, email, wave, gold, gems, heroes, inventory, updated_at')
+          .single();
+
+        if (insertError) {
+          return { ok: false, isGuest: false, user, error: insertError.message, data: null };
+        }
+        return { ok: true, isGuest: false, created: true, user, data: normalizeGameState(created) };
+      }
+
+      return { ok: true, isGuest: false, created: false, user, data: normalizeGameState(data) };
+    }
+
+    // บันทึก wave, gold, gems, heroes, inventory แบบ upsert ลง player_saves
+    async function savePlayerSave(state) {
+      const normalized = normalizeGameState(state);
+      const user = await getCurrentUser();
+
+      if (!user) {
+        saveGuestState(normalized);
+        return {
+          ok: false,
+          isGuest: true,
+          message: 'บันทึกชั่วคราวในเครื่องแล้ว — ล็อกอิน Gmail เพื่อเซฟถาวร',
+          data: normalized,
+        };
+      }
+
+      if (isSaving) {
+        pendingSaveState = normalized;
+        return { ok: true, queued: true, isGuest: false, data: normalized };
+      }
+
+      isSaving = true;
+      try {
+        let stateToSave = normalized;
+        let lastSaved = null;
+
+        while (stateToSave) {
+          pendingSaveState = null;
+          const payload = {
+            user_id: user.id,
+            email: user.email || '',
+            wave: stateToSave.wave,
+            gold: stateToSave.gold,
+            gems: stateToSave.gems,
+            heroes: stateToSave.heroes,
+            inventory: stateToSave.inventory,
+            updated_at: new Date().toISOString(),
+          };
+
+          const { data, error } = await supabase
+            .from('player_saves')
+            .upsert(payload, { onConflict: 'user_id' })
+            .select('user_id, email, wave, gold, gems, heroes, inventory, updated_at')
+            .single();
+
+          if (error) {
+            return { ok: false, isGuest: false, error: error.message, data: stateToSave };
+          }
+          lastSaved = normalizeGameState(data);
+          stateToSave = pendingSaveState;
+        }
+
+        return { ok: true, isGuest: false, message: 'เซฟขึ้นคลาวด์สำเร็จ', data: lastSaved };
+      } finally {
+        isSaving = false;
+      }
+    }
+
+    // =========================================================
+    // 3. การเชื่อม UI และเกมเพลย์ RPG แนวตั้ง
+    // =========================================================
+    const elLoggedInBar = document.getElementById('logged-in-bar');
+    const elGuestBanner = document.getElementById('guest-banner');
+    const elPlayerName = document.getElementById('player-name');
+    const elPlayerEmail = document.getElementById('player-email');
+    const elLastSaved = document.getElementById('last-saved');
+    const elWave = document.getElementById('stat-wave');
+    const elGold = document.getElementById('stat-gold');
+    const elGems = document.getElementById('stat-gems');
+    const elEnemyTitle = document.getElementById('enemy-title');
+    const elEnemyHpFill = document.getElementById('enemy-hp-fill');
+    const elEnemyHpText = document.getElementById('enemy-hp-text');
+    const elHeroes = document.getElementById('heroes-list');
+    const elInventory = document.getElementById('inventory-list');
+    const elToast = document.getElementById('status-toast');
+
+    const btnLogin = document.getElementById('btn-gmail-login');
+    const btnLogout = document.getElementById('btn-logout');
+    const btnAttack = document.getElementById('btn-attack');
+    const btnGacha = document.getElementById('btn-gacha');
+    const btnUpgrade = document.getElementById('btn-upgrade');
+    const btnClearWave = document.getElementById('btn-clear-wave');
+    const btnSave = document.getElementById('btn-save');
+
+    let gameState = normalizeGameState(DEFAULT_GAME_STATE);
+    let enemyMaxHp = 100;
+    let enemyHp = 100;
+
+    function showToast(text, type = '') {
+      elToast.textContent = text;
+      elToast.className = 'toast' + (type ? ' ' + type : '');
+    }
+
+    function getTeamAttack() {
+      const heroPower = gameState.heroes.reduce((sum, h) => sum + (Number(h.level) || 1) * 15, 0);
+      return 25 + heroPower;
+    }
+
+    function resetEnemyForWave(wave) {
+      enemyMaxHp = 80 + wave * 35;
+      enemyHp = enemyMaxHp;
+    }
+
+    function renderAuth(user) {
+      if (user) {
+        const displayName =
+          user.user_metadata?.full_name ||
+          user.user_metadata?.name ||
+          (user.email ? user.email.split('@')[0] : 'ผู้เล่น');
+        elPlayerName.textContent = displayName;
+        elPlayerEmail.textContent = user.email || '';
+        elLoggedInBar.classList.remove('hidden');
+        elGuestBanner.classList.add('hidden');
+      } else {
+        elPlayerName.textContent = 'โหมดทดลองเล่น';
+        elPlayerEmail.textContent = '';
+        elLoggedInBar.classList.add('hidden');
+        elGuestBanner.classList.remove('hidden');
+      }
+    }
+
+    function renderGame() {
+      elWave.textContent = String(gameState.wave);
+      elGold.textContent = gameState.gold.toLocaleString('th-TH');
+      elGems.textContent = gameState.gems.toLocaleString('th-TH');
+
+      const atk = getTeamAttack();
+      btnAttack.textContent = `โจมตีศัตรู (ATK: ${atk})`;
+
+      const hpPct = Math.max(0, Math.min(100, (enemyHp / Math.max(1, enemyMaxHp)) * 100));
+      elEnemyTitle.textContent = `มอนสเตอร์คลื่นที่ ${gameState.wave}`;
+      elEnemyHpFill.style.width = `${hpPct}%`;
+      elEnemyHpText.textContent = `HP ${Math.max(0, enemyHp)} / ${enemyMaxHp}`;
+
+      elHeroes.textContent = gameState.heroes.length
+        ? gameState.heroes.map((h) => `${h.name} Lv.${h.level}`).join(' • ')
+        : 'ยังไม่มีฮีโร่ (ลองสะสมเพชรแล้วกดสุ่มกาชา)';
+
+      elInventory.textContent = gameState.inventory.length
+        ? gameState.inventory.map((i) => `${i.name} x${i.qty}`).join(' • ')
+        : 'ยังไม่มีไอเทม';
+    }
+
+    function updateSavedTimestamp(isoStr) {
+      if (!isoStr) return;
+      try {
+        const t = new Date(isoStr).toLocaleTimeString('th-TH', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+        elLastSaved.textContent = `เซฟคลาวด์ล่าสุด ${t}`;
+      } catch {
+        elLastSaved.textContent = 'ซิงก์ข้อมูลคลาวด์แล้ว';
+      }
+    }
+
+    async function syncPlayerFromCloud() {
+      const res = await loadPlayerSave();
+      if (!res.ok) {
+        showToast('โหลดข้อมูลไม่สำเร็จ: ' + res.error, 'error');
+        return;
+      }
+
+      renderAuth(res.user);
+      gameState = res.data;
+      resetEnemyForWave(gameState.wave);
+      renderGame();
+
+      if (res.isGuest) {
+        showToast('โหมดทดลองเล่น — กด "เข้าสู่ระบบด้วย Gmail" เพื่อเซฟถาวร');
+      } else {
+        updateSavedTimestamp(gameState.updated_at);
+        showToast(
+          res.created ? 'สร้างเซฟใหม่บนคลาวด์เรียบร้อย' : 'โหลดเซฟจากคลาวด์สำเร็จ',
+          'success'
+        );
+      }
+    }
+
+    async function triggerSave(reason) {
+      const res = await savePlayerSave(gameState);
+      if (res.ok) {
+        if (res.data?.updated_at) updateSavedTimestamp(res.data.updated_at);
+        showToast(`${reason} — เซฟขึ้นคลาวด์แล้ว`, 'success');
+      } else if (res.isGuest) {
+        showToast(`${reason} (${res.message})`);
+      } else {
+        showToast('เซฟไม่สำเร็จ: ' + res.error, 'error');
+      }
+    }
+
+    async function completeWave() {
+      const rewardGold = 100 + gameState.wave * 25;
+      const rewardGems = 50;
+      gameState.wave += 1;
+      gameState.gold += rewardGold;
+      gameState.gems += rewardGems;
+
+      // ดรอปไอเทมทุก ๆ 2 คลื่น
+      if (gameState.wave % 2 === 0) {
+        const existing = gameState.inventory.find((i) => i.id === 'potion_hp');
+        if (existing) {
+          existing.qty += 1;
+        } else {
+          gameState.inventory.push({ id: 'potion_hp', name: 'ยาฟื้นพลัง', qty: 1 });
+        }
+      }
+
+      resetEnemyForWave(gameState.wave);
+      renderGame();
+      await triggerSave(`ผ่านคลื่นที่ ${gameState.wave - 1} (+${rewardGold} ทอง, +${rewardGems} เพชร)`);
+    }
+
+    // ปุ่มล็อกอิน Gmail
+    btnLogin.addEventListener('click', async () => {
+      btnLogin.disabled = true;
+      showToast('กำลังเชื่อมต่อ Google...');
+      const res = await signInWithGmail();
+      if (!res.ok) {
+        btnLogin.disabled = false;
+        showToast(res.error || 'เข้าสู่ระบบไม่สำเร็จ', 'error');
+      }
+    });
+
+    // ปุ่มออกจากระบบ
+    btnLogout.addEventListener('click', async () => {
+      const res = await signOut();
+      if (!res.ok) {
+        showToast('ออกจากระบบไม่สำเร็จ: ' + res.error, 'error');
+        return;
+      }
+      await syncPlayerFromCloud();
+      showToast('ออกจากระบบเรียบร้อยแล้ว');
+    });
+
+    // โจมตีศัตรู -> เมื่อชนะจะเรียก completeWave() และ savePlayerSave อัตโนมัติ
+    btnAttack.addEventListener('click', async () => {
+      enemyHp -= getTeamAttack();
+      if (enemyHp <= 0) {
+        await completeWave();
+      } else {
+        renderGame();
+      }
+    });
+
+    // ผ่านคลื่นทันที (ปุ่มทดสอบ)
+    btnClearWave.addEventListener('click', async () => {
+      await completeWave();
+    });
+
+    // สุ่มกาชา -> เซฟอัตโนมัติ
+    btnGacha.addEventListener('click', async () => {
+      if (gameState.gems < 100) {
+        showToast('เพชรไม่พอ (ต้องใช้ 100 เพชร)', 'error');
+        return;
+      }
+      gameState.gems -= 100;
+      const pool = ['Sazuke', 'Narito', 'Goju', 'Makimi', 'Tanjiri', 'Rimuru'];
+      const name = pool[Math.floor(Math.random() * pool.length)];
+      const owned = gameState.heroes.find((h) => h.id === name);
+      if (owned) {
+        owned.level += 1;
+      } else {
+        gameState.heroes.push({ id: name, name, level: 1 });
+      }
+      renderGame();
+      await triggerSave(`สุ่มได้ฮีโร่ ${name}`);
+    });
+
+    // อัปเกรดฮีโร่ -> เซฟอัตโนมัติ
+    btnUpgrade.addEventListener('click', async () => {
+      if (!gameState.heroes.length) {
+        showToast('ยังไม่มีฮีโร่ ลองกดสุ่มกาชาก่อน', 'error');
+        return;
+      }
+      if (gameState.gold < 100) {
+        showToast('ทองไม่พอ (ต้องใช้ 100 ทอง)', 'error');
+        return;
+      }
+      gameState.gold -= 100;
+      gameState.heroes[0].level += 1;
+      renderGame();
+      await triggerSave(`อัปเกรด ${gameState.heroes[0].name} เป็น Lv.${gameState.heroes[0].level}`);
+    });
+
+    // ปุ่มเซฟด้วยตนเอง
+    btnSave.addEventListener('click', async () => {
+      await triggerSave('บันทึกข้อมูลด้วยตนเอง');
+    });
+
+    // รับเหตุการณ์ตอนกลับมาจากหน้า Google OAuth
+    if (supabase) {
+      supabase.auth.onAuthStateChange(async (event) => {
+        if (event === 'SIGNED_IN') {
+          cleanOAuthCallbackUrl();
+          await syncPlayerFromCloud();
+        } else if (event === 'SIGNED_OUT') {
+          await syncPlayerFromCloud();
+        }
+      });
+    }
+
+    // เริ่มทำงานครั้งแรกเมื่อเปิดหน้าเว็บ
+    await syncPlayerFromCloud();
+    cleanOAuthCallbackUrl();
+  </script>
+</body>
+</html>

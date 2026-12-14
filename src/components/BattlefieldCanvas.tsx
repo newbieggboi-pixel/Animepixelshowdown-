@@ -1,0 +1,1593 @@
+import React, { useEffect, useRef } from 'react';
+import { ELEMENT_INFO } from '../game/data';
+import { spriteSheetManager, type SpriteFacing } from '../game/spriteSheet';
+import { bossSpriteSheetManager } from '../game/bossSpriteSheet';
+import {
+  WORLD_W,
+  WORLD_H,
+  resolveUnitSpriteCol,
+  type CombatWorldState,
+  type CombatUnit,
+  type ActiveProjectile,
+  type MassiveUltimateVfx,
+  type BossSkillVfx,
+  type LootOrb,
+  type SlashArcVfx,
+  type ImpactBurstVfx,
+} from '../game/combatEngine';
+
+interface BattlefieldCanvasProps {
+  worldRef: React.MutableRefObject<CombatWorldState>;
+}
+
+// Crisp pixelated stepped circle outline on the 360x180 VFX buffer
+function drawPixelRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  color: string,
+  pixelSize = 1
+) {
+  const r = Math.max(1, Math.round(radius));
+  const ix = Math.round(cx);
+  const iy = Math.round(cy);
+  ctx.fillStyle = color;
+
+  let x = r;
+  let y = 0;
+  let err = 1 - x;
+  while (x >= y) {
+    ctx.fillRect(ix + x, iy + y, pixelSize, pixelSize);
+    ctx.fillRect(ix + y, iy + x, pixelSize, pixelSize);
+    ctx.fillRect(ix - y, iy + x, pixelSize, pixelSize);
+    ctx.fillRect(ix - x, iy + y, pixelSize, pixelSize);
+    ctx.fillRect(ix - x, iy - y, pixelSize, pixelSize);
+    ctx.fillRect(ix - y, iy - x, pixelSize, pixelSize);
+    ctx.fillRect(ix + y, iy - x, pixelSize, pixelSize);
+    ctx.fillRect(ix + x, iy - y, pixelSize, pixelSize);
+    y++;
+    if (err < 0) {
+      err += 2 * y + 1;
+    } else {
+      x--;
+      err += 2 * (y - x + 1);
+    }
+  }
+}
+
+// Crisp pixelated line (Bresenham) so projectiles, slashes, and lightning stay razor-sharp
+function drawPixelLine(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  color: string,
+  thickness = 1
+) {
+  let cx = Math.round(x0);
+  let cy = Math.round(y0);
+  const ex = Math.round(x1);
+  const ey = Math.round(y1);
+  const dx = Math.abs(ex - cx);
+  const dy = -Math.abs(ey - cy);
+  const sx = cx < ex ? 1 : -1;
+  const sy = cy < ey ? 1 : -1;
+  let err = dx + dy;
+  const half = Math.floor(thickness / 2);
+
+  ctx.fillStyle = color;
+  while (true) {
+    ctx.fillRect(cx - half, cy - half, thickness, thickness);
+    if (cx === ex && cy === ey) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) {
+      err += dy;
+      cx += sx;
+    }
+    if (e2 <= dx) {
+      err += dx;
+      cy += sy;
+    }
+  }
+}
+
+// Spinning elemental magic circle beneath the hero during Ultimate WINDUP (0.35s)
+function drawSpinningMagicCircle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  footY: number,
+  radius: number,
+  angle: number,
+  color: string,
+  progress: number
+) {
+  ctx.save();
+  ctx.translate(cx, footY);
+  ctx.scale(1, 0.34); // Perspective ground ellipse
+  ctx.rotate(angle);
+
+  const pulse = 0.85 + Math.sin(progress * Math.PI * 3) * 0.15;
+  const r = radius * (0.7 + progress * 0.4) * pulse;
+
+  // Outer glowing magic ring
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 14;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner bright rune circle
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Rotating 6-point elemental star seal
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  for (let tri = 0; tri < 2; tri++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 3; i++) {
+      const a = (Math.PI * 2 * i) / 3 + (tri * Math.PI) / 3;
+      const px = Math.cos(a) * r * 0.94;
+      const py = Math.sin(a) * r * 0.94;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Orbiting rune nodes
+  ctx.fillStyle = '#FFFFFF';
+  for (let i = 0; i < 6; i++) {
+    const a = (Math.PI * 2 * i) / 6;
+    ctx.fillRect(Math.cos(a) * r - 2.5, Math.sin(a) * r - 2.5, 5, 5);
+  }
+  ctx.restore();
+
+  // Rising vertical aura pillars around caster
+  ctx.save();
+  ctx.globalAlpha = 0.42 * (1 - Math.abs(progress - 0.5) * 0.4);
+  const grad = ctx.createLinearGradient(cx, footY, cx, footY - radius * 2.4);
+  grad.addColorStop(0, color);
+  grad.addColorStop(0.65, `${color}55`);
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(cx - radius * 0.75, footY - radius * 2.4, radius * 1.5, radius * 2.4);
+  ctx.restore();
+}
+
+// Draw WINDUP charge-up locked directly to the caster's hands/weapon
+// - Normal Attack: tiny 6px ring
+// - Active Skill (< UR): compact bright elemental spark burst (NO spinning magic circle!)
+// - True Ultimate (UR ONLY): intense double-ring hand charge (paired with ground spinning magic circle)
+function drawWindupChargeRing(ctx: CanvasRenderingContext2D, unit: CombatUnit) {
+  const progress = 1 - Math.max(0, unit.stateTimer / Math.max(0.05, unit.stateDuration));
+  const elemColor = ELEMENT_INFO[unit.element].colorHex;
+  const isUlt = unit.isUltimateStrike || unit.castKind === 'ULTIMATE';
+  const isSkill = !isUlt && unit.castKind === 'SKILL';
+
+  const handX = unit.x + (unit.facing === 'right' ? 9 : -9);
+  const handY = unit.y - 5;
+
+  const baseRadius = isUlt ? 13 : isSkill ? 9 : 6;
+  const ringR = Math.max(2, baseRadius * (1 - progress * 0.52));
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = isSkill ? 0.94 : 0.88;
+  drawPixelRing(ctx, handX, handY, ringR, elemColor, 1);
+  if (isUlt) {
+    drawPixelRing(ctx, handX, handY, Math.max(2, ringR - 3), '#FFFFFF', 1);
+  } else if (isSkill) {
+    // Brief sharp cross-spark flash for Active Skill (< UR)
+    const cx = Math.round(handX);
+    const cy = Math.round(handY);
+    const arm = Math.round(3 + progress * 4);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(cx - arm, cy, arm * 2 + 1, 1);
+    ctx.fillRect(cx, cy - arm, 1, arm * 2 + 1);
+  }
+
+  const sparkDist = ringR + 2;
+  const rot = progress * Math.PI * 2;
+  const sparkCount = isUlt ? 6 : isSkill ? 5 : 4;
+  for (let i = 0; i < sparkCount; i++) {
+    const ang = rot + ((Math.PI * 2) / sparkCount) * i;
+    const sx = Math.round(handX + Math.cos(ang) * sparkDist);
+    const sy = Math.round(handY + Math.sin(ang) * sparkDist);
+    ctx.fillStyle = i % 2 === 0 ? '#FFFFFF' : elemColor;
+    ctx.fillRect(sx, sy, isUlt ? 2 : 1, isUlt ? 2 : 1);
+  }
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(Math.round(handX) - 1, Math.round(handY) - 1, 2, 2);
+  ctx.restore();
+}
+
+// Draw crisp pixel-art projectile oriented to its exact Math.atan2 flight vector
+function drawPixelProjectile(ctx: CanvasRenderingContext2D, proj: ActiveProjectile) {
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+
+  const isSkill = proj.castKind === 'SKILL';
+  for (let i = 0; i < proj.trail.length - 1; i++) {
+    const pt = proj.trail[i];
+    const alpha = ((i + 1) / proj.trail.length) * (isSkill ? 0.72 : 0.55);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = proj.color;
+    const sz = isSkill ? 3 : 2;
+    ctx.fillRect(Math.round(pt.x - sz / 2), Math.round(pt.y - sz / 2), sz, sz);
+  }
+  ctx.globalAlpha = 1;
+
+  const px = Math.round(proj.x);
+  const py = Math.round(proj.y);
+  const cos = Math.cos(proj.angle);
+  const sin = Math.sin(proj.angle);
+
+  if (proj.style === 'Arrow') {
+    const tailX = px - cos * (isSkill ? 11 : 8);
+    const tailY = py - sin * (isSkill ? 11 : 8);
+    const tipX = px + cos * 5;
+    const tipY = py + sin * 5;
+    drawPixelLine(ctx, tailX, tailY, tipX, tipY, proj.color, isSkill ? 3 : 2);
+    drawPixelLine(ctx, px - cos * 4, py - sin * 4, tipX, tipY, '#FFFFFF', 1);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(Math.round(tipX) - 1, Math.round(tipY) - 1, 2, 2);
+  } else if (proj.style === 'LightningBolt') {
+    const midX = px - cos * 4 + -sin * 2;
+    const midY = py - sin * 4 + cos * 2;
+    const tailX = px - cos * (isSkill ? 12 : 9);
+    const tailY = py - sin * (isSkill ? 12 : 9);
+    const tipX = px + cos * 4;
+    const tipY = py + sin * 4;
+    drawPixelLine(ctx, tailX, tailY, midX, midY, proj.color, isSkill ? 3 : 2);
+    drawPixelLine(ctx, midX, midY, tipX, tipY, proj.color, isSkill ? 3 : 2);
+    drawPixelLine(ctx, midX, midY, tipX, tipY, '#FFFFFF', 1);
+  } else if (proj.style === 'WindBlade') {
+    const r = isSkill ? 5 : 4;
+    const spin = proj.age * 16;
+    drawPixelRing(ctx, px, py, r, proj.color, 1);
+    for (let i = 0; i < 4; i++) {
+      const a = spin + (Math.PI / 2) * i;
+      drawPixelLine(
+        ctx,
+        px,
+        py,
+        px + Math.cos(a) * r,
+        py + Math.sin(a) * r,
+        i % 2 === 0 ? '#FFFFFF' : proj.color,
+        1
+      );
+    }
+  } else {
+    // Compact EnergyOrb (normal 3px, Active Skill 5px energized blast — never full-screen)
+    const r = isSkill ? 5 : 3;
+    ctx.fillStyle = proj.color;
+    ctx.fillRect(px - r, py - r + 1, r * 2, r * 2 - 2);
+    ctx.fillRect(px - r + 1, py - r, r * 2 - 2, r * 2);
+    if (isSkill) {
+      drawPixelRing(ctx, px, py, r + 1, proj.coreColor, 1);
+    }
+    drawPixelRing(ctx, px, py, r, '#120e1a', 1);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(px - (isSkill ? 2 : 1), py - (isSkill ? 2 : 1), isSkill ? 4 : 2, isSkill ? 4 : 2);
+  }
+
+  ctx.restore();
+}
+
+// Draw tight directional pixel-art crescent slash aligned to weapon tip (Normal & Active Skill)
+function drawSlashArc(ctx: CanvasRenderingContext2D, slash: SlashArcVfx) {
+  const t = slash.age / slash.maxLife;
+  const alpha = Math.max(0, 1 - t * t);
+  const r = slash.radius * (0.85 + t * 0.28);
+  const dir: number = (slash.facing as SpriteFacing) === 'right' ? 1 : -1;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = alpha;
+
+  const isSkill = Boolean(slash.isSkill);
+  const steps = slash.isUltimate ? 18 : isSkill ? 15 : 12;
+  const startAngle = -Math.PI * (isSkill ? 0.48 : 0.42);
+  const endAngle = Math.PI * (isSkill ? 0.48 : 0.42);
+
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const ang = startAngle + (endAngle - startAngle) * frac;
+    const thickness = Math.sin(frac * Math.PI) * (slash.isUltimate ? 4.5 : isSkill ? 3.8 : 2.8);
+
+    const ox = Math.round(slash.x + Math.cos(ang) * r * dir);
+    const oy = Math.round(slash.y + Math.sin(ang) * r);
+    const ix = Math.round(slash.x + Math.cos(ang) * Math.max(2, r - thickness) * dir);
+    const iy = Math.round(slash.y + Math.sin(ang) * Math.max(2, r - thickness));
+
+    drawPixelLine(ctx, ix, iy, ox, oy, slash.color, slash.isUltimate || isSkill ? 2 : 1);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(ox, oy, 1, 1);
+  }
+
+  if (isSkill) {
+    // Compact inner twin-arc for < UR Active Skills so they read stronger than Normal without screen-filling clutter
+    const innerR = r * 0.65;
+    for (let i = 0; i <= 10; i++) {
+      const frac = i / 10;
+      const ang = -Math.PI * 0.36 + Math.PI * 0.72 * frac;
+      const ox = Math.round(slash.x + Math.cos(ang) * innerR * dir);
+      const oy = Math.round(slash.y + Math.sin(ang) * innerR);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(ox, oy, 1, 1);
+    }
+  }
+
+  ctx.restore();
+}
+
+// Draw crisp pixel impact burst & radial sparks on exact collision frame
+function drawImpactBurst(ctx: CanvasRenderingContext2D, impact: ImpactBurstVfx) {
+  const t = impact.age / impact.maxLife;
+  const alpha = Math.max(0, 1 - t);
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.globalAlpha = alpha;
+
+  const ringR = 2 + impact.maxRadius * t;
+  drawPixelRing(ctx, impact.x, impact.y, ringR, impact.color, 1);
+
+  if (t < 0.35) {
+    const cx = Math.round(impact.x);
+    const cy = Math.round(impact.y);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(cx - 4, cy, 9, 1);
+    ctx.fillRect(cx, cy - 4, 1, 9);
+  }
+
+  for (const s of impact.sparks) {
+    const sx = Math.round(impact.x + s.vx * impact.age);
+    const sy = Math.round(impact.y + s.vy * impact.age);
+    ctx.fillStyle = s.color;
+    ctx.fillRect(sx, sy, s.size, s.size);
+  }
+
+  ctx.restore();
+}
+
+// 5 BESPOKE SIGNATURE FULL-SCREEN UR ULTIMATE VFX RENDERERS (UR HEROES ONLY!)
+// 1. HollowPurpleSphere (Gojo): Giant Hollow Purple singularity sphere + violet lightning arcs blasting entire right side
+// 2. MegiddoWaterBeam (Rimuru): Sky-to-ground concentrated blue-gold laser beams piercing every alive enemy simultaneously
+// 3. ShadowMonarchSlash (Jinwoo): Colossal dark-violet abyssal dragon slash wave + rising shadow aura pillars
+// 4. GodspeedLightningBeam (Killua): High-voltage cyan-white Godspeed lightning storm branching across all enemies
+// 5. ChidoriLightningBeam (Sasuke): Massive Chidori Spear / Kirin azure lightning beam sweeping across the arena
+function drawMassiveUltimateVfx(
+  ctx: CanvasRenderingContext2D,
+  ult: MassiveUltimateVfx,
+  toScreenX: (wx: number) => number,
+  toScreenY: (wy: number) => number,
+  scale: number,
+  canvasW: number
+) {
+  const totalT = Math.min(1, ult.age / Math.max(0.05, ult.maxLife));
+  const isFollowThrough = ult.age > ult.strikeDuration;
+  const fadeAlpha = isFollowThrough
+    ? Math.max(0, 1 - (ult.age - ult.strikeDuration) / Math.max(0.05, ult.maxLife - ult.strikeDuration))
+    : 1;
+  const extendT = Math.min(1, ult.age / 0.12);
+
+  const ox = toScreenX(ult.originX);
+  const oy = toScreenY(ult.originY);
+  const enemyCenterX = toScreenX(272);
+  const enemyCenterY = toScreenY(124);
+  const skyTopY = toScreenY(-10);
+  const floorY = toScreenY(156);
+  const rightEdgeX = Math.max(canvasW + 24, toScreenX(WORLD_W + 20));
+  const targets =
+    ult.targetCoords.length > 0
+      ? ult.targetCoords.map((pt) => ({ x: toScreenX(pt.x), y: toScreenY(pt.y) }))
+      : [
+          { x: toScreenX(248), y: toScreenY(108) },
+          { x: toScreenX(292), y: toScreenY(126) },
+          { x: toScreenX(244), y: toScreenY(144) },
+        ];
+
+  ctx.save();
+  ctx.globalAlpha = fadeAlpha;
+  ctx.globalCompositeOperation = 'lighter';
+
+  if (ult.vfxType === 'HollowPurpleSphere') {
+    // ==================== 1. GOJO: HOLLOW PURPLE SINGULARITY + VIOLET LIGHTNING ARCS ====================
+    const travelT = Math.min(1, ult.age / 0.24);
+    const orbX = ox + (enemyCenterX + 18 * scale - ox) * travelT;
+    const orbY = oy + (enemyCenterY - 4 * scale - oy) * travelT;
+    const orbR = (34 + Math.sin(totalT * Math.PI) * 38) * scale;
+
+    // Blazing crimson-blue convergence beam from Gojo's hand to singularity
+    const streamGrad = ctx.createLinearGradient(ox, oy, orbX, orbY);
+    streamGrad.addColorStop(0, '#38BDF8cc');
+    streamGrad.addColorStop(0.5, '#C084FC');
+    streamGrad.addColorStop(1, '#F43F5Ecc');
+    ctx.strokeStyle = streamGrad;
+    ctx.lineWidth = 16 * scale * fadeAlpha;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(orbX, orbY);
+    ctx.stroke();
+
+    // Giant Outer Violet-Magenta Singularity Aura
+    const orbGrad = ctx.createRadialGradient(orbX, orbY, orbR * 0.1, orbX, orbY, orbR * 1.65);
+    orbGrad.addColorStop(0, '#FFFFFF');
+    orbGrad.addColorStop(0.24, '#F5D0FE');
+    orbGrad.addColorStop(0.54, '#A855F7');
+    orbGrad.addColorStop(0.82, '#581C87dd');
+    orbGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = orbGrad;
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, orbR * 1.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dark void singularity eye in the core (source-over brief overlay)
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = fadeAlpha * 0.78;
+    ctx.fillStyle = '#1E0638';
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, orbR * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#F0ABFC';
+    ctx.lineWidth = 2.5 * scale;
+    ctx.stroke();
+    ctx.restore();
+
+    // Concentric warped gravity rings
+    for (let rIdx = 0; rIdx < 4; rIdx++) {
+      const rFrac = (ult.age * 3.0 + rIdx * 0.25) % 1;
+      ctx.strokeStyle = rIdx === 0 ? '#FFFFFF' : rIdx % 2 === 0 ? '#E879F9' : '#A855F7';
+      ctx.lineWidth = Math.max(2, 2.8 * scale * (1 - rFrac));
+      ctx.beginPath();
+      ctx.arc(orbX, orbY, orbR * (0.65 + rFrac * 1.5), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Violent violet lightning arcs blasting across the entire right side
+    for (let i = 0; i < 8; i++) {
+      const baseAng = (Math.PI * 2 * i) / 8 + ult.age * 9.5;
+      ctx.beginPath();
+      ctx.strokeStyle = i % 2 === 0 ? '#FFFFFF' : '#E879F9';
+      ctx.lineWidth = Math.max(1.8, 2.2 * scale);
+      ctx.moveTo(orbX, orbY);
+      for (let step = 1; step <= 5; step++) {
+        const dist = orbR * (0.42 * step);
+        const a = baseAng + Math.sin(ult.age * 62 + step * 3.1 + i * 1.7) * 0.34;
+        ctx.lineTo(orbX + Math.cos(a) * dist, orbY + Math.sin(a) * dist);
+      }
+      ctx.stroke();
+    }
+  } else if (ult.vfxType === 'MegiddoWaterBeam') {
+    // ==================== 2. RIMURU: MEGIDDO SKY-TO-GROUND BLUE-GOLD LASER BEAMS ====================
+    // Celestial water-lens halo array across top of enemy arena
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const lensY = skyTopY + 14 * scale + (i % 2) * 6 * scale;
+      const beamBottomY = lensY + (tgt.y + 14 * scale - lensY) * extendT;
+      const pulse = 1 + Math.sin(ult.age * 52 + i * 2.1) * 0.14;
+      const beamW = 20 * scale * pulse * fadeAlpha;
+
+      // Floating water-lens crystal ring in the sky
+      ctx.strokeStyle = '#67E8F9';
+      ctx.lineWidth = 2.2 * scale;
+      ctx.beginPath();
+      ctx.ellipse(tgt.x, lensY, 18 * scale, 6 * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Golden sunlight refraction flare at lens
+      const flareGrad = ctx.createRadialGradient(tgt.x, lensY, 2, tgt.x, lensY, 22 * scale);
+      flareGrad.addColorStop(0, '#FFFFFF');
+      flareGrad.addColorStop(0.4, '#FDE047');
+      flareGrad.addColorStop(0.8, '#0EA5E988');
+      flareGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = flareGrad;
+      ctx.beginPath();
+      ctx.arc(tgt.x, lensY, 22 * scale, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Concentrated vertical blue-gold laser beam piercing straight through the enemy
+      const laserGrad = ctx.createLinearGradient(tgt.x - beamW, 0, tgt.x + beamW, 0);
+      laserGrad.addColorStop(0, 'rgba(0,0,0,0)');
+      laserGrad.addColorStop(0.22, '#0EA5E9cc');
+      laserGrad.addColorStop(0.45, '#FDE047');
+      laserGrad.addColorStop(0.5, '#FFFFFF');
+      laserGrad.addColorStop(0.55, '#FDE047');
+      laserGrad.addColorStop(0.78, '#0EA5E9cc');
+      laserGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = laserGrad;
+      ctx.fillRect(tgt.x - beamW, lensY, beamW * 2, Math.max(0, beamBottomY - lensY));
+
+      // Ground impact scorch ring & golden-cyan splash burst at each enemy's feet
+      const ringR = (14 + totalT * 24) * scale;
+      ctx.strokeStyle = '#FDE047';
+      ctx.lineWidth = 2.6 * scale * fadeAlpha;
+      ctx.beginPath();
+      ctx.ellipse(tgt.x, tgt.y + 12 * scale, ringR, ringR * 0.34, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.8 * scale * fadeAlpha;
+      ctx.beginPath();
+      ctx.ellipse(tgt.x, tgt.y + 12 * scale, ringR * 1.35, ringR * 0.45, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Connecting cyan-gold arcane beam from Rimuru's hand up toward the sky array
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 4 * scale * fadeAlpha;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(enemyCenterX, skyTopY + 14 * scale);
+    ctx.stroke();
+  } else if (ult.vfxType === 'ShadowMonarchSlash') {
+    // ==================== 3. JINWOO: ABYSSAL DRAGON SLASH WAVE + RISING SHADOW AURA PILLARS ====================
+    // Rising dark-violet shadow aura pillars erupting across the enemy formation
+    const pillarXs = [
+      toScreenX(224),
+      toScreenX(254),
+      toScreenX(282),
+      toScreenX(312),
+    ];
+    for (let i = 0; i < pillarXs.length; i++) {
+      const px = pillarXs[i];
+      const pillarH = (118 + Math.sin(ult.age * 16 + i) * 14) * scale * extendT;
+      const pw = (16 + (i % 2) * 5) * scale;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = fadeAlpha * 0.72;
+      const darkGrad = ctx.createLinearGradient(px, floorY, px, floorY - pillarH);
+      darkGrad.addColorStop(0, '#090414');
+      darkGrad.addColorStop(0.55, '#3B0764cc');
+      darkGrad.addColorStop(1, 'rgba(59, 7, 100, 0)');
+      ctx.fillStyle = darkGrad;
+      ctx.fillRect(px - pw * 0.6, floorY - pillarH, pw * 1.2, pillarH);
+      ctx.restore();
+
+      // Glowing violet edge flames on each shadow pillar
+      const rimGrad = ctx.createLinearGradient(px, floorY, px, floorY - pillarH);
+      rimGrad.addColorStop(0, '#A855F7');
+      rimGrad.addColorStop(0.6, '#C084FC88');
+      rimGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rimGrad;
+      ctx.fillRect(px - pw * 0.75, floorY - pillarH, 3 * scale, pillarH);
+      ctx.fillRect(px + pw * 0.75 - 3 * scale, floorY - pillarH, 3 * scale, pillarH);
+    }
+
+    // Colossal dark-violet abyssal dragon slash wave sweeping across enemy formation
+    const headX = ox + (rightEdgeX - ox) * Math.min(1, ult.age / 0.24);
+    const waveLen = Math.max(46 * scale, headX - ox);
+    const segments = 16;
+    for (let layer = 0; layer < 3; layer++) {
+      ctx.beginPath();
+      const baseW = (layer === 0 ? 38 : layer === 1 ? 22 : 8) * scale;
+      ctx.strokeStyle = layer === 0 ? '#6D28D9dd' : layer === 1 ? '#C084FC' : '#FFFFFF';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = baseW * fadeAlpha;
+      for (let s = 0; s <= segments; s++) {
+        const frac = s / segments;
+        const px = ox + waveLen * frac;
+        const py =
+          oy + Math.sin(frac * Math.PI * 2.8 - ult.age * 22) * (20 * scale * (0.3 + frac * 0.75));
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Colossal abyssal dragon jaw + twin crescent monarch cross-slashes
+    const headY = oy + Math.sin(Math.PI * 2.8 - ult.age * 22) * (18 * scale);
+    const jawSize = 28 * scale;
+    ctx.fillStyle = '#C084FC';
+    ctx.beginPath();
+    ctx.moveTo(headX + jawSize * 1.1, headY - jawSize * 0.2);
+    ctx.lineTo(headX - jawSize * 0.5, headY - jawSize * 0.8);
+    ctx.lineTo(headX - jawSize * 0.2, headY);
+    ctx.lineTo(headX - jawSize * 0.5, headY + jawSize * 0.8);
+    ctx.lineTo(headX + jawSize * 0.9, headY + jawSize * 0.35);
+    ctx.closePath();
+    ctx.fill();
+
+    // Twin razor X-slashes across enemy side
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(2.5, 3.6 * scale * fadeAlpha);
+    ctx.beginPath();
+    ctx.moveTo(enemyCenterX - 74 * scale, enemyCenterY - 46 * scale);
+    ctx.lineTo(enemyCenterX + 82 * scale, enemyCenterY + 42 * scale);
+    ctx.moveTo(enemyCenterX - 64 * scale, enemyCenterY + 46 * scale);
+    ctx.lineTo(enemyCenterX + 78 * scale, enemyCenterY - 40 * scale);
+    ctx.stroke();
+  } else if (ult.vfxType === 'GodspeedLightningBeam') {
+    // ==================== 4. KILLUA: HIGH-VOLTAGE CYAN-WHITE GODSPEED LIGHTNING STORM ====================
+    // Rapid branching high-voltage arcs from Killua and sky striking ALL alive enemies
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+
+      // Sky-to-enemy vertical thunderbolt strike
+      for (let bolt = 0; bolt < 2; bolt++) {
+        ctx.beginPath();
+        ctx.strokeStyle = bolt === 0 ? '#FFFFFF' : '#38BDF8';
+        ctx.lineWidth = (bolt === 0 ? 3.5 : 8.5) * scale * fadeAlpha;
+        ctx.shadowColor = '#38BDF8';
+        ctx.shadowBlur = 14 * scale;
+        const segs = 9;
+        for (let s = 0; s <= segs; s++) {
+          const f = s / segs;
+          const bx =
+            tgt.x +
+            (s === 0 || s === segs
+              ? 0
+              : Math.sin(ult.age * 95 + s * 3.7 + i * 2.9 + bolt * 5) * 14 * scale);
+          const by = skyTopY + (tgt.y + 8 * scale - skyTopY) * f;
+          if (s === 0) ctx.moveTo(bx, by);
+          else ctx.lineTo(bx, by);
+        }
+        ctx.stroke();
+      }
+
+      // Horizontal Godspeed chain-lightning from Killua's hand to each enemy
+      ctx.beginPath();
+      ctx.strokeStyle = '#7DD3FC';
+      ctx.lineWidth = 4.2 * scale * fadeAlpha;
+      const chainSegs = 10;
+      for (let s = 0; s <= chainSegs; s++) {
+        const f = s / chainSegs;
+        const cx = ox + (tgt.x - ox) * f;
+        const cy =
+          oy +
+          (tgt.y - oy) * f +
+          (s === 0 || s === chainSegs
+            ? 0
+            : Math.sin(ult.age * 110 + s * 4.3 + i * 3.1) * 16 * scale);
+        if (s === 0) ctx.moveTo(cx, cy);
+        else ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+
+      // Rapid multi-hit electric star-flash & shock ring around each enemy
+      const sparkR = (16 + ((ult.age * 8 + i * 0.3) % 1) * 18) * scale;
+      ctx.strokeStyle = '#E0F2FE';
+      ctx.lineWidth = 2.4 * scale * fadeAlpha;
+      ctx.beginPath();
+      ctx.arc(tgt.x, tgt.y, sparkR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Electric storm halo surrounding Killua
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.6 * scale * fadeAlpha;
+    ctx.beginPath();
+    ctx.arc(ox, oy, 26 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // ==================== 5. SASUKE: MASSIVE CHIDORI SPEAR / KIRIN AZURE LIGHTNING BEAM ====================
+    const beamEndX = ox + (rightEdgeX - ox) * extendT;
+    const pulse = 1 + Math.sin(ult.age * 54) * 0.14;
+    const outerH = 44 * scale * pulse * (isFollowThrough ? fadeAlpha : 1);
+    const midH = outerH * 0.62;
+    const coreH = outerH * 0.28;
+
+    // Outer azure-indigo Chidori Spear beam sweeping left-to-right across the entire arena
+    const outerGrad = ctx.createLinearGradient(0, oy - outerH, 0, oy + outerH);
+    outerGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    outerGrad.addColorStop(0.22, '#6366F1cc');
+    outerGrad.addColorStop(0.5, '#38BDF8');
+    outerGrad.addColorStop(0.78, '#6366F1cc');
+    outerGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = outerGrad;
+    ctx.fillRect(ox, oy - outerH, beamEndX - ox, outerH * 2);
+
+    // Mid high-voltage cyan beam
+    ctx.fillStyle = '#38BDF8';
+    ctx.shadowColor = '#38BDF8';
+    ctx.shadowBlur = 18 * scale;
+    ctx.fillRect(ox, oy - midH * 0.5, beamEndX - ox, midH);
+
+    // Blazing white Chidori Spear core
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(ox, oy - coreH * 0.5, beamEndX - ox, coreH);
+
+    // Chidori origin sphere at Sasuke's hand
+    const flareR = outerH * 0.9;
+    const flareGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, flareR);
+    flareGrad.addColorStop(0, '#FFFFFF');
+    flareGrad.addColorStop(0.35, '#7DD3FC');
+    flareGrad.addColorStop(0.75, '#6366F199');
+    flareGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = flareGrad;
+    ctx.beginPath();
+    ctx.arc(ox, oy, flareR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sweeping jagged Kirin lightning arcs along the full Chidori beam + sky-crash bolt
+    for (let arc = 0; arc < 4; arc++) {
+      ctx.beginPath();
+      ctx.strokeStyle = arc % 2 === 0 ? '#FFFFFF' : '#7DD3FC';
+      ctx.lineWidth = Math.max(1.8, (arc === 0 ? 2.6 : 1.7) * scale);
+      const segments = 14;
+      for (let s = 0; s <= segments; s++) {
+        const px = ox + ((beamEndX - ox) * s) / segments;
+        const jitter =
+          s === 0
+            ? 0
+            : Math.sin(ult.age * 84 + s * 2.6 + arc * 4.3) * outerH * 0.72;
+        const py = oy + jitter;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Kirin azure thunderbolt descending from top sky onto enemy center
+    ctx.beginPath();
+    ctx.strokeStyle = '#E0F2FE';
+    ctx.lineWidth = 6 * scale * fadeAlpha;
+    for (let s = 0; s <= 8; s++) {
+      const f = s / 8;
+      const kx = enemyCenterX + (s === 0 || s === 8 ? 0 : Math.sin(ult.age * 70 + s * 3) * 18 * scale);
+      const ky = skyTopY + (enemyCenterY - skyTopY) * f;
+      if (s === 0) ctx.moveTo(kx, ky);
+      else ctx.lineTo(kx, ky);
+    }
+    ctx.stroke();
+
+    // Concentric azure shockwave rings rushing along the beam
+    for (let i = 0; i < 4; i++) {
+      const ringFrac = (ult.age * 4.0 + i * 0.25) % 1;
+      const rx = ox + (beamEndX - ox) * ringFrac;
+      const ry = outerH * (0.65 + ringFrac * 0.35);
+      ctx.strokeStyle = i % 2 === 0 ? '#FFFFFF' : '#38BDF8';
+      ctx.lineWidth = Math.max(2, 2.2 * scale);
+      ctx.beginPath();
+      ctx.ellipse(rx, oy, 5 * scale, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+// ==================== 10 BESPOKE ELEMENTAL RAID BOSS VFX (5 SKILL 2 + 5 SKILL 3 CALAMITY) ====================
+function drawBossSkillVfx(
+  ctx: CanvasRenderingContext2D,
+  vfx: BossSkillVfx,
+  toScreenX: (wx: number) => number,
+  toScreenY: (wy: number) => number,
+  scale: number
+) {
+  const t = Math.min(1, vfx.age / Math.max(0.05, vfx.maxLife));
+  const fadeAlpha = t > 0.72 ? Math.max(0, 1 - (t - 0.72) / 0.28) : 1;
+  const ox = toScreenX(vfx.originX);
+  const oy = toScreenY(vfx.originY);
+  const skyTopY = toScreenY(-12);
+  const leftEdgeX = toScreenX(-16);
+  const targets =
+    vfx.targetCoords.length > 0
+      ? vfx.targetCoords.map((pt) => ({ x: toScreenX(pt.x), y: toScreenY(pt.y) }))
+      : [
+          { x: toScreenX(96), y: toScreenY(112) },
+          { x: toScreenX(116), y: toScreenY(144) },
+        ];
+
+  ctx.save();
+  ctx.globalAlpha = fadeAlpha;
+  ctx.globalCompositeOperation = 'lighter';
+
+  // -------------------- SKILL 2: SIGNATURE ELEMENTAL SKILLS --------------------
+  if (vfx.skillTier === 2) {
+    if (vfx.element === 'Fire') {
+      // 3 Blazing Meteors descending diagonally from top-right onto targets + magma impact rings
+      const impactT = Math.min(1, t / 0.45);
+      for (let i = 0; i < targets.length; i++) {
+        const tgt = targets[i];
+        const startX = tgt.x + 88 * scale;
+        const startY = skyTopY - i * 18 * scale;
+        const mx = startX + (tgt.x - startX) * impactT;
+        const my = startY + (tgt.y - startY) * impactT;
+
+        // Fiery meteor trail
+        const trailGrad = ctx.createLinearGradient(startX, startY, mx, my);
+        trailGrad.addColorStop(0, 'rgba(249,115,22,0)');
+        trailGrad.addColorStop(0.65, '#F97316cc');
+        trailGrad.addColorStop(1, '#FEF08A');
+        ctx.strokeStyle = trailGrad;
+        ctx.lineWidth = 11 * scale * (1 - t * 0.4);
+        ctx.beginPath();
+        ctx.moveTo(mx + 34 * scale, my - 34 * scale);
+        ctx.lineTo(mx, my);
+        ctx.stroke();
+
+        // Meteor core sphere
+        const r = (10 + (1 - impactT) * 4) * scale;
+        const mGrad = ctx.createRadialGradient(mx, my, 1, mx, my, r * 1.5);
+        mGrad.addColorStop(0, '#FFFFFF');
+        mGrad.addColorStop(0.45, '#FDE047');
+        mGrad.addColorStop(0.8, '#EF4444');
+        mGrad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = mGrad;
+        ctx.beginPath();
+        ctx.arc(mx, my, r * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (impactT >= 0.85) {
+          const ringR = (10 + (t - 0.35) * 44) * scale;
+          ctx.strokeStyle = '#FB923C';
+          ctx.lineWidth = 2.6 * scale;
+          ctx.beginPath();
+          ctx.ellipse(tgt.x, tgt.y + 10 * scale, ringR, ringR * 0.36, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    } else if (vfx.element === 'Water') {
+      // Swirling Hydro Whirlpools beneath frontline targets
+      for (const tgt of targets) {
+        for (let ring = 0; ring < 3; ring++) {
+          const r = (14 + ring * 8 + Math.sin(vfx.age * 16 + ring) * 3) * scale;
+          ctx.strokeStyle = ring === 0 ? '#E0F2FE' : ring === 1 ? '#38BDF8' : '#0284C7';
+          ctx.lineWidth = (3.2 - ring * 0.7) * scale;
+          ctx.beginPath();
+          ctx.ellipse(
+            tgt.x,
+            tgt.y + 12 * scale - ring * 7 * scale,
+            r,
+            r * 0.34,
+            0,
+            vfx.age * 12 + ring * 2,
+            vfx.age * 12 + ring * 2 + Math.PI * 1.55
+          );
+          ctx.stroke();
+        }
+      }
+    } else if (vfx.element === 'Wind') {
+      // Twin Emerald Mini-Tornadoes twisting over backline targets
+      for (const tgt of targets) {
+        for (let tier = 0; tier < 6; tier++) {
+          const frac = tier / 5;
+          const ry = tgt.y + 14 * scale - frac * 38 * scale;
+          const rx = tgt.x + Math.sin(vfx.age * 24 + tier * 1.4) * 5 * scale;
+          const rw = (6 + frac * 15) * scale;
+          ctx.strokeStyle = tier % 2 === 0 ? '#34D399' : '#A7F3D0';
+          ctx.lineWidth = 2.4 * scale;
+          ctx.beginPath();
+          ctx.ellipse(rx, ry, rw, rw * 0.32, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    } else if (vfx.element === 'Light') {
+      // Golden Light Prism Cage sealing the highest-ATK ally + Holy Halo on Boss
+      for (const tgt of targets) {
+        const pr = 19 * scale;
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 2.8 * scale;
+        ctx.beginPath();
+        ctx.moveTo(tgt.x, tgt.y - pr * 1.4);
+        ctx.lineTo(tgt.x + pr, tgt.y);
+        ctx.lineTo(tgt.x, tgt.y + pr * 1.3);
+        ctx.lineTo(tgt.x - pr, tgt.y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(254, 240, 138, 0.28)';
+        ctx.fill();
+      }
+      // Holy shield pulse radiating around the Light Archangel boss
+      const sr = (26 + t * 28) * scale;
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 3 * scale * (1 - t);
+      ctx.beginPath();
+      ctx.arc(ox + 16 * scale, oy, sr, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      // Dark: Billowing Eclipse Curse Mist + downward DEF-Break shards across heroes
+      const cx = toScreenX(96);
+      const cy = toScreenY(124);
+      const mistGrad = ctx.createRadialGradient(cx, cy, 8 * scale, cx, cy, 86 * scale);
+      mistGrad.addColorStop(0, 'rgba(192, 132, 252, 0.65)');
+      mistGrad.addColorStop(0.55, 'rgba(88, 28, 135, 0.5)');
+      mistGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = mistGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 86 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      for (const tgt of targets) {
+        ctx.strokeStyle = '#F43F5E';
+        ctx.lineWidth = 2.4 * scale;
+        ctx.beginPath();
+        ctx.moveTo(tgt.x - 10 * scale, tgt.y - 16 * scale);
+        ctx.lineTo(tgt.x + 10 * scale, tgt.y + 8 * scale);
+        ctx.moveTo(tgt.x + 10 * scale, tgt.y - 16 * scale);
+        ctx.lineTo(tgt.x - 10 * scale, tgt.y + 8 * scale);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // -------------------- SKILL 3: BOSS CALAMITY ULTIMATES (FULL-ARENA) --------------------
+  const sweepT = Math.min(1, vfx.age / 0.34);
+
+  if (vfx.element === 'Fire') {
+    // Fire Calamity: Giant Fire-Dragon Wave + Magma Ring Explosion sweeping right-to-left
+    const headX = ox + (leftEdgeX - ox) * sweepT;
+    const waveLen = Math.max(42 * scale, ox - headX);
+    for (let layer = 0; layer < 3; layer++) {
+      ctx.beginPath();
+      ctx.strokeStyle = layer === 0 ? '#DC2626dd' : layer === 1 ? '#FB923C' : '#FEF08A';
+      ctx.lineWidth = (layer === 0 ? 42 : layer === 1 ? 24 : 9) * scale * fadeAlpha;
+      ctx.lineCap = 'round';
+      for (let s = 0; s <= 16; s++) {
+        const frac = s / 16;
+        const px = ox - waveLen * frac;
+        const py = oy + Math.sin(frac * Math.PI * 2.6 - vfx.age * 20) * 20 * scale;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    // Blazing Magma Ground Ring across hero squad
+    const heroCx = toScreenX(96);
+    const heroCy = toScreenY(134);
+    const magR = (28 + t * 68) * scale;
+    ctx.strokeStyle = '#F97316';
+    ctx.lineWidth = 5 * scale * fadeAlpha;
+    ctx.beginPath();
+    ctx.ellipse(heroCx, heroCy, magR, magR * 0.36, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (vfx.element === 'Water') {
+    // Water Calamity: Colossal Crashing Tsunami Tidal Wave across all heroes
+    const crestX = ox + (leftEdgeX - ox) * sweepT;
+    const waveGrad = ctx.createLinearGradient(crestX, toScreenY(42), ox, toScreenY(164));
+    waveGrad.addColorStop(0, 'rgba(224, 242, 254, 0.92)');
+    waveGrad.addColorStop(0.32, 'rgba(56, 189, 248, 0.85)');
+    waveGrad.addColorStop(0.78, 'rgba(2, 132, 199, 0.72)');
+    waveGrad.addColorStop(1, 'rgba(12, 74, 110, 0.15)');
+    ctx.fillStyle = waveGrad;
+    ctx.beginPath();
+    ctx.moveTo(ox + 20 * scale, toScreenY(164));
+    ctx.lineTo(crestX - 24 * scale, toScreenY(164));
+    ctx.quadraticCurveTo(crestX - 18 * scale, toScreenY(72), crestX + 26 * scale, toScreenY(52));
+    ctx.quadraticCurveTo(crestX + 68 * scale, toScreenY(88), ox + 20 * scale, toScreenY(94));
+    ctx.closePath();
+    ctx.fill();
+
+    // Foaming white tsunami crest arcs
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 4.2 * scale * fadeAlpha;
+    ctx.beginPath();
+    ctx.arc(crestX + 12 * scale, toScreenY(86), 34 * scale, Math.PI * 0.85, Math.PI * 1.65);
+    ctx.stroke();
+  } else if (vfx.element === 'Wind') {
+    // Wind Calamity: Massive Twin Emerald Hurricane Vortexes + Multi-Hit Slashes
+    const centers = [toScreenX(76), toScreenX(128)];
+    for (let h = 0; h < centers.length; h++) {
+      const hx = centers[h] + Math.sin(vfx.age * 11 + h * 2) * 14 * scale;
+      for (let ring = 0; ring < 9; ring++) {
+        const frac = ring / 8;
+        const ry = toScreenY(158) - frac * 114 * scale;
+        const rw = (12 + frac * 34) * scale;
+        ctx.strokeStyle = ring % 2 === 0 ? '#10B981' : '#A7F3D0';
+        ctx.lineWidth = (2.2 + frac * 2.2) * scale * fadeAlpha;
+        ctx.beginPath();
+        ctx.ellipse(hx, ry, rw, rw * 0.28, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    // Multi-hit razor wind slashes across all heroes
+    for (const tgt of targets) {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.6 * scale * fadeAlpha;
+      ctx.beginPath();
+      ctx.moveTo(tgt.x - 20 * scale, tgt.y - 16 * scale);
+      ctx.lineTo(tgt.x + 22 * scale, tgt.y + 14 * scale);
+      ctx.moveTo(tgt.x + 18 * scale, tgt.y - 16 * scale);
+      ctx.lineTo(tgt.x - 18 * scale, tgt.y + 14 * scale);
+      ctx.stroke();
+    }
+  } else if (vfx.element === 'Light') {
+    // Light Calamity: Colossal Heaven-Piercing Golden Laser Beam sweeping full-screen left
+    const beamEndX = ox + (leftEdgeX - ox) * sweepT;
+    const beamH = 44 * scale * (1 + Math.sin(vfx.age * 45) * 0.12) * fadeAlpha;
+    const beamGrad = ctx.createLinearGradient(0, oy - beamH, 0, oy + beamH);
+    beamGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    beamGrad.addColorStop(0.24, '#F59E0Bcc');
+    beamGrad.addColorStop(0.5, '#FEF08A');
+    beamGrad.addColorStop(0.76, '#F59E0Bcc');
+    beamGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(beamEndX, oy - beamH, Math.max(0, ox - beamEndX), beamH * 2);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(beamEndX, oy - beamH * 0.28, Math.max(0, ox - beamEndX), beamH * 0.56);
+
+    // Radiant solar halo at Archangel spear tip
+    const flare = ctx.createRadialGradient(ox, oy, 2, ox, oy, 48 * scale);
+    flare.addColorStop(0, '#FFFFFF');
+    flare.addColorStop(0.45, '#FACC15');
+    flare.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = flare;
+    ctx.beginPath();
+    ctx.arc(ox, oy, 48 * scale, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    // Dark Calamity: Expanding Black-Hole Singularity + Erupting Shadow Spikes beneath all allies
+    const bhX = toScreenX(118);
+    const bhY = toScreenY(96);
+    const bhR = (22 + Math.sin(t * Math.PI) * 44) * scale;
+
+    const haloGrad = ctx.createRadialGradient(bhX, bhY, bhR * 0.25, bhX, bhY, bhR * 1.75);
+    haloGrad.addColorStop(0, '#FFFFFF');
+    haloGrad.addColorStop(0.28, '#C084FC');
+    haloGrad.addColorStop(0.62, '#6D28D9cc');
+    haloGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(bhX, bhY, bhR * 1.75, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dark singularity event horizon core
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = fadeAlpha * 0.92;
+    ctx.fillStyle = '#070210';
+    ctx.beginPath();
+    ctx.arc(bhX, bhY, bhR * 0.52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#F43F5E';
+    ctx.lineWidth = 3 * scale;
+    ctx.stroke();
+    ctx.restore();
+
+    // Erupting violet-black shadow spikes piercing upward beneath every hero
+    for (const tgt of targets) {
+      const spikeH = 54 * scale * sweepT;
+      ctx.fillStyle = '#A855F7';
+      ctx.beginPath();
+      ctx.moveTo(tgt.x - 10 * scale, tgt.y + 18 * scale);
+      ctx.lineTo(tgt.x, tgt.y + 18 * scale - spikeH);
+      ctx.lineTo(tgt.x + 10 * scale, tgt.y + 18 * scale);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#F43F5E';
+      ctx.lineWidth = 2 * scale;
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+// ==================== VISIBLY FLYING LOOT ORBS & TREASURE CHESTS ON BOSS DEFEAT ====================
+function drawLootOrbs(
+  ctx: CanvasRenderingContext2D,
+  orbs: LootOrb[],
+  toScreenX: (wx: number) => number,
+  toScreenY: (wy: number) => number,
+  scale: number
+) {
+  for (const orb of orbs) {
+    const t = Math.min(1, orb.age / Math.max(0.1, orb.maxLife));
+    const alpha = t > 0.75 ? Math.max(0, 1 - (t - 0.75) / 0.25) : 1;
+    const sx = toScreenX(orb.x);
+    const sy = toScreenY(orb.y);
+    const r = orb.size * scale;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = orb.color;
+    ctx.shadowBlur = 10 * scale;
+
+    if (orb.kind === 'chest') {
+      // Pixel-art Golden Boss Treasure Chest
+      const cw = r * 2.4;
+      const ch = r * 1.8;
+      ctx.fillStyle = '#92400E';
+      ctx.fillRect(sx - cw / 2, sy - ch / 2, cw, ch);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(sx - cw / 2, sy - ch / 2, cw, ch * 0.28);
+      ctx.fillRect(sx - cw * 0.14, sy - ch * 0.12, cw * 0.28, ch * 0.34);
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = Math.max(1.5, scale * 0.8);
+      ctx.strokeRect(sx - cw / 2, sy - ch / 2, cw, ch);
+    } else if (orb.kind === 'gem' || orb.kind === 'stone') {
+      // Glowing faceted Elemental Stone / Gem diamond
+      ctx.fillStyle = orb.color;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - r * 1.3);
+      ctx.lineTo(sx + r, sy);
+      ctx.lineTo(sx, sy + r * 1.3);
+      ctx.lineTo(sx - r, sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(sx - r * 0.25, sy - r * 0.55, r * 0.5, r * 0.5);
+    } else {
+      // Glowing Gold / Trait / Star Loot Orb
+      ctx.fillStyle = orb.color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(sx - r * 0.28, sy - r * 0.28, r * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+}
+
+export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }) => {
+  const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pixelVfxBufferRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const off = document.createElement('canvas');
+    off.width = WORLD_W;
+    off.height = WORLD_H;
+    pixelVfxBufferRef.current = off;
+
+    let rafId = 0;
+
+    const renderFrame = () => {
+      const displayCanvas = displayCanvasRef.current;
+      const vfxCanvas = pixelVfxBufferRef.current;
+      const world = worldRef.current;
+
+      if (displayCanvas && vfxCanvas && world) {
+        const rect = displayCanvas.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const targetW = Math.max(1, Math.floor(rect.width * dpr));
+        const targetH = Math.max(1, Math.floor(rect.height * dpr));
+
+        if (displayCanvas.width !== targetW || displayCanvas.height !== targetH) {
+          displayCanvas.width = targetW;
+          displayCanvas.height = targetH;
+        }
+
+        const vCtx = vfxCanvas.getContext('2d');
+        const dCtx = displayCanvas.getContext('2d');
+
+        if (vCtx && dCtx) {
+          dCtx.clearRect(0, 0, targetW, targetH);
+          dCtx.imageSmoothingEnabled = false;
+
+          // Screen shake offset in integer logical pixels
+          let shakeX = 0;
+          let shakeY = 0;
+          if (world.screenShakeTimer > 0) {
+            const mag = world.screenShakeIntensity;
+            shakeX = Math.round((Math.random() - 0.5) * 2 * mag);
+            shakeY = Math.round((Math.random() - 0.5) * 2 * mag);
+          }
+
+          const scaleX = targetW / WORLD_W;
+          const scaleY = targetH / WORLD_H;
+          const scale = Math.min(scaleX, scaleY);
+          const drawW = Math.round(WORLD_W * scale);
+          const drawH = Math.round(WORLD_H * scale);
+          const offsetX = Math.round((targetW - drawW) / 2);
+          const offsetY = Math.round(targetH - drawH);
+
+          const toScreenX = (wx: number) => offsetX + (wx + shakeX) * scale;
+          const toScreenY = (wy: number) => offsetY + (wy + shakeY) * scale;
+
+          // ==================== PASS 0: DRAMATIC UR ULTIMATE BATTLEFIELD DIM (rgba(5,5,18,0.58)) ====================
+          if (world.ultDimTimer > 0) {
+            const elapsed = world.ultDimDuration - world.ultDimTimer;
+            const fadeIn = Math.min(1, elapsed / 0.1);
+            const fadeOut = Math.min(1, world.ultDimTimer / 0.24);
+            const dimAlpha = 0.58 * fadeIn * fadeOut;
+            dCtx.fillStyle = `rgba(5, 5, 18, ${dimAlpha.toFixed(3)})`;
+            dCtx.fillRect(0, 0, targetW, targetH);
+          }
+
+          // Sort units by Y for authentic 2.5D depth (active Ultimate casters & dashing units on top)
+          const sortedUnits = [...world.heroes, ...world.enemies].sort((a, b) => {
+            const aUlt = a.isUltimateStrike && a.state !== 'IDLE' ? 2 : 0;
+            const bUlt = b.isUltimateStrike && b.state !== 'IDLE' ? 2 : 0;
+            if (aUlt !== bUlt) return aUlt - bUlt;
+            const aActive =
+              a.state === 'DASH_IN' || a.state === 'STRIKE' || a.state === 'FOLLOW_THROUGH' || a.state === 'DASH_BACK'
+                ? 1
+                : 0;
+            const bActive =
+              b.state === 'DASH_IN' || b.state === 'STRIKE' || b.state === 'FOLLOW_THROUGH' || b.state === 'DASH_BACK'
+                ? 1
+                : 0;
+            if (aActive !== bActive) return aActive - bActive;
+            return a.y - b.y;
+          });
+
+          // ==================== PASS 1A: SPINNING ELEMENTAL MAGIC CIRCLE (ULTIMATE WINDUP) ====================
+          for (const unit of sortedUnits) {
+            if (unit.hp > 0 && unit.state === 'WINDUP' && unit.isUltimateStrike) {
+              const progress = 1 - Math.max(0, unit.stateTimer / Math.max(0.05, unit.stateDuration));
+              const sx = toScreenX(unit.x);
+              const footY = toScreenY(unit.y + unit.spriteDrawSize * 0.42);
+              const elemColor = ELEMENT_INFO[unit.element].colorHex;
+              drawSpinningMagicCircle(
+                dCtx,
+                sx,
+                footY,
+                (unit.isElementalRaidBoss ? 52 : 34) * scale,
+                unit.idlePhase * 6.5,
+                elemColor,
+                progress
+              );
+            }
+          }
+
+          // ==================== PASS 1B: FADING / GLOWING COL 4 DASH AFTERIMAGES ====================
+          for (const ghost of world.afterimages) {
+            const t = Math.min(1, ghost.age / Math.max(0.01, ghost.maxLife));
+            const alpha = (1 - t) * (ghost.isUltimate ? 0.68 : 0.45);
+            const gx = toScreenX(ghost.x);
+            const gy = toScreenY(ghost.y);
+            const ghostH = ghost.drawSize * (ghost.isUltimate ? 1.1 : 1) * scale;
+
+            dCtx.save();
+            dCtx.globalAlpha = alpha;
+            if (ghost.isUltimate) {
+              dCtx.shadowColor = ghost.color;
+              dCtx.shadowBlur = 14;
+            }
+            if (ghost.bossElement) {
+              bossSpriteSheetManager.drawBossFrame(
+                dCtx,
+                ghost.bossElement,
+                ghost.col,
+                gx,
+                gy,
+                ghostH,
+                ghost.facing
+              );
+            } else {
+              spriteSheetManager.drawFrame(
+                dCtx,
+                ghost.spriteRow,
+                ghost.col,
+                gx,
+                gy,
+                ghostH,
+                ghost.facing
+              );
+            }
+            dCtx.restore();
+          }
+
+          // ==================== PASS 1C: HIGH-DETAIL 15x5 HEROES & 1x5 ELEMENTAL RAID BOSSES ====================
+          for (const unit of sortedUnits) {
+            const isDead = unit.hp <= 0;
+            if (isDead && unit.isEnemy) continue;
+
+            // Desynchronized idle breathing (slow ominous breath on Raid Bosses) + victory hop
+            const breathRate = unit.isElementalRaidBoss ? 2.4 : 3.8;
+            const breathScaleY =
+              unit.state === 'IDLE' && !isDead
+                ? 1 + Math.sin(unit.idlePhase * breathRate) * (unit.isElementalRaidBoss ? 0.036 : 0.032)
+                : 1;
+            const victoryHop =
+              unit.state === 'VICTORY'
+                ? -Math.abs(Math.sin(unit.idlePhase * 8.5)) * 4
+                : 0;
+
+            // Scale UR casting hero up by 1.25x during True Ultimate STRIKE (ease back in FOLLOW_THROUGH)
+            let ultScale = 1;
+            if (unit.isUltimateStrike && unit.state === 'STRIKE') {
+              ultScale = unit.isElementalRaidBoss ? 1.14 : 1.25;
+            } else if (unit.isUltimateStrike && unit.state === 'FOLLOW_THROUGH') {
+              const ftFrac = Math.max(0, unit.stateTimer / Math.max(0.05, unit.stateDuration));
+              ultScale = 1 + (unit.isElementalRaidBoss ? 0.14 : 0.25) * ftFrac;
+            } else if (unit.isUltimateStrike && unit.state === 'WINDUP') {
+              const wpFrac = 1 - Math.max(0, unit.stateTimer / Math.max(0.05, unit.stateDuration));
+              ultScale = 1 + (unit.isElementalRaidBoss ? 0.08 : 0.12) * wpFrac;
+            }
+
+            const visualX = unit.x + unit.hitJitterX + unit.rangedRecoilX;
+            const sx = toScreenX(visualX);
+            const sy = toScreenY(unit.y + victoryHop);
+            const footY = toScreenY(
+              unit.y + unit.spriteDrawSize * (unit.isElementalRaidBoss ? 0.44 : 0.42)
+            );
+            const unitPixelH = unit.spriteDrawSize * scale * ultScale;
+            const elemColor = ELEMENT_INFO[unit.element].colorHex;
+
+            // Grounded shadow / menacing boss aura / Enrage Tier glow ring
+            dCtx.save();
+            const shadowRx = (unit.isElementalRaidBoss ? 52 : unit.isBoss ? 24 : 15) * scale * ultScale;
+            const shadowRy = (unit.isElementalRaidBoss ? 11.5 : unit.isBoss ? 5.5 : 3.8) * scale * ultScale;
+            dCtx.beginPath();
+            dCtx.ellipse(sx, footY, shadowRx, shadowRy, 0, 0, Math.PI * 2);
+            dCtx.fillStyle = unit.isElementalRaidBoss
+              ? `${elemColor}4c`
+              : unit.isBoss
+                ? 'rgba(244, 63, 94, 0.34)'
+                : unit.isEnemy
+                  ? 'rgba(139, 28, 72, 0.30)'
+                  : 'rgba(15, 23, 42, 0.55)';
+            dCtx.fill();
+
+            if (
+              unit.isBoss ||
+              (unit.isUltimateStrike && (unit.state === 'STRIKE' || unit.state === 'FOLLOW_THROUGH'))
+            ) {
+              const enrageBoost = unit.isElementalRaidBoss ? unit.bossEnrageTier * 0.9 : 0;
+              dCtx.lineWidth = Math.max(1.5, (scale * 0.85 + enrageBoost) * 1.15);
+              dCtx.strokeStyle = unit.isElementalRaidBoss
+                ? unit.bossEnrageTier >= 1
+                  ? '#F43F5E'
+                  : elemColor
+                : unit.isBoss
+                  ? '#FB7185'
+                  : elemColor;
+              dCtx.stroke();
+            }
+
+            if (isDead) {
+              dCtx.globalAlpha = 0.28;
+            }
+
+            if (unit.isElementalRaidBoss) {
+              dCtx.shadowColor = unit.bossEnrageTier >= 1 ? '#F43F5E' : elemColor;
+              dCtx.shadowBlur = 18 + Math.min(20, unit.bossEnrageTier * 5);
+            } else if (unit.isUltimateStrike && unit.state !== 'IDLE') {
+              dCtx.shadowColor = elemColor;
+              dCtx.shadowBlur = 14;
+            }
+
+            // Anchor idle breathing scaleY cleanly at feet so unit stays grounded
+            if (breathScaleY !== 1) {
+              dCtx.translate(sx, footY);
+              dCtx.scale(1, breathScaleY);
+              dCtx.translate(-sx, -footY);
+            }
+
+            // STRICT state-driven column slicing (Col 0..4 derived solely from unit.state!)
+            const col = resolveUnitSpriteCol(unit);
+            const drawY = unit.isElementalRaidBoss
+              ? footY - unitPixelH * 0.48
+              : sy - (ultScale - 1) * unit.spriteDrawSize * 0.32 * scale;
+
+            if (unit.isElementalRaidBoss && unit.bossElement) {
+              const drawn = bossSpriteSheetManager.drawBossFrame(
+                dCtx,
+                unit.bossElement,
+                col,
+                sx,
+                drawY,
+                unitPixelH,
+                'left',
+                { whiteFlash: unit.hitFlashTimer > 0, maxWidth: unitPixelH * 1.38 }
+              );
+              if (!drawn) {
+                spriteSheetManager.drawFrame(dCtx, unit.spriteRow, col, sx, drawY, unitPixelH, 'left', {
+                  whiteFlash: unit.hitFlashTimer > 0,
+                  enemyShadowTint: true,
+                });
+              }
+            } else {
+              spriteSheetManager.drawFrame(
+                dCtx,
+                unit.spriteRow,
+                col,
+                sx,
+                drawY,
+                unitPixelH,
+                unit.facing,
+                {
+                  whiteFlash: unit.hitFlashTimer > 0, // Crisp solid #FFFFFF flash on HIT
+                  enemyShadowTint: unit.isEnemy,
+                }
+              );
+            }
+            dCtx.restore();
+
+            // Luminous Golden Light Shield Dome around boss when shieldHp > 0
+            if (!isDead && unit.shieldHp > 0) {
+              dCtx.save();
+              const domeR = unit.spriteDrawSize * (unit.isElementalRaidBoss ? 0.48 : 0.56) * scale;
+              dCtx.strokeStyle = '#FACC15';
+              dCtx.lineWidth = Math.max(2, 2.4 * scale);
+              dCtx.fillStyle = 'rgba(250, 204, 21, 0.14)';
+              dCtx.shadowColor = '#FACC15';
+              dCtx.shadowBlur = 14;
+              dCtx.beginPath();
+              dCtx.arc(sx, sy, domeR, 0, Math.PI * 2);
+              dCtx.fill();
+              dCtx.stroke();
+              dCtx.restore();
+            }
+          }
+
+          // ==================== PASS 2A: MASSIVE LAYERED FULL-WIDTH AoE ULTIMATE & BOSS VFX ====================
+          for (const ult of world.massiveUlts) {
+            drawMassiveUltimateVfx(dCtx, ult, toScreenX, toScreenY, scale, targetW);
+          }
+          for (const bVfx of world.bossSkillVfx) {
+            drawBossSkillVfx(dCtx, bVfx, toScreenX, toScreenY, scale);
+          }
+          if (world.lootOrbs.length > 0) {
+            drawLootOrbs(dCtx, world.lootOrbs, toScreenX, toScreenY, scale);
+          }
+
+          // Brief dramatic white impact flash on Ultimate release
+          if (world.ultWhiteFlashTimer > 0) {
+            const flashAlpha = Math.min(0.42, (world.ultWhiteFlashTimer / 0.11) * 0.42);
+            dCtx.fillStyle = `rgba(255, 255, 255, ${flashAlpha.toFixed(3)})`;
+            dCtx.fillRect(0, 0, targetW, targetH);
+          }
+
+          // ==================== PASS 2B: CRISP PIXEL-ART COMBAT VFX BUFFER (360x180) ====================
+          vCtx.imageSmoothingEnabled = false;
+          vCtx.clearRect(0, 0, WORLD_W, WORLD_H);
+          vCtx.save();
+          vCtx.translate(shakeX, shakeY);
+
+          for (const unit of sortedUnits) {
+            if (unit.hp > 0 && unit.state === 'WINDUP') {
+              drawWindupChargeRing(vCtx, unit);
+            }
+          }
+          for (const proj of world.projectiles) {
+            drawPixelProjectile(vCtx, proj);
+          }
+          for (const slash of world.slashes) {
+            drawSlashArc(vCtx, slash);
+          }
+          for (const impact of world.impacts) {
+            drawImpactBurst(vCtx, impact);
+          }
+          // Dissipating FOLLOW_THROUGH smoke/sparks & WINDUP rising aura sparks
+          for (const pt of world.smokeSparks) {
+            const t = pt.age / Math.max(0.01, pt.maxLife);
+            vCtx.save();
+            vCtx.globalAlpha = Math.max(0, (1 - t) * (pt.isSmoke ? 0.55 : 0.92));
+            vCtx.fillStyle = pt.color;
+            vCtx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+            vCtx.restore();
+          }
+          vCtx.restore();
+
+          // Blit crisp pixel VFX buffer over the sprites
+          dCtx.imageSmoothingEnabled = false;
+          dCtx.drawImage(vfxCanvas, 0, 0, WORLD_W, WORLD_H, offsetX, offsetY, drawW, drawH);
+
+          // ==================== PASS 3: RAZOR-SHARP THAI NAMES, HP BARS & DAMAGE POPUPS ====================
+          dCtx.textAlign = 'center';
+          dCtx.textBaseline = 'bottom';
+
+          for (const unit of sortedUnits) {
+            if (unit.hp <= 0 && unit.isEnemy) continue;
+            // Raid Boss uses the dedicated Top-Center Boss HP & Rage Gauge HUD (keep arena clean!)
+            if (unit.isElementalRaidBoss) continue;
+
+            const sx = toScreenX(unit.x + unit.hitJitterX + unit.rangedRecoilX);
+            const topY = toScreenY(unit.y - unit.spriteDrawSize * 0.54);
+            const barW = Math.round((unit.isBoss ? 52 : 28) * scale);
+            const barH = Math.max(4, Math.round((unit.isBoss ? 3.5 : 2.3) * scale));
+            const hpPct = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHP)));
+
+            const bx = Math.round(sx - barW / 2);
+            const by = Math.round(topY - barH - 2 * dpr);
+            dCtx.fillStyle = '#090C14';
+            dCtx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+            dCtx.fillStyle = unit.isEnemy
+              ? unit.isBoss
+                ? '#F43F5E'
+                : '#EF4444'
+              : '#22C55E';
+            dCtx.fillRect(bx, by, Math.round(barW * hpPct), barH);
+
+            const fontSize = Math.max(10, Math.round((unit.isBoss ? 5.0 : 4.0) * scale));
+            dCtx.font = `700 ${fontSize}px "Kanit", "Sarabun", sans-serif`;
+            const elem = ELEMENT_INFO[unit.element];
+            const labelText = unit.isEnemy ? `[${elem.nameThai}] ${unit.nameThai}` : unit.nameThai;
+            const textY = by - 3 * dpr;
+
+            dCtx.lineWidth = Math.max(2, Math.round(2 * dpr));
+            dCtx.strokeStyle = 'rgba(8, 11, 20, 0.92)';
+            dCtx.strokeText(labelText, sx, textY);
+            dCtx.fillStyle = unit.isBoss ? '#FCD34D' : unit.isEnemy ? '#E2E8F0' : '#F8FAFC';
+            dCtx.fillText(labelText, sx, textY);
+
+            // Compact active status-effect tags above heroes
+            const statusTags: string[] = [];
+            if (unit.burnTimer > 0) statusTags.push('เผา');
+            if (unit.slowTimer > 0) statusTags.push('ช้า');
+            if (unit.blindTimer > 0) statusTags.push('บอด');
+            if (unit.silenceTimer > 0) statusTags.push('ใบ้');
+            if (unit.defBreakTimer > 0) statusTags.push('แตก');
+            if (unit.antiHealTimer > 0) statusTags.push('ตัดฮีล');
+            if (statusTags.length > 0) {
+              const tagSize = Math.max(8, Math.round(3.4 * scale));
+              dCtx.font = `800 ${tagSize}px "Kanit", sans-serif`;
+              const tagStr = statusTags.join('·');
+              dCtx.strokeText(tagStr, sx, textY - fontSize - 1);
+              dCtx.fillStyle = '#FB7185';
+              dCtx.fillText(tagStr, sx, textY - fontSize - 1);
+            }
+          }
+
+          // Floating Damage Numbers + "สกิล!" Tag for < UR Active Skills (spawned STRICTLY on real impact frame!)
+          for (const pop of world.popups) {
+            const t = pop.age / pop.maxLife;
+            const rise = t * 24 * scale;
+            const alpha = t > 0.65 ? Math.max(0, 1 - (t - 0.65) / 0.35) : 1;
+            const sx = toScreenX(pop.x);
+            const sy = toScreenY(pop.y) - rise;
+
+            dCtx.save();
+            dCtx.globalAlpha = alpha;
+            const dmgFontSize = Math.max(
+              12,
+              Math.round((pop.isCrit ? 7.6 : 5.6) * scale)
+            );
+
+            if (pop.skillLabel) {
+              const skillSize = Math.max(9, Math.round(4.4 * scale));
+              dCtx.font = `800 ${skillSize}px "Kanit", sans-serif`;
+              dCtx.lineWidth = Math.max(2, Math.round(2 * dpr));
+              dCtx.strokeStyle = '#090C14';
+              dCtx.strokeText(pop.skillLabel, sx, sy - dmgFontSize - 1);
+              dCtx.fillStyle = '#38BDF8';
+              dCtx.fillText(pop.skillLabel, sx, sy - dmgFontSize - 1);
+            }
+
+            dCtx.font = `800 ${dmgFontSize}px "JetBrains Mono", "Kanit", monospace`;
+            const mainText = pop.isHeal
+              ? `+${pop.damage}`
+              : pop.isCrit
+                ? `คริ! -${pop.damage}`
+                : `-${pop.damage}`;
+
+            dCtx.lineWidth = Math.max(2.5, Math.round(2.5 * dpr));
+            dCtx.strokeStyle = '#090C14';
+            dCtx.strokeText(mainText, sx, sy);
+            dCtx.fillStyle = pop.isHeal
+              ? '#4ADE80'
+              : pop.isCrit
+                ? '#FDE047'
+                : '#FFFFFF';
+            dCtx.fillText(mainText, sx, sy);
+
+            if (pop.elementNote) {
+              const noteSize = Math.max(9, Math.round(4.0 * scale));
+              dCtx.font = `700 ${noteSize}px "Kanit", sans-serif`;
+              dCtx.strokeText(pop.elementNote, sx, sy + noteSize + 2);
+              dCtx.fillStyle = '#E9D5FF';
+              dCtx.fillText(pop.elementNote, sx, sy + noteSize + 2);
+            }
+            dCtx.restore();
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(renderFrame);
+    };
+
+    rafId = requestAnimationFrame(renderFrame);
+    return () => cancelAnimationFrame(rafId);
+  }, [worldRef]);
+
+  return (
+    <canvas
+      ref={displayCanvasRef}
+      className="pixelated pointer-events-none absolute inset-0 z-20 h-full w-full"
+      style={{ imageRendering: 'pixelated' }}
+    />
+  );
+};

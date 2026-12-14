@@ -1,0 +1,91 @@
+import { useState } from 'react';
+import { Archive } from 'lucide-react';
+import { PlayableGame } from './components/PlayableGame';
+import { LuauExplorer } from './components/LuauExplorer';
+import { SetupGuide } from './components/SetupGuide';
+import { downloadRojoZip } from './luau';
+
+type WorkspaceView = 'arena' | 'code' | 'guide';
+
+export default function App() {
+  const [view, setView] = useState<WorkspaceView>('arena');
+  const [exporting, setExporting] = useState(false);
+
+  const handleExportZip = async () => {
+    setExporting(true);
+    try {
+      await downloadRojoZip();
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#0B0E17] text-slate-100">
+      {/* Strict 3-Zone Top Bar Contract */}
+      <header className="z-30 flex h-14 shrink-0 items-center justify-between gap-8 border-b border-slate-800 bg-[#0F1322] px-5">
+        {/* Zone 1: Single-line Brand Wordmark */}
+        <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
+          ตำนานพิกเซลจันทราทมิฬ
+        </span>
+
+        {/* Zone 2: Clean Single-line Navigation Links */}
+        <nav className="flex items-center gap-6 text-sm font-medium">
+          <button
+            type="button"
+            onClick={() => setView('arena')}
+            className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+              view === 'arena'
+                ? 'border-purple-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            สนามรบ 2D
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('code')}
+            className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+              view === 'code'
+                ? 'border-purple-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            โค้ด Roblox Luau
+          </button>
+          <button
+            type="button"
+            onClick={() => setView('guide')}
+            className={`border-b-2 py-1 transition-colors whitespace-nowrap shrink-0 ${
+              view === 'guide'
+                ? 'border-purple-400 text-white'
+                : 'border-transparent text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            คู่มือติดตั้ง
+          </button>
+        </nav>
+
+        {/* Zone 3: Single Primary Action */}
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={handleExportZip}
+            className="flex items-center gap-2 rounded-lg bg-purple-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-purple-500 whitespace-nowrap shrink-0"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {exporting ? 'กำลังบีบอัด...' : 'ดาวน์โหลด Rojo ZIP'}
+          </button>
+        </div>
+      </header>
+
+      {/* Main Workspace */}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {view === 'arena' && <PlayableGame />}
+        {view === 'code' && <LuauExplorer />}
+        {view === 'guide' && <SetupGuide />}
+      </div>
+    </div>
+  );
+}

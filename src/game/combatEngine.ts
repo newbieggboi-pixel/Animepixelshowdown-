@@ -1,0 +1,2373 @@
+// 60 FPS Collision-Synced 2D Pixel-Art Combat Engine (15x5 Master Sprite Sheet Edition)
+// Strict 3-Tier Combat Choreography:
+// 1. Normal Attack (Fast Single-Target ~0.45s)
+// 2. Active Skill (< UR: R / SR / SSR — Fast 0.60s, NO Cut-in, NO Dim, NO Screen Shake):
+//    - WINDUP (Col 1, 0.14s) w/ small elemental spark -> DASH_IN (Col 4, 0.12s, Melee only)
+//    - STRIKE (Col 2, 0.22s): Single-target (R 1.6x / SR 2.1x) or Heavy Line Pierce (SSR 2.8x) + compact VFX + "สกิล!"
+//    - FOLLOW_THROUGH (Col 3, 0.12s) -> DASH_BACK (Col 0, 0.15s, Melee only) -> IDLE
+// 3. True Ultimate (UR ONLY: Jinwoo, Rimuru, Gojo, Killua, Sasuke — Dramatic 1.30s):
+//    - Triggers Left-Side Anime Cut-in (1.30s) & arena dim (rgba(5, 5, 18, 0.58))
+//    - WINDUP (Col 1, 0.42s) w/ spinning magic circle & rising aura -> DASH_IN (Col 4, 0.15s, Melee only)
+//    - STRIKE (Col 2, 0.40s, 1.25x hero scale): 5.5x Full-Arena AoE + 25% DEF Ignore + white flash + screen shake + bespoke UR VFX
+//    - FOLLOW_THROUGH (Col 3, 0.33s) w/ dissipating embers/smoke -> clean return to (homeX, homeY) & Col 0 (IDLE)
+// - Anti-Freeze Watchdog: Guarantees no unit can ever stay stuck outside IDLE beyond 2.4s.
+
+import {
+  HEROES,
+  RARITY_INFO,
+  ELEMENT_INFO,
+  GAME_MODES,
+  ENEMY_TEMPLATES,
+  BOSS_TEMPLATES,
+  ELEMENTAL_RAID_BOSSES,
+  getRaidBossScaledStats,
+  calculateHeroStats,
+  getElementMultiplier,
+  type PlayerProfile,
+  type GameMode,
+  type RaidDifficulty,
+  type ElementType,
+  type RarityType,
+  type AttackType,
+  type ProjectileStyle,
+  type UltimateVfxType,
+  type GearSetId,
+} from './data';
+import {
+  SPRITE_COL,
+  type SpriteFacing,
+  type SpriteFrameCol,
+} from './spriteSheet';
+import { soundFX } from './sound';
+
+export type UnitAnimState =
+  | 'IDLE'
+  | 'WINDUP'
+  | 'DASH_IN'
+  | 'STRIKE'
+  | 'FOLLOW_THROUGH'
+  | 'DASH_BACK'
+  | 'VICTORY';
+
+export type CastKind = 'NORMAL' | 'SKILL' | 'ULTIMATE';
+
+export const WORLD_W = 360;
+export const WORLD_H = 180;
+
+// 1. Normal Attack timings (Fast, Single-Target ~0.45s)
+export const NORMAL_MELEE_WINDUP_SEC = 0.10;
+export const NORMAL_MELEE_DASH_IN_SEC = 0.14;
+export const NORMAL_MELEE_STRIKE_SEC = 0.14;
+export const NORMAL_MELEE_DASH_BACK_SEC = 0.16;
+
+export const NORMAL_RANGED_WINDUP_SEC = 0.12;
+export const NORMAL_RANGED_STRIKE_SEC = 0.18;
+
+// 2. Active Skill timings (< UR: R / SR / SSR — Fast 0.60s, NO Cut-in, NO Dim, NO Shake)
+export const ACTIVE_SKILL_WINDUP_SEC = 0.14;
+export const ACTIVE_SKILL_MELEE_DASH_IN_SEC = 0.12;
+export const ACTIVE_SKILL_STRIKE_SEC = 0.22;
+export const ACTIVE_SKILL_FOLLOW_THROUGH_SEC = 0.12;
+export const ACTIVE_SKILL_DASH_BACK_SEC = 0.15;
+
+// 3. True Ultimate timings (UR ONLY — Dramatic 1.30s, Left Cut-in + Dim + Shake + 1.25x Scale)
+export const ULTIMATE_WINDUP_SEC = 0.42;
+export const ULTIMATE_MELEE_DASH_IN_SEC = 0.15;
+export const ULTIMATE_STRIKE_SEC = 0.40;
+export const ULTIMATE_FOLLOW_THROUGH_SEC = 0.33;
+export const ULTIMATE_DIM_TOTAL_SEC = 1.30;
+
+export const HIT_FLASH_SEC = 0.14;
+export const HIT_JITTER_SEC = 0.16;
+export const WATCHDOG_MAX_BUSY_SEC = 2.4;
+
+export type MassiveUltStyle = 'BEAM' | 'ORB' | 'DRAGON' | 'SLASH' | 'BURST';
+
+export interface PendingAttackAction {
+  kind:
+    | 'MELEE_BASIC'
+    | 'RANGED_BASIC'
+    | 'MELEE_SKILL'
+    | 'RANGED_SKILL'
+    | 'MELEE_ULT'
+    | 'RANGED_ULT'
+    | 'BOSS_SKILL_2'
+    | 'BOSS_CALAMITY_ULT';
+  castKind: CastKind;
+  targetUnitId: string;
+  allTargetIds: string[];
+  skillMult: number;
+  defIgnore: number;
+  isUltimate: boolean;
+  isLinePierce?: boolean;
+  ultimateVfx?: UltimateVfxType;
+  teamHeal?: boolean;
+  bossElement?: ElementType;
+  bossSkillNameThai?: string;
+}
+
+export interface DashAfterimage {
+  id: number;
+  spriteRow: number;
+  bossElement?: ElementType;
+  col: SpriteFrameCol;
+  facing: SpriteFacing;
+  x: number;
+  y: number;
+  drawSize: number;
+  color: string;
+  isUltimate: boolean;
+  age: number;
+  maxLife: number;
+}
+
+export interface BossSkillVfx {
+  id: number;
+  element: ElementType;
+  skillTier: 2 | 3; // 2 = Signature Elemental Skill, 3 = Boss Calamity Ultimate
+  originX: number;
+  originY: number;
+  targetCoords: { x: number; y: number }[];
+  age: number;
+  maxLife: number;
+}
+
+export interface LootOrb {
+  id: number;
+  kind: 'stone' | 'gem' | 'gold' | 'trait' | 'star' | 'chest';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  floorY: number;
+  color: string;
+  size: number;
+  age: number;
+  maxLife: number;
+}
+
+export interface MassiveUltimateVfx {
+  id: number;
+  attackerUnitId: string;
+  vfxType: UltimateVfxType;
+  style: MassiveUltStyle;
+  originX: number;
+  originY: number;
+  facing: SpriteFacing;
+  color: string;
+  secondaryColor: string;
+  targetCoords: { x: number; y: number }[];
+  age: number;
+  maxLife: number;
+  strikeDuration: number;
+}
+
+export interface SmokeSparkParticle {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  color: string;
+  isSmoke: boolean;
+  age: number;
+  maxLife: number;
+}
+
+export interface CombatUnit {
+  unitId: string;
+  heroId?: string;
+  rarity: RarityType;
+  spriteRow: number; // Row 0-14 on the 15-Hero x 5-Frame Master Sprite Sheet
+  slotIndex: number;
+  nameThai: string;
+  element: ElementType;
+  attackType: AttackType;
+  projectileStyle: ProjectileStyle;
+  accentHex: string;
+  isEnemy: boolean;
+  isBoss: boolean;
+  facing: SpriteFacing;
+  maxHP: number;
+  hp: number;
+  atk: number;
+  def: number;
+  spd: number;
+  critRate: number;
+  critDamage: number;
+  ultDmgBonus: number;
+  energyRegenMult: number;
+  defIgnore: number;
+  energy: number;
+  attackTimer: number;
+  ultimateMultiplier: number;
+  ultimateNameThai?: string;
+  ultimateTargetType?: 'Single' | 'LinePierce' | 'AllEnemies' | 'TeamHealAndStrike';
+  ultimateVfx?: UltimateVfxType;
+
+  // Real-time spatial coordinates & hitbox
+  homeX: number;
+  homeY: number;
+  x: number;
+  y: number;
+  hitboxRadius: number;
+  spriteDrawSize: number;
+
+  // Strict State-Driven Animation State Machine (NEVER clobbered while state !== 'IDLE')
+  state: UnitAnimState;
+  stateTimer: number;
+  stateDuration: number;
+  busyElapsed: number; // Anti-freeze watchdog timer
+  castKind: CastKind; // 'NORMAL' | 'SKILL' (< UR) | 'ULTIMATE' (UR ONLY)
+  isUltimateStrike: boolean; // True ONLY for UR True Ultimate (triggers 1.25x scale, dim, magic circle)
+  idlePhase: number;
+
+  // Independent visual offsets & hit reaction (never overwrites unit.state!)
+  hitFlashTimer: number;
+  hitJitterTimer: number;
+  hitJitterX: number;
+  rangedRecoilX: number;
+
+  // Hit-and-Run Melee Dash / Return interpolation
+  dashStartX: number;
+  dashStartY: number;
+  dashDestX: number;
+  dashDestY: number;
+  afterimagesSpawned: number;
+  smokeEmitTimer: number;
+
+  // Queued attack action resolved across WINDUP -> (DASH_IN) -> STRIKE -> (FOLLOW_THROUGH) -> (DASH_BACK)
+  pendingAction: PendingAttackAction | null;
+
+  // Elemental Raid Boss AI & Enrage progression
+  isElementalRaidBoss: boolean;
+  bossElement?: ElementType;
+  bossWave: number;
+  bossEnrageTier: number;
+  bossTurnCount: number;
+  bossGauge: number; // 0..100 Boss Rage/Skill Gauge
+  activeBossSkill: 1 | 2 | 3;
+
+  // Gear 3-Piece Set Passive & Invulnerability
+  activeGearSet: GearSetId | null;
+  invulnTimer: number;
+  archangelReviveUsed: boolean;
+
+  // Combat Status Effects & Shields
+  shieldHp: number;
+  maxShieldHp: number;
+  burnTimer: number;
+  burnDps: number;
+  burnTickAccum: number;
+  slowTimer: number;
+  blindTimer: number;
+  silenceTimer: number;
+  defBreakTimer: number;
+  antiHealTimer: number;
+}
+
+export interface ActiveProjectile {
+  id: number;
+  attackerUnitId: string;
+  targetUnitId: string;
+  pierceTargetId?: string;
+  fromEnemy: boolean;
+  x: number;
+  y: number;
+  angle: number;
+  speed: number;
+  radius: number;
+  style: ProjectileStyle;
+  color: string;
+  coreColor: string;
+  castKind: CastKind;
+  isUltimate: boolean;
+  ultimateVfx?: UltimateVfxType;
+  skillMult: number;
+  defIgnore: number;
+  age: number;
+  maxLife: number;
+  trail: { x: number; y: number }[];
+}
+
+export interface SlashArcVfx {
+  id: number;
+  x: number;
+  y: number;
+  facing: SpriteFacing;
+  color: string;
+  radius: number;
+  age: number;
+  maxLife: number;
+  isUltimate: boolean;
+  isSkill?: boolean;
+}
+
+export interface ImpactBurstVfx {
+  id: number;
+  x: number;
+  y: number;
+  color: string;
+  age: number;
+  maxLife: number;
+  maxRadius: number;
+  sparks: { vx: number; vy: number; size: number; color: string }[];
+}
+
+export interface FloatingDamagePopup {
+  id: number;
+  x: number;
+  y: number;
+  damage: number;
+  isCrit: boolean;
+  elementNote: string | null;
+  skillLabel?: string | null;
+  isHeal?: boolean;
+  age: number;
+  maxLife: number;
+}
+
+export interface CombatWorldState {
+  heroes: CombatUnit[];
+  enemies: CombatUnit[];
+  afterimages: DashAfterimage[];
+  projectiles: ActiveProjectile[];
+  massiveUlts: MassiveUltimateVfx[];
+  bossSkillVfx: BossSkillVfx[];
+  lootOrbs: LootOrb[];
+  smokeSparks: SmokeSparkParticle[];
+  slashes: SlashArcVfx[];
+  impacts: ImpactBurstVfx[];
+  popups: FloatingDamagePopup[];
+  nextVfxId: number;
+  waveResolveTimer: number;
+  pendingWaveOutcome: 'NONE' | 'WIN' | 'LOSE';
+  screenShakeTimer: number;
+  screenShakeIntensity: number;
+  ultDimTimer: number;
+  ultDimDuration: number;
+  ultCasterUnitId: string | null;
+  ultWhiteFlashTimer: number;
+  waveElapsed: number;
+}
+
+export interface UltimateCutInCallbackPayload {
+  heroId: string;
+  heroNameThai: string;
+  skillNameThai: string;
+  element: ElementType;
+  vfxType: UltimateVfxType;
+}
+
+export interface BossWarningCallbackPayload {
+  element: ElementType;
+  bossNameThai: string;
+  skillNameThai: string;
+}
+
+const ALLY_SLOTS: [number, number][] = [
+  [112, 102],
+  [64, 110],
+  [122, 142],
+  [72, 150],
+];
+
+const ENEMY_SLOTS: [number, number][] = [
+  [248, 102],
+  [296, 110],
+  [238, 142],
+  [288, 150],
+];
+
+const BOSS_SLOTS: [number, number][] = [
+  [280, 124], // Boss towering center-right
+  [234, 98],  // Guard top-front
+  [234, 150], // Guard bottom-front
+];
+
+// Center-front anchor where melee heroes dash before unleashing massive AoE Ultimates
+const ULTIMATE_MELEE_STAGE_X = 186;
+const ULTIMATE_MELEE_STAGE_Y = 126;
+
+// Exact hand/weapon muzzle coordinate
+export function getMuzzleCoordinate(unit: CombatUnit): { x: number; y: number } {
+  if (unit.isElementalRaidBoss) {
+    return {
+      x: unit.x - 36,
+      y: unit.y - 4,
+    };
+  }
+  return {
+    x: unit.x + (unit.facing === 'right' ? 16 : -16),
+    y: unit.y - 4,
+  };
+}
+
+// Exact melee front edge coordinate for Normal Attack hit-and-run
+export function getMeleeFrontEdge(attacker: CombatUnit, target: CombatUnit): { x: number; y: number } {
+  if (target.isElementalRaidBoss) {
+    // Stop cleanly in front of the towering 2.45x Raid Boss without clipping inside its massive sprite
+    const frontOffset = attacker.facing === 'right' ? -66 : 66;
+    return {
+      x: Math.max(32, Math.min(WORLD_W - 32, target.x + frontOffset)),
+      y: Math.max(110, Math.min(144, attacker.homeY)),
+    };
+  }
+  if (attacker.isElementalRaidBoss) {
+    // Towering boss lunges toward frontline while keeping grounded floor height
+    return {
+      x: Math.max(168, Math.min(WORLD_W - 32, target.x + 64)),
+      y: attacker.homeY,
+    };
+  }
+  const offset = attacker.facing === 'right' ? -42 : 42;
+  return {
+    x: Math.max(28, Math.min(WORLD_W - 28, target.x + offset)),
+    y: target.y,
+  };
+}
+
+// STRICT 15x5 state-driven sprite column resolution:
+// Col 0 = IDLE (and DASH_BACK / VICTORY bounce)
+// Col 1 = WINDUP (charge / prepare)
+// Col 2 = STRIKE (active release)
+// Col 3 = FOLLOW_THROUGH (recoil / post-release recovery)
+// Col 4 = DASH (high-speed forward dash during DASH_IN)
+export function resolveUnitSpriteCol(unit: CombatUnit): SpriteFrameCol {
+  switch (unit.state) {
+    case 'IDLE':
+    case 'DASH_BACK':
+    case 'VICTORY':
+      return SPRITE_COL.IDLE; // col = 0
+    case 'WINDUP':
+      return SPRITE_COL.WINDUP; // col = 1
+    case 'DASH_IN':
+      return SPRITE_COL.DASH; // col = 4
+    case 'STRIKE':
+      return SPRITE_COL.STRIKE; // col = 2
+    case 'FOLLOW_THROUGH':
+      return SPRITE_COL.FOLLOW_THROUGH; // col = 3
+  }
+}
+
+export function classifyUltimateStyle(vfx?: UltimateVfxType): MassiveUltStyle {
+  switch (vfx) {
+    case 'GoldenKamehamehaBeam':
+    case 'MegiddoWaterBeam':
+    case 'GodspeedLightningBeam':
+    case 'ChidoriLightningBeam':
+      return 'BEAM';
+    case 'HollowPurpleSphere':
+      return 'ORB';
+    case 'FireDragonWave':
+    case 'RengokuFlameDragon':
+    case 'EmeraldDragonTornado':
+      return 'DRAGON';
+    case 'ShadowMonarchSlash':
+    case 'AntiMagicSlash':
+    case 'StarburstSlashWave':
+      return 'SLASH';
+    case 'RedHawkFlameBurst':
+    case 'EmeraldSmashBurst':
+    case 'ChainsawCrimsonBurst':
+    case 'BloodSpearBurst':
+    default:
+      return 'BURST';
+  }
+}
+
+function getUltimateSecondaryColor(vfx?: UltimateVfxType, fallback = '#FACC15'): string {
+  switch (vfx) {
+    case 'GoldenKamehamehaBeam':
+      return '#38BDF8';
+    case 'HollowPurpleSphere':
+      return '#E879F9';
+    case 'MegiddoWaterBeam':
+      return '#67E8F9';
+    case 'GodspeedLightningBeam':
+    case 'ChidoriLightningBeam':
+      return '#7DD3FC';
+    case 'FireDragonWave':
+    case 'RengokuFlameDragon':
+    case 'RedHawkFlameBurst':
+      return '#FDE047';
+    case 'EmeraldDragonTornado':
+    case 'EmeraldSmashBurst':
+      return '#86EFAC';
+    case 'ShadowMonarchSlash':
+      return '#C084FC';
+    case 'AntiMagicSlash':
+      return '#F87171';
+    case 'StarburstSlashWave':
+      return '#67E8F9';
+    case 'ChainsawCrimsonBurst':
+    case 'BloodSpearBurst':
+      return '#FDA4AF';
+    default:
+      return fallback;
+  }
+}
+
+function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
+  return {
+    homeX: hx,
+    homeY: hy,
+    x: hx,
+    y: hy,
+    state: 'IDLE' as UnitAnimState,
+    stateTimer: 0,
+    stateDuration: 0,
+    busyElapsed: 0,
+    castKind: 'NORMAL' as CastKind,
+    isUltimateStrike: false,
+    idlePhase,
+    hitFlashTimer: 0,
+    hitJitterTimer: 0,
+    hitJitterX: 0,
+    rangedRecoilX: 0,
+    dashStartX: hx,
+    dashStartY: hy,
+    dashDestX: hx,
+    dashDestY: hy,
+    afterimagesSpawned: 0,
+    smokeEmitTimer: 0,
+    pendingAction: null as PendingAttackAction | null,
+    isElementalRaidBoss: false,
+    bossWave: 1,
+    bossEnrageTier: 0,
+    bossTurnCount: 0,
+    bossGauge: 0,
+    activeBossSkill: 1 as 1 | 2 | 3,
+    activeGearSet: null as GearSetId | null,
+    invulnTimer: 0,
+    archangelReviveUsed: false,
+    shieldHp: 0,
+    maxShieldHp: 0,
+    burnTimer: 0,
+    burnDps: 0,
+    burnTickAccum: 0,
+    slowTimer: 0,
+    blindTimer: 0,
+    silenceTimer: 0,
+    defBreakTimer: 0,
+    antiHealTimer: 0,
+  };
+}
+
+export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
+  const units: CombatUnit[] = [];
+  profile.equippedSquad.forEach((heroId, idx) => {
+    const owned = profile.ownedHeroes[heroId];
+    const def = HEROES[heroId];
+    if (owned && def) {
+      const stats = calculateHeroStats(owned, profile.gearInventory);
+      const [hx, hy] = ALLY_SLOTS[idx % ALLY_SLOTS.length];
+      const rarityInfo = RARITY_INFO[def.rarity];
+      units.push({
+        unitId: `hero_${idx}`,
+        heroId,
+        rarity: def.rarity,
+        spriteRow: def.spriteRow,
+        slotIndex: idx,
+        nameThai: def.nameThai,
+        element: def.element,
+        attackType: def.attackType,
+        projectileStyle: def.projectileStyle,
+        accentHex: def.accentHex,
+        isEnemy: false,
+        isBoss: false,
+        facing: 'right',
+        maxHP: stats.hp,
+        hp: stats.hp,
+        atk: stats.atk,
+        def: stats.def,
+        spd: stats.spd,
+        critRate: stats.critRate,
+        critDamage: stats.critDamage,
+        ultDmgBonus: stats.ultDmgBonus,
+        energyRegenMult: stats.energyRegenMult,
+        defIgnore: rarityInfo.defIgnore,
+        energy: 45,
+        attackTimer: 0.24 * idx,
+        ultimateMultiplier: def.ultimateMultiplier,
+        ultimateNameThai: def.ultimateNameThai,
+        ultimateTargetType: def.ultimateTargetType,
+        ultimateVfx: def.ultimateVfx,
+        hitboxRadius: 14,
+        spriteDrawSize: 44,
+        ...createBaseUnitState(hx, hy, idx * 1.15),
+        activeGearSet: stats.activeSetId,
+      });
+    }
+  });
+  return units;
+}
+
+// Spawn a single towering 2.45x-scale Elemental Raid Boss (60% arena height) ground-anchored at right floor line
+export function spawnElementalRaidEnemies(
+  element: ElementType,
+  wave: number
+): CombatUnit[] {
+  const raidBoss = ELEMENTAL_RAID_BOSSES[element];
+  const scaled = getRaidBossScaledStats(element, wave);
+
+  const bx = 274; // ~76% of WORLD_W (360)
+  const by = 106; // Center Y so bottom feet anchor cleanly on floor (~153.5) while wings/halo tower overhead
+  const bossUnit: CombatUnit = {
+    unitId: `raid_boss_${element}_${scaled.wave}`,
+    rarity: 'UR',
+    spriteRow: raidBoss.spriteRow,
+    slotIndex: 0,
+    nameThai: raidBoss.bossNameThai,
+    element,
+    attackType: raidBoss.attackType,
+    projectileStyle: raidBoss.projectileStyle,
+    accentHex: raidBoss.accentHex,
+    isEnemy: true,
+    isBoss: true,
+    facing: 'left',
+    maxHP: scaled.hp,
+    hp: scaled.hp,
+    atk: scaled.atk,
+    def: scaled.def,
+    spd: scaled.spd,
+    critRate: 0.16,
+    critDamage: 1.65,
+    ultDmgBonus: 0,
+    energyRegenMult: 1,
+    defIgnore: 0,
+    energy: 0,
+    attackTimer: 0,
+    ultimateMultiplier: 2.35,
+    ultimateNameThai: raidBoss.skill3.nameThai,
+    hitboxRadius: 36,
+    spriteDrawSize: Math.round(44 * 2.45), // 2.45x regular 44px hero -> 108px (~60% of 180px arena height!)
+    ...createBaseUnitState(bx, by, 0.35),
+    isElementalRaidBoss: true,
+    bossElement: element,
+    bossWave: scaled.wave,
+    bossEnrageTier: scaled.enrageTier,
+    bossTurnCount: 0,
+    bossGauge: 0,
+    activeBossSkill: 1,
+  };
+
+  return [bossUnit];
+}
+
+export function spawnWaveEnemies(
+  wave: number,
+  mode: GameMode,
+  raidElement: ElementType = 'Fire',
+  _raidDifficulty: RaidDifficulty = 'Normal'
+): CombatUnit[] {
+  if (mode === 'ElementalRaid') {
+    return spawnElementalRaidEnemies(raidElement, wave);
+  }
+  const isBossWave = wave % 5 === 0;
+  const scale = (1 + (wave - 1) * 0.24) * GAME_MODES[mode].enemyScale;
+  const enemies: CombatUnit[] = [];
+
+  if (isBossWave) {
+    const boss = BOSS_TEMPLATES[(Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length];
+    const [bx, by] = BOSS_SLOTS[0];
+    enemies.push({
+      unitId: `boss_${wave}`,
+      rarity: 'SSR',
+      spriteRow: boss.spriteRow,
+      slotIndex: 0,
+      nameThai: boss.nameThai,
+      element: boss.element,
+      attackType: boss.attackType,
+      projectileStyle: boss.projectileStyle,
+      accentHex: boss.accentHex,
+      isEnemy: true,
+      isBoss: true,
+      facing: 'left',
+      maxHP: Math.floor(1450 * scale),
+      hp: Math.floor(1450 * scale),
+      atk: Math.floor(98 * scale),
+      def: Math.floor(42 * scale),
+      spd: 88,
+      critRate: 0.15,
+      critDamage: 1.6,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0,
+      ultimateMultiplier: 1.8,
+      hitboxRadius: 18,
+      spriteDrawSize: 58,
+      ...createBaseUnitState(bx, by, 0.3),
+    });
+
+    for (let i = 0; i < 2; i++) {
+      const tpl = ENEMY_TEMPLATES[(wave + i) % ENEMY_TEMPLATES.length];
+      const [gx, gy] = BOSS_SLOTS[i + 1];
+      enemies.push({
+        unitId: `minion_${wave}_${i}`,
+        rarity: 'R',
+        spriteRow: tpl.spriteRow,
+        slotIndex: i + 1,
+        nameThai: tpl.nameThai,
+        element: tpl.element,
+        attackType: tpl.attackType,
+        projectileStyle: tpl.projectileStyle,
+        accentHex: tpl.accentHex,
+        isEnemy: true,
+        isBoss: false,
+        facing: 'left',
+        maxHP: Math.floor(380 * scale),
+        hp: Math.floor(380 * scale),
+        atk: Math.floor(48 * scale),
+        def: Math.floor(20 * scale),
+        spd: 82 + i * 4,
+        critRate: 0.08,
+        critDamage: 1.4,
+        ultDmgBonus: 0,
+        energyRegenMult: 1,
+        defIgnore: 0,
+        energy: 0,
+        attackTimer: 0.25 * (i + 1),
+        ultimateMultiplier: 1.0,
+        hitboxRadius: 14,
+        spriteDrawSize: 42,
+        ...createBaseUnitState(gx, gy, 1.1 + i * 0.85),
+      });
+    }
+  } else {
+    const count = Math.min(4, Math.max(2, 2 + Math.floor(wave / 3)));
+    for (let i = 0; i < count; i++) {
+      const tpl = ENEMY_TEMPLATES[(wave * 2 + i) % ENEMY_TEMPLATES.length];
+      const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
+      enemies.push({
+        unitId: `enemy_${wave}_${i}`,
+        rarity: 'R',
+        spriteRow: tpl.spriteRow,
+        slotIndex: i,
+        nameThai: tpl.nameThai,
+        element: tpl.element,
+        attackType: tpl.attackType,
+        projectileStyle: tpl.projectileStyle,
+        accentHex: tpl.accentHex,
+        isEnemy: true,
+        isBoss: false,
+        facing: 'left',
+        maxHP: Math.floor(340 * scale),
+        hp: Math.floor(340 * scale),
+        atk: Math.floor(44 * scale),
+        def: Math.floor(18 * scale),
+        spd: 78 + ((i * 5) % 14),
+        critRate: 0.08,
+        critDamage: 1.45,
+        ultDmgBonus: 0,
+        energyRegenMult: 1,
+        defIgnore: 0,
+        energy: 0,
+        attackTimer: 0.22 * i,
+        ultimateMultiplier: 1.0,
+        hitboxRadius: 14,
+        spriteDrawSize: 42,
+        ...createBaseUnitState(ex, ey, 0.7 + i * 1.05),
+      });
+    }
+  }
+  return enemies;
+}
+
+export function createCombatWorld(
+  profile: PlayerProfile,
+  wave: number,
+  mode: GameMode,
+  raidElement: ElementType,
+  raidDifficulty: RaidDifficulty = 'Normal'
+): CombatWorldState {
+  return {
+    heroes: buildHeroCombatUnits(profile),
+    enemies: spawnWaveEnemies(wave, mode, raidElement, raidDifficulty),
+    afterimages: [],
+    projectiles: [],
+    massiveUlts: [],
+    bossSkillVfx: [],
+    lootOrbs: [],
+    smokeSparks: [],
+    slashes: [],
+    impacts: [],
+    popups: [],
+    nextVfxId: 1,
+    waveResolveTimer: 0,
+    pendingWaveOutcome: 'NONE',
+    screenShakeTimer: 0,
+    screenShakeIntensity: 0,
+    ultDimTimer: 0,
+    ultDimDuration: ULTIMATE_DIM_TOTAL_SEC,
+    ultCasterUnitId: null,
+    ultWhiteFlashTimer: 0,
+    waveElapsed: 0,
+  };
+}
+
+function findUnitById(world: CombatWorldState, unitId: string): CombatUnit | undefined {
+  return (
+    world.heroes.find((u) => u.unitId === unitId) ??
+    world.enemies.find((u) => u.unitId === unitId)
+  );
+}
+
+function computeDamage(
+  world: CombatWorldState,
+  attacker: CombatUnit,
+  defender: CombatUnit,
+  skillMult: number,
+  defIgnore = 0
+) {
+  const { multiplier: elemMult, note } = getElementMultiplier(attacker.element, defender.element);
+  const isCrit = Math.random() <= attacker.critRate;
+  const critMult = isCrit ? attacker.critDamage : 1.0;
+
+  // ShadowMonarch 3-Piece Set Passive: Ignore 30% Target DEF
+  const shadowIgnore = !attacker.isEnemy && attacker.activeGearSet === 'ShadowMonarch' ? 0.3 : 0;
+  const totalDefIgnore = Math.max(0, Math.min(0.9, defIgnore + shadowIgnore));
+
+  // DEF Break status (-30% DEF) stacks with DEF Ignore
+  const defBreakMult = defender.defBreakTimer > 0 ? 0.7 : 1.0;
+  const effectiveDef = Math.max(0, defender.def * defBreakMult * (1 - totalDefIgnore));
+  const mitigation = 100 / (100 + effectiveDef);
+  const variance = 0.94 + Math.random() * 0.12;
+
+  // VanguardIron 3-Piece Set Passive: -10% damage taken during first 10s of each wave
+  const vanguardDmgMult =
+    !defender.isEnemy && defender.activeGearSet === 'VanguardIron' && world.waveElapsed <= 10
+      ? 0.9
+      : 1.0;
+
+  const damage = Math.max(
+    1,
+    Math.floor(attacker.atk * skillMult * mitigation * elemMult * critMult * vanguardDmgMult * variance)
+  );
+  return { damage, isCrit, note };
+}
+
+function spawnImpactBurst(
+  world: CombatWorldState,
+  x: number,
+  y: number,
+  color: string,
+  castKind: CastKind = 'NORMAL'
+) {
+  const count = castKind === 'ULTIMATE' ? 14 : castKind === 'SKILL' ? 8 : 5;
+  const sparks: { vx: number; vy: number; size: number; color: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+    const spd = (castKind === 'ULTIMATE' ? 66 : castKind === 'SKILL' ? 46 : 34) + Math.random() * 26;
+    sparks.push({
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      size: i % 3 === 0 ? 3 : 2,
+      color: i % 2 === 0 ? color : '#FFFFFF',
+    });
+  }
+  world.impacts.push({
+    id: world.nextVfxId++,
+    x,
+    y,
+    color,
+    age: 0,
+    maxLife: castKind === 'ULTIMATE' ? 0.40 : castKind === 'SKILL' ? 0.28 : 0.22,
+    maxRadius: castKind === 'ULTIMATE' ? 20 : castKind === 'SKILL' ? 13 : 9,
+    sparks,
+  });
+}
+
+function spawnSlashArc(
+  world: CombatWorldState,
+  x: number,
+  y: number,
+  facing: SpriteFacing,
+  color: string,
+  castKind: CastKind = 'NORMAL'
+) {
+  world.slashes.push({
+    id: world.nextVfxId++,
+    x,
+    y,
+    facing,
+    color,
+    radius: castKind === 'ULTIMATE' ? 22 : castKind === 'SKILL' ? 16 : 12,
+    age: 0,
+    maxLife: castKind === 'ULTIMATE' ? 0.30 : castKind === 'SKILL' ? 0.24 : 0.18,
+    isUltimate: castKind === 'ULTIMATE',
+    isSkill: castKind === 'SKILL',
+  });
+}
+
+function spawnDamagePopup(
+  world: CombatWorldState,
+  x: number,
+  y: number,
+  damage: number,
+  isCrit: boolean,
+  elementNote: string | null,
+  isHeal = false,
+  skillLabel: string | null = null
+) {
+  world.popups.push({
+    id: world.nextVfxId++,
+    x: x + (Math.random() - 0.5) * 8,
+    y: y - 15,
+    damage,
+    isCrit,
+    elementNote,
+    skillLabel,
+    isHeal,
+    age: 0,
+    maxLife: skillLabel ? 0.78 : 0.68,
+  });
+}
+
+function spawnDashAfterimage(world: CombatWorldState, unit: CombatUnit, isUltimate: boolean) {
+  world.afterimages.push({
+    id: world.nextVfxId++,
+    spriteRow: unit.spriteRow,
+    bossElement: unit.isElementalRaidBoss ? unit.bossElement : undefined,
+    col: SPRITE_COL.DASH, // Always use Column 4 (DASH) for forward dash trails!
+    facing: unit.facing,
+    x: unit.x,
+    y: unit.y,
+    drawSize: unit.spriteDrawSize,
+    color: ELEMENT_INFO[unit.element].colorHex,
+    isUltimate,
+    age: 0,
+    maxLife: isUltimate ? 0.28 : 0.16,
+  });
+}
+
+// Spawn visibly flying Loot Orbs & Golden Treasure Chests on Raid Boss defeat
+function spawnBossLootExplosion(world: CombatWorldState, boss: CombatUnit) {
+  const elemColor = ELEMENT_INFO[boss.element].colorHex;
+  const specs: { kind: LootOrb['kind']; color: string; size: number }[] = [
+    { kind: 'chest', color: '#FACC15', size: 8 },
+    { kind: 'stone', color: elemColor, size: 5 },
+    { kind: 'stone', color: elemColor, size: 5 },
+    { kind: 'stone', color: elemColor, size: 4 },
+    { kind: 'gem', color: '#C084FC', size: 5 },
+    { kind: 'gem', color: '#E879F9', size: 4 },
+    { kind: 'gold', color: '#F59E0B', size: 4 },
+    { kind: 'gold', color: '#FDE047', size: 4 },
+    { kind: 'gold', color: '#F59E0B', size: 4 },
+    { kind: 'trait', color: '#38BDF8', size: 5 },
+    { kind: 'star', color: '#FEF08A', size: 5 },
+    { kind: 'star', color: '#FBBF24', size: 4 },
+  ];
+
+  specs.forEach((sp, idx) => {
+    const spread = (idx - specs.length / 2) * 14 + (Math.random() - 0.5) * 18;
+    world.lootOrbs.push({
+      id: world.nextVfxId++,
+      kind: sp.kind,
+      x: boss.x + (Math.random() - 0.5) * 14,
+      y: boss.y - 6,
+      vx: -38 + spread * 0.85,
+      vy: -88 - Math.random() * 55,
+      floorY: 142 + (idx % 4) * 6,
+      color: sp.color,
+      size: sp.size,
+      age: 0,
+      maxLife: 1.45,
+    });
+  });
+}
+
+function spawnSmokeSparks(
+  world: CombatWorldState,
+  x: number,
+  y: number,
+  color: string,
+  count: number
+) {
+  for (let i = 0; i < count; i++) {
+    const isSmoke = i % 2 === 0;
+    world.smokeSparks.push({
+      id: world.nextVfxId++,
+      x: x + (Math.random() - 0.5) * 20,
+      y: y + (Math.random() - 0.5) * 14,
+      vx: (Math.random() - 0.5) * 26 + (isSmoke ? 4 : 18),
+      vy: -14 - Math.random() * 24,
+      size: isSmoke ? 3 + Math.floor(Math.random() * 3) : 2,
+      color: isSmoke ? '#94A3B8' : i % 3 === 0 ? '#FFFFFF' : color,
+      isSmoke,
+      age: 0,
+      maxLife: isSmoke ? 0.42 : 0.30,
+    });
+  }
+}
+
+function resetUnitToIdle(unit: CombatUnit) {
+  unit.x = unit.homeX;
+  unit.y = unit.homeY;
+  unit.state = 'IDLE';
+  unit.stateTimer = 0;
+  unit.stateDuration = 0;
+  unit.busyElapsed = 0;
+  unit.castKind = 'NORMAL';
+  unit.isUltimateStrike = false;
+  unit.pendingAction = null;
+  unit.rangedRecoilX = 0;
+  unit.afterimagesSpawned = 0;
+  unit.smokeEmitTimer = 0;
+}
+
+function applyRawHpLossWithShieldAndArchangel(
+  world: CombatWorldState,
+  target: CombatUnit,
+  rawDamage: number,
+  initialNote: string | null
+): { shieldNote: string | null; invulnBlocked: boolean; triggeredRevive: boolean } {
+  if (target.invulnTimer > 0) {
+    return { shieldNote: 'อมตะ!', invulnBlocked: true, triggeredRevive: false };
+  }
+
+  let remainingDmg = Math.max(0, Math.floor(rawDamage));
+  let shieldNote = initialNote;
+
+  if (target.shieldHp > 0 && remainingDmg > 0) {
+    const absorbed = Math.min(target.shieldHp, remainingDmg);
+    target.shieldHp = Math.max(0, target.shieldHp - absorbed);
+    remainingDmg -= absorbed;
+    shieldNote = target.shieldHp > 0 ? 'โล่แสงป้องกัน' : 'โล่แตก!';
+  }
+
+  const wasAlive = target.hp > 0;
+  if (
+    wasAlive &&
+    target.hp - remainingDmg <= 0 &&
+    !target.isEnemy &&
+    target.activeGearSet === 'CelestialArchangel' &&
+    !target.archangelReviveUsed
+  ) {
+    // CelestialArchangel 3-Piece Set Passive: Survive first fatal hit with 35% Max HP Shield + 1.5s Invuln
+    target.archangelReviveUsed = true;
+    target.hp = Math.max(1, Math.floor(target.maxHP * 0.01));
+    const shieldAmt = Math.max(1, Math.floor(target.maxHP * 0.35));
+    target.shieldHp = shieldAmt;
+    target.maxShieldHp = shieldAmt;
+    target.invulnTimer = 1.5;
+    spawnDamagePopup(
+      world,
+      target.x,
+      target.y - 12,
+      shieldAmt,
+      false,
+      'โล่ 35% + อมตะ 1.5วิ',
+      true,
+      'ปีกเทวทูต!'
+    );
+    soundFX.playLimitBreak();
+    return { shieldNote: 'ปีกเทวทูต!', invulnBlocked: false, triggeredRevive: true };
+  }
+
+  target.hp = Math.max(0, target.hp - remainingDmg);
+  return { shieldNote, invulnBlocked: false, triggeredRevive: false };
+}
+
+// THE SINGLE SOURCE OF TRUTH FOR APPLYING DAMAGE — CALLED STRICTLY ON PHYSICAL IMPACT!
+// NEVER overwrites target.state so active attack/dash animations on the target are never frozen!
+function applyImpactDamage(
+  world: CombatWorldState,
+  attacker: CombatUnit,
+  target: CombatUnit,
+  skillMult: number,
+  castKind: CastKind,
+  isMelee: boolean,
+  defIgnore = 0,
+  skillLabel: string | null = null
+) {
+  if (target.hp <= 0) return;
+
+  // Blind status (-25% Accuracy): non-ultimate attacks can miss!
+  if (attacker.blindTimer > 0 && castKind !== 'ULTIMATE' && Math.random() < 0.25) {
+    spawnDamagePopup(world, target.x, target.y, 0, false, 'ตาบอด', false, 'พลาด!');
+    return;
+  }
+
+  if (target.invulnTimer > 0) {
+    spawnDamagePopup(world, target.x, target.y, 0, false, 'อมตะ!', false, 'ป้องกัน!');
+    return;
+  }
+
+  const isUltimate = castKind === 'ULTIMATE';
+  const isSkill = castKind === 'SKILL';
+  const targetHpRatioBefore = target.hp / Math.max(1, target.maxHP);
+  const { damage, isCrit, note } = computeDamage(world, attacker, target, skillMult, defIgnore);
+
+  const wasAlive = target.hp > 0;
+  const { shieldNote } = applyRawHpLossWithShieldAndArchangel(world, target, damage, note);
+
+  // SunfirePaladin 3-Piece Set Passive: Crits deal extra burn damage equal to 25% of hero's ATK
+  if (!attacker.isEnemy && isCrit && attacker.activeGearSet === 'SunfirePaladin' && target.hp > 0) {
+    const sunfireBurn = Math.max(1, Math.floor(attacker.atk * 0.25));
+    applyRawHpLossWithShieldAndArchangel(world, target, sunfireBurn, null);
+    spawnDamagePopup(world, target.x + 8, target.y - 12, sunfireBurn, false, 'เผาคริ!', false, null);
+  }
+
+  // ShadowMonarch 3-Piece Set Passive: Lifesteal 12% of damage dealt when target < 50% HP
+  if (
+    !attacker.isEnemy &&
+    attacker.activeGearSet === 'ShadowMonarch' &&
+    targetHpRatioBefore < 0.5 &&
+    damage > 0 &&
+    attacker.hp > 0
+  ) {
+    const antiHealMult = attacker.antiHealTimer > 0 ? 0.5 : 1.0;
+    const healAmt = Math.max(1, Math.floor(damage * 0.12 * antiHealMult));
+    attacker.hp = Math.min(attacker.maxHP, attacker.hp + healAmt);
+    spawnDamagePopup(world, attacker.x, attacker.y - 10, healAmt, false, 'ดูดเลือด', true, null);
+  }
+
+  // Trigger visible flying Loot Orbs/Chests + Victory Fanfare when an Elemental Raid Boss falls!
+  if (wasAlive && target.hp <= 0 && target.isElementalRaidBoss) {
+    spawnBossLootExplosion(world, target);
+    soundFX.playVictoryFanfare();
+  }
+
+  if (castKind === 'NORMAL') {
+    if (!attacker.isEnemy && attacker.hp > 0) {
+      attacker.energy = Math.min(100, attacker.energy + Math.round(24 * attacker.energyRegenMult));
+    }
+    if (!target.isEnemy && target.hp > 0) {
+      target.energy = Math.min(100, target.energy + Math.round(12 * target.energyRegenMult));
+    }
+  }
+
+  // Boss Rage Gauge fills when taking hits too!
+  if (target.isElementalRaidBoss && target.hp > 0) {
+    target.bossGauge = Math.min(100, target.bossGauge + (isUltimate ? 14 : 6));
+  }
+
+  // Crisp white hit-flash + 6px knockback jitter (completely independent of target.state!)
+  target.hitFlashTimer = isUltimate ? HIT_FLASH_SEC * 1.4 : HIT_FLASH_SEC;
+  target.hitJitterTimer = HIT_JITTER_SEC;
+  target.hitJitterX = target.facing === 'right' ? -6 : 6;
+
+  const elemColor = ELEMENT_INFO[attacker.element].colorHex;
+  spawnImpactBurst(world, target.x, target.y - 2, elemColor, castKind);
+  spawnDamagePopup(world, target.x, target.y, damage, isCrit, shieldNote, false, skillLabel);
+
+  if (isMelee && !isUltimate) {
+    soundFX.playMeleeSlash(isCrit || isSkill);
+  }
+  // NEVER screen shake for < UR Active Skill! Only shake on UR True Ultimate (or tiny shake on Normal crit).
+  if (isUltimate) {
+    world.screenShakeTimer = Math.max(world.screenShakeTimer, 0.38);
+    world.screenShakeIntensity = Math.max(world.screenShakeIntensity, 6.0);
+  } else if (!isSkill && isCrit) {
+    world.screenShakeTimer = Math.max(world.screenShakeTimer, 0.08);
+    world.screenShakeIntensity = Math.max(world.screenShakeIntensity, 1.8);
+  }
+}
+
+// Release the Massive Layered Full-Screen UR True Ultimate (UR ONLY: Phase 3 STRIKE Col 2 0.40s -> FOLLOW_THROUGH Col 3 0.33s)
+function executeMassiveUltimateRelease(
+  world: CombatWorldState,
+  unit: CombatUnit,
+  action: PendingAttackAction
+) {
+  const elemColor = ELEMENT_INFO[unit.element].colorHex;
+  const vfxType = action.ultimateVfx || 'ShadowMonarchSlash';
+  const style = classifyUltimateStyle(vfxType);
+  const secondaryColor = getUltimateSecondaryColor(vfxType, unit.accentHex);
+
+  unit.state = 'STRIKE';
+  unit.castKind = 'ULTIMATE';
+  unit.isUltimateStrike = true;
+  unit.stateDuration = ULTIMATE_STRIKE_SEC; // 0.40s
+  unit.stateTimer = ULTIMATE_STRIKE_SEC;
+  if (action.kind === 'RANGED_ULT') {
+    unit.rangedRecoilX = unit.facing === 'right' ? -7 : 7;
+  }
+
+  const muzzle = getMuzzleCoordinate(unit);
+
+  // Gather ALL alive enemies and snapshot their coordinates for bespoke UR VFX (Rimuru Megiddo / Killua Godspeed / etc.)
+  const enemiesPool = unit.isEnemy ? world.heroes : world.enemies;
+  const allAliveEnemies = enemiesPool.filter((u) => u.hp > 0);
+  const targetCoords = allAliveEnemies.map((u) => ({ x: u.x, y: u.y }));
+
+  // Spawn massive signature full-screen UR VFX across the entire enemy formation
+  world.massiveUlts.push({
+    id: world.nextVfxId++,
+    attackerUnitId: unit.unitId,
+    vfxType,
+    style,
+    originX: muzzle.x,
+    originY: muzzle.y,
+    facing: unit.facing,
+    color: elemColor,
+    secondaryColor,
+    targetCoords,
+    age: 0,
+    maxLife: ULTIMATE_STRIKE_SEC + ULTIMATE_FOLLOW_THROUGH_SEC,
+    strikeDuration: ULTIMATE_STRIKE_SEC,
+  });
+
+  // Dramatic white flash + heavy screen shake (UR ONLY)
+  world.ultWhiteFlashTimer = 0.13;
+  world.screenShakeTimer = 0.40;
+  world.screenShakeIntensity = 6.2;
+  soundFX.playMeleeSlash(true);
+
+  // Deal 5.5x AoE + 25% DEF Ignore + white hit-flash across ALL alive enemies!
+  for (const tgt of allAliveEnemies) {
+    applyImpactDamage(
+      world,
+      unit,
+      tgt,
+      action.skillMult,
+      'ULTIMATE',
+      action.kind === 'MELEE_ULT',
+      action.defIgnore,
+      null
+    );
+  }
+
+  // Optional team heal for Rimuru (SlimeMonarch) — respects Anti-Heal (-50%) debuff!
+  if (action.teamHeal) {
+    const allies = unit.isEnemy ? world.enemies : world.heroes;
+    for (const ally of allies) {
+      if (ally.hp > 0) {
+        const healMult = ally.antiHealTimer > 0 ? 0.5 : 1.0;
+        const healAmt = Math.max(1, Math.floor(ally.maxHP * 0.2 * healMult));
+        ally.hp = Math.min(ally.maxHP, ally.hp + healAmt);
+        spawnDamagePopup(
+          world,
+          ally.x,
+          ally.y,
+          healAmt,
+          false,
+          ally.antiHealTimer > 0 ? 'ตัดฮีล -50%' : null,
+          true,
+          null
+        );
+      }
+    }
+  }
+
+  unit.pendingAction = null;
+}
+
+// Execute Elemental Raid Boss Skill 2 (Signature Elemental Skill) or Skill 3 (Boss Calamity Ultimate)
+function executeBossSpecialRelease(
+  world: CombatWorldState,
+  boss: CombatUnit,
+  action: PendingAttackAction
+) {
+  const elem = action.bossElement ?? boss.bossElement ?? boss.element;
+  const aliveHeroes = world.heroes.filter((h) => h.hp > 0);
+  if (aliveHeroes.length === 0) {
+    resetUnitToIdle(boss);
+    return;
+  }
+
+  const isCalamity = action.kind === 'BOSS_CALAMITY_ULT';
+  boss.state = 'STRIKE';
+  boss.castKind = isCalamity ? 'ULTIMATE' : 'SKILL';
+  boss.isUltimateStrike = isCalamity;
+  boss.stateDuration = isCalamity ? 0.52 : 0.36;
+  boss.stateTimer = boss.stateDuration;
+  boss.pendingAction = null;
+
+  const muzzle = getMuzzleCoordinate(boss);
+
+  if (isCalamity) {
+    // ==================== SKILL 3: BOSS CALAMITY ULTIMATE (ALL ALLIES + SCREEN SHAKE) ====================
+    world.bossSkillVfx.push({
+      id: world.nextVfxId++,
+      element: elem,
+      skillTier: 3,
+      originX: muzzle.x,
+      originY: muzzle.y,
+      targetCoords: aliveHeroes.map((h) => ({ x: h.x, y: h.y })),
+      age: 0,
+      maxLife: 1.05,
+    });
+
+    world.ultWhiteFlashTimer = 0.14;
+    world.screenShakeTimer = 0.48;
+    world.screenShakeIntensity = 7.0;
+    soundFX.playUltimate();
+
+    for (const hero of aliveHeroes) {
+      applyImpactDamage(
+        world,
+        boss,
+        hero,
+        action.skillMult,
+        'ULTIMATE',
+        false,
+        0.15,
+        action.bossSkillNameThai ?? 'ท่าไม้ตายบอส!'
+      );
+    }
+    return;
+  }
+
+  // ==================== SKILL 2: SIGNATURE ELEMENTAL SKILL + STATUS EFFECTS ====================
+  soundFX.playMeleeSlash(true);
+  let chosenTargets: CombatUnit[] = [];
+
+  if (elem === 'Fire') {
+    // Fire: พายุอุกกาบาตเผาผลาญ — 3 blazing meteors + Burn DoT 3s
+    chosenTargets = aliveHeroes.slice(0, 3);
+    for (const tgt of chosenTargets) {
+      applyImpactDamage(world, boss, tgt, 1.4, 'SKILL', false, 0, 'อุกกาบาต!');
+      tgt.burnTimer = 3.0;
+      tgt.burnDps = Math.max(12, Math.floor(boss.atk * 0.36));
+      tgt.burnTickAccum = 0.55;
+    }
+  } else if (elem === 'Water') {
+    // Water: คุกวังวนน้ำลึก — Swirling whirlpools on frontline + Slow (-25% ASPD for 3.5s)
+    const sortedFront = [...aliveHeroes].sort((a, b) => b.x - a.x);
+    chosenTargets = sortedFront.slice(0, 2);
+    for (const tgt of chosenTargets) {
+      applyImpactDamage(world, boss, tgt, 1.38, 'SKILL', false, 0, 'ช้าลง -25%');
+      tgt.slowTimer = 3.5;
+    }
+  } else if (elem === 'Wind') {
+    // Wind: กรงเล็บพายุหมุน — Twin emerald mini-tornadoes on backline + Blind (-25% Accuracy for 3s)
+    const sortedBack = [...aliveHeroes].sort((a, b) => a.x - b.x);
+    chosenTargets = sortedBack.slice(0, 2);
+    for (const tgt of chosenTargets) {
+      applyImpactDamage(world, boss, tgt, 1.38, 'SKILL', false, 0, 'ตาบอด -25%');
+      tgt.blindTimer = 3.0;
+    }
+  } else if (elem === 'Light') {
+    // Light: วงแหวนผนึกศักดิ์สิทธิ์ — Golden light prism on highest-ATK ally (Silence 2.5s) + 15% Max HP Light Shield on Boss
+    const highestAtk = [...aliveHeroes].sort((a, b) => b.atk - a.atk)[0];
+    chosenTargets = highestAtk ? [highestAtk] : [];
+    for (const tgt of chosenTargets) {
+      applyImpactDamage(world, boss, tgt, 1.5, 'SKILL', false, 0, 'ใบ้ 2.5วิ!');
+      tgt.silenceTimer = 2.5;
+    }
+    const shieldAmt = Math.floor(boss.maxHP * 0.15);
+    boss.shieldHp = shieldAmt;
+    boss.maxShieldHp = shieldAmt;
+    spawnDamagePopup(world, boss.x, boss.y - 10, shieldAmt, false, 'โล่แสง 15%', true, 'โล่ศักดิ์สิทธิ์!');
+  } else {
+    // Dark: คำสาปสุริยคราส — Dark mist across all allies: DEF Break (-30% DEF) & Anti-Heal (-50% Healing) for 4s
+    chosenTargets = aliveHeroes;
+    for (const tgt of chosenTargets) {
+      applyImpactDamage(world, boss, tgt, 1.25, 'SKILL', false, 0, 'เกราะแตก·ตัดฮีล');
+      tgt.defBreakTimer = 4.0;
+      tgt.antiHealTimer = 4.0;
+    }
+  }
+
+  world.bossSkillVfx.push({
+    id: world.nextVfxId++,
+    element: elem,
+    skillTier: 2,
+    originX: muzzle.x,
+    originY: muzzle.y,
+    targetCoords: chosenTargets.map((h) => ({ x: h.x, y: h.y })),
+    age: 0,
+    maxLife: 0.78,
+  });
+}
+
+// Initiate Hero Energy Ability when Energy >= 100 — STRICTLY BRANCHES BY RARITY:
+// - Case A (< UR: R / SR / SSR): Fast 0.60s Active Skill ("ปล่อยสกิล") — NO Cut-in, NO Dim, NO Screen Shake!
+// - Case B (UR ONLY: Jinwoo, Rimuru, Gojo, Killua, Sasuke): Dramatic 1.30s True Ultimate ("ท่าอัลติ") + Left Cut-in + Dim!
+export function triggerHeroUltimate(
+  world: CombatWorldState,
+  slotIndex: number,
+  onCutIn?: (payload: UltimateCutInCallbackPayload) => void
+): boolean {
+  const hero = world.heroes.find((h) => h.slotIndex === slotIndex);
+  if (!hero || hero.hp <= 0 || hero.energy < 100) return false;
+  if (hero.silenceTimer > 0) return false; // Blocked by Light Boss Silence!
+  if (hero.state !== 'IDLE') return false;
+
+  const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
+  if (aliveEnemies.length === 0) return false;
+
+  const primaryTarget = aliveEnemies[0];
+  const allTargetIds = aliveEnemies.map((e) => e.unitId);
+  const effectiveSkillMult = hero.ultimateMultiplier * (1 + hero.ultDmgBonus);
+  const vfx = hero.ultimateVfx || 'FireDragonWave';
+
+  hero.energy = 0;
+  // ArcaneMystic 3-Piece Set Passive: Refund +15% Energy immediately after skill/ultimate cast
+  if (hero.activeGearSet === 'ArcaneMystic') {
+    hero.energy = 15;
+    spawnDamagePopup(world, hero.x, hero.y - 8, 15, false, 'คืนพลังงาน +15%', true, 'มนตราหวนคืน!');
+  }
+  hero.attackTimer = 0;
+  hero.busyElapsed = 0;
+
+  // ==================== CASE A: < UR (R / SR / SSR) -> ACTIVE SKILL (0.60s) ====================
+  if (hero.rarity !== 'UR') {
+    hero.state = 'WINDUP';
+    hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC; // 0.14s brief elemental spark (NO magic circle, NO dim, NO cut-in)
+    hero.stateTimer = ACTIVE_SKILL_WINDUP_SEC;
+    hero.castKind = 'SKILL';
+    hero.isUltimateStrike = false;
+
+    const isLinePierce = hero.ultimateTargetType === 'LinePierce';
+    hero.pendingAction = {
+      kind: hero.attackType === 'Ranged' ? 'RANGED_SKILL' : 'MELEE_SKILL',
+      castKind: 'SKILL',
+      targetUnitId: primaryTarget.unitId,
+      allTargetIds: isLinePierce ? allTargetIds.slice(0, 2) : [primaryTarget.unitId],
+      skillMult: effectiveSkillMult,
+      defIgnore: 0,
+      isUltimate: false,
+      isLinePierce,
+      ultimateVfx: vfx,
+      teamHeal: false,
+    };
+
+    // Quick crisp sound without dramatic ultimate fanfare, cut-in, or dimming
+    if (hero.attackType === 'Ranged') {
+      soundFX.playRangedShot();
+    } else {
+      soundFX.playMeleeSlash(false);
+    }
+    return true;
+  }
+
+  // ==================== CASE B: UR ONLY -> TRUE ULTIMATE (1.30s) ====================
+  hero.state = 'WINDUP';
+  hero.stateDuration = ULTIMATE_WINDUP_SEC; // 0.42s dramatic dim + spinning magic circle + rising aura
+  hero.stateTimer = ULTIMATE_WINDUP_SEC;
+  hero.castKind = 'ULTIMATE';
+  hero.isUltimateStrike = true;
+
+  // Trigger dramatic battlefield dim (rgba(5, 5, 18, 0.58)) for full 1.30s sequence
+  world.ultDimDuration = ULTIMATE_DIM_TOTAL_SEC;
+  world.ultDimTimer = ULTIMATE_DIM_TOTAL_SEC;
+  world.ultCasterUnitId = hero.unitId;
+
+  hero.pendingAction = {
+    kind: hero.attackType === 'Ranged' ? 'RANGED_ULT' : 'MELEE_ULT',
+    castKind: 'ULTIMATE',
+    targetUnitId: primaryTarget.unitId,
+    allTargetIds,
+    skillMult: effectiveSkillMult,
+    defIgnore: hero.defIgnore || 0.25, // 25% DEF Ignore for UR True Ultimates
+    isUltimate: true,
+    ultimateVfx: vfx,
+    teamHeal: hero.ultimateTargetType === 'TeamHealAndStrike',
+  };
+
+  soundFX.playUltimate();
+  if (onCutIn) {
+    onCutIn({
+      heroId: hero.heroId || 'ShadowMonarch',
+      heroNameThai: hero.nameThai,
+      skillNameThai: hero.ultimateNameThai || 'ท่าอัลติเมท!',
+      element: hero.element,
+      vfxType: vfx,
+    });
+  }
+  return true;
+}
+
+// Transition out of WINDUP:
+// - Normal Ranged: Stay at home slot -> STRIKE (Col 2, 0.18s) firing fast single projectile + 6px recoil
+// - Normal Melee: Enter DASH_IN (Col 4, 0.14s) to target front edge
+// - Active Skill Ranged (< UR): Stay at home slot -> STRIKE (Col 2, 0.22s) firing compact boosted elemental projectile (Line Pierce for SSR)
+// - Active Skill Melee (< UR): Enter DASH_IN (Col 4, 0.12s) to target front edge -> STRIKE (0.22s) -> FOLLOW_THROUGH (0.12s) -> DASH_BACK (0.15s)
+// - True Ultimate Ranged (UR ONLY): Stay at home slot -> Massive Full-Screen UR VFX (STRIKE Col 2, 0.40s, 1.25x scale)
+// - True Ultimate Melee (UR ONLY): Enter DASH_IN (Col 4, 0.15s) to center-front (186, 126) w/ glowing afterimages
+function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
+  const action = unit.pendingAction;
+  if (!action) {
+    resetUnitToIdle(unit);
+    return;
+  }
+
+  const enemiesPool = unit.isEnemy ? world.heroes : world.enemies;
+  const aliveTargets = enemiesPool.filter((u) => u.hp > 0);
+  if (aliveTargets.length === 0) {
+    resetUnitToIdle(unit);
+    return;
+  }
+
+  let primary = findUnitById(world, action.targetUnitId);
+  if (!primary || primary.hp <= 0) {
+    primary = aliveTargets[0];
+    action.targetUnitId = primary.unitId;
+  }
+
+  const elemColor = ELEMENT_INFO[unit.element].colorHex;
+
+  // ELEMENTAL RAID BOSS SKILL 2 (Signature Skill) & SKILL 3 (Calamity Ultimate)
+  if (action.kind === 'BOSS_SKILL_2' || action.kind === 'BOSS_CALAMITY_ULT') {
+    unit.x = unit.homeX - 8;
+    unit.y = unit.homeY;
+    executeBossSpecialRelease(world, unit, action);
+    return;
+  }
+
+  // RANGED BASIC (Fast Single-Target): Col 2 STRIKE (0.18s) + fast small projectile
+  if (action.kind === 'RANGED_BASIC') {
+    unit.x = unit.homeX;
+    unit.y = unit.homeY;
+    unit.state = 'STRIKE';
+    unit.stateDuration = NORMAL_RANGED_STRIKE_SEC;
+    unit.stateTimer = NORMAL_RANGED_STRIKE_SEC;
+    unit.castKind = 'NORMAL';
+    unit.isUltimateStrike = false;
+    unit.rangedRecoilX = unit.facing === 'right' ? -6 : 6;
+    unit.pendingAction = null;
+
+    if (!unit.isEnemy) soundFX.playRangedShot();
+
+    const muzzle = getMuzzleCoordinate(unit);
+    const ang = Math.atan2(primary.y - muzzle.y, primary.x - muzzle.x);
+    world.projectiles.push({
+      id: world.nextVfxId++,
+      attackerUnitId: unit.unitId,
+      targetUnitId: primary.unitId,
+      fromEnemy: unit.isEnemy,
+      x: muzzle.x,
+      y: muzzle.y,
+      angle: ang,
+      speed: 280,
+      radius: 4,
+      style: unit.projectileStyle === 'None' ? 'EnergyOrb' : unit.projectileStyle,
+      color: elemColor,
+      coreColor: '#FFFFFF',
+      castKind: 'NORMAL',
+      isUltimate: false,
+      skillMult: action.skillMult,
+      defIgnore: 0,
+      age: 0,
+      maxLife: 1.6,
+      trail: [{ x: muzzle.x, y: muzzle.y }],
+    });
+    return;
+  }
+
+  // RANGED ACTIVE SKILL (< UR, e.g. GoldenWarrior SSR): Compact fast boosted skill orb (NO giant beam, NO dim, NO shake)
+  if (action.kind === 'RANGED_SKILL') {
+    unit.x = unit.homeX;
+    unit.y = unit.homeY;
+    unit.state = 'STRIKE';
+    unit.stateDuration = ACTIVE_SKILL_STRIKE_SEC; // 0.22s
+    unit.stateTimer = ACTIVE_SKILL_STRIKE_SEC;
+    unit.castKind = 'SKILL';
+    unit.isUltimateStrike = false;
+    unit.rangedRecoilX = unit.facing === 'right' ? -6 : 6;
+    unit.pendingAction = null;
+
+    if (!unit.isEnemy) soundFX.playRangedShot();
+
+    const muzzle = getMuzzleCoordinate(unit);
+    const ang = Math.atan2(primary.y - muzzle.y, primary.x - muzzle.x);
+    const pierceTarget = action.isLinePierce
+      ? aliveTargets.find((u) => u.unitId !== primary!.unitId)
+      : undefined;
+
+    world.projectiles.push({
+      id: world.nextVfxId++,
+      attackerUnitId: unit.unitId,
+      targetUnitId: primary.unitId,
+      pierceTargetId: pierceTarget?.unitId,
+      fromEnemy: unit.isEnemy,
+      x: muzzle.x,
+      y: muzzle.y,
+      angle: ang,
+      speed: 320,
+      radius: 6, // Compact energized skill blast (not full-screen)
+      style: unit.projectileStyle === 'None' ? 'EnergyOrb' : unit.projectileStyle,
+      color: elemColor,
+      coreColor: '#FEF08A',
+      castKind: 'SKILL',
+      isUltimate: false,
+      ultimateVfx: action.ultimateVfx,
+      skillMult: action.skillMult,
+      defIgnore: 0,
+      age: 0,
+      maxLife: 1.6,
+      trail: [{ x: muzzle.x, y: muzzle.y }],
+    });
+    return;
+  }
+
+  // RANGED TRUE ULTIMATE (UR ONLY: Rimuru Megiddo / Gojo Hollow Purple)
+  if (action.kind === 'RANGED_ULT') {
+    unit.x = unit.homeX + (unit.facing === 'right' ? 10 : -10);
+    unit.y = unit.homeY;
+    executeMassiveUltimateRelease(world, unit, action);
+    return;
+  }
+
+  // MELEE TRUE ULTIMATE (UR ONLY: Jinwoo / Killua / Sasuke — 0.15s Dash to center-front)
+  if (action.kind === 'MELEE_ULT') {
+    unit.state = 'DASH_IN';
+    unit.stateDuration = ULTIMATE_MELEE_DASH_IN_SEC;
+    unit.stateTimer = ULTIMATE_MELEE_DASH_IN_SEC;
+    unit.castKind = 'ULTIMATE';
+    unit.isUltimateStrike = true;
+    unit.dashStartX = unit.homeX;
+    unit.dashStartY = unit.homeY;
+    unit.dashDestX = unit.facing === 'right' ? ULTIMATE_MELEE_STAGE_X : WORLD_W - ULTIMATE_MELEE_STAGE_X;
+    unit.dashDestY = ULTIMATE_MELEE_STAGE_Y;
+    unit.afterimagesSpawned = 0;
+    return;
+  }
+
+  // MELEE ACTIVE SKILL (< UR — 0.12s fast Dash to target front edge)
+  if (action.kind === 'MELEE_SKILL') {
+    const dest = getMeleeFrontEdge(unit, primary);
+    unit.state = 'DASH_IN';
+    unit.stateDuration = ACTIVE_SKILL_MELEE_DASH_IN_SEC; // 0.12s
+    unit.stateTimer = ACTIVE_SKILL_MELEE_DASH_IN_SEC;
+    unit.castKind = 'SKILL';
+    unit.isUltimateStrike = false;
+    unit.dashStartX = unit.homeX;
+    unit.dashStartY = unit.homeY;
+    unit.dashDestX = dest.x;
+    unit.dashDestY = dest.y;
+    unit.afterimagesSpawned = 0;
+    return;
+  }
+
+  // MELEE BASIC (Fast Single-Target Hit-and-Run: 0.14s DASH_IN using Col 4 DASH)
+  const dest = getMeleeFrontEdge(unit, primary);
+  unit.state = 'DASH_IN';
+  unit.stateDuration = NORMAL_MELEE_DASH_IN_SEC;
+  unit.stateTimer = NORMAL_MELEE_DASH_IN_SEC;
+  unit.castKind = 'NORMAL';
+  unit.isUltimateStrike = false;
+  unit.dashStartX = unit.homeX;
+  unit.dashStartY = unit.homeY;
+  unit.dashDestX = dest.x;
+  unit.dashDestY = dest.y;
+  unit.afterimagesSpawned = 0;
+}
+
+// Transition from DASH_IN -> STRIKE:
+// - Normal Melee: Single-target slash (Col 2, 0.14s) -> DASH_BACK (Col 0, 0.16s)
+// - Active Skill Melee (< UR): Compact elemental slash + "สกิล!" (Col 2, 0.22s; SSR hits 1 line-pierce secondary target) -> FOLLOW_THROUGH (0.12s) -> DASH_BACK (0.15s)
+// - True Ultimate Melee (UR ONLY): Massive Full-Screen UR AoE (Col 2, 0.40s, 1.25x scale) -> FOLLOW_THROUGH (0.33s) -> DASH_BACK
+function onMeleeDashInComplete(world: CombatWorldState, unit: CombatUnit) {
+  const action = unit.pendingAction;
+  const isUlt = Boolean(action?.castKind === 'ULTIMATE' || unit.isUltimateStrike);
+  const isSkill = Boolean(action?.castKind === 'SKILL' || unit.castKind === 'SKILL');
+
+  unit.x = unit.dashDestX;
+  unit.y = unit.dashDestY;
+
+  if (isUlt && action) {
+    executeMassiveUltimateRelease(world, unit, action);
+    return;
+  }
+
+  const elemColor = ELEMENT_INFO[unit.element].colorHex;
+  const slashX = unit.x + (unit.facing === 'right' ? 18 : -18);
+  const slashY = unit.y - 2;
+
+  if (isSkill && action) {
+    // Active Skill Melee Strike (< UR: 0.22s, compact elemental slash + "สกิล!" popup, NO screen shake)
+    unit.state = 'STRIKE';
+    unit.castKind = 'SKILL';
+    unit.isUltimateStrike = false;
+    unit.stateDuration = ACTIVE_SKILL_STRIKE_SEC; // 0.22s
+    unit.stateTimer = ACTIVE_SKILL_STRIKE_SEC;
+
+    spawnSlashArc(world, slashX, slashY, unit.facing, elemColor, 'SKILL');
+
+    const fallbackPool = unit.isEnemy ? world.heroes : world.enemies;
+    const alivePool = fallbackPool.filter((u) => u.hp > 0);
+    let primary = findUnitById(world, action.targetUnitId);
+    if (!primary || primary.hp <= 0) {
+      primary = alivePool[0];
+    }
+    if (primary) {
+      applyImpactDamage(world, unit, primary, action.skillMult, 'SKILL', true, 0, 'สกิล!');
+
+      // SSR Line Pierce: strikes a second enemy behind/adjacent to the primary target
+      if (action.isLinePierce) {
+        const secondary = alivePool.find((u) => u.unitId !== primary!.unitId);
+        if (secondary) {
+          spawnSlashArc(world, secondary.x - 10, secondary.y - 2, unit.facing, elemColor, 'SKILL');
+          applyImpactDamage(
+            world,
+            unit,
+            secondary,
+            action.skillMult * 0.72,
+            'SKILL',
+            true,
+            0,
+            'ทะลวง!'
+          );
+        }
+      }
+    }
+    unit.pendingAction = null;
+    return;
+  }
+
+  // Normal Melee Strike (0.14s, single target, crisp small slash)
+  unit.state = 'STRIKE';
+  unit.castKind = 'NORMAL';
+  unit.isUltimateStrike = false;
+  unit.stateDuration = NORMAL_MELEE_STRIKE_SEC;
+  unit.stateTimer = NORMAL_MELEE_STRIKE_SEC;
+
+  spawnSlashArc(world, slashX, slashY, unit.facing, elemColor, 'NORMAL');
+
+  if (action) {
+    let tgt = findUnitById(world, action.targetUnitId);
+    if (!tgt || tgt.hp <= 0) {
+      const fallbackPool = unit.isEnemy ? world.heroes : world.enemies;
+      tgt = fallbackPool.find((u) => u.hp > 0);
+    }
+    if (tgt) {
+      applyImpactDamage(world, unit, tgt, action.skillMult, 'NORMAL', true, 0, null);
+    }
+    unit.pendingAction = null;
+  }
+}
+
+export interface StepWorldOptions {
+  dt: number; // scaled delta time (seconds)
+  autoBattle: boolean;
+  onCutIn?: (payload: UltimateCutInCallbackPayload) => void;
+  onBossWarning?: (payload: BossWarningCallbackPayload) => void;
+  onWaveWin: () => void;
+  onWaveLose: () => void;
+}
+
+export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions): void {
+  const dt = Math.min(0.05, opts.dt);
+  world.waveElapsed += dt;
+
+  if (world.screenShakeTimer > 0) {
+    world.screenShakeTimer = Math.max(0, world.screenShakeTimer - dt);
+  }
+  if (world.ultWhiteFlashTimer > 0) {
+    world.ultWhiteFlashTimer = Math.max(0, world.ultWhiteFlashTimer - dt);
+  }
+  if (world.ultDimTimer > 0) {
+    world.ultDimTimer = Math.max(0, world.ultDimTimer - dt);
+    if (world.ultDimTimer === 0) {
+      world.ultCasterUnitId = null;
+    }
+  }
+
+  const allUnits = [...world.heroes, ...world.enemies];
+
+  // 1. Update every unit's explicit animation state machine + anti-freeze watchdog + independent hit-flash/jitter
+  for (const unit of allUnits) {
+    unit.idlePhase += dt;
+
+    // Independent white hit-flash timer
+    if (unit.hitFlashTimer > 0) {
+      unit.hitFlashTimer = Math.max(0, unit.hitFlashTimer - dt);
+    }
+
+    // Independent crisp 6px knockback jitter oscillation (never touches unit.state!)
+    if (unit.hitJitterTimer > 0) {
+      unit.hitJitterTimer = Math.max(0, unit.hitJitterTimer - dt);
+      const frac = 1 - unit.hitJitterTimer / HIT_JITTER_SEC;
+      const dir = unit.facing === 'right' ? -1 : 1;
+      unit.hitJitterX = dir * Math.cos(frac * Math.PI * 2.5) * 6 * (1 - frac);
+      if (unit.hitJitterTimer === 0) {
+        unit.hitJitterX = 0;
+      }
+    } else {
+      unit.hitJitterX = 0;
+    }
+
+    if (unit.hp <= 0) {
+      resetUnitToIdle(unit);
+      continue;
+    }
+
+    if (unit.invulnTimer > 0) {
+      unit.invulnTimer = Math.max(0, unit.invulnTimer - dt);
+    }
+
+    // Status Effects Tick (Burn DoT, Slow, Blind, Silence, DEF Break, Anti-Heal)
+    if (unit.burnTimer > 0) {
+      unit.burnTimer = Math.max(0, unit.burnTimer - dt);
+      unit.burnTickAccum += dt;
+      if (unit.burnTickAccum >= 0.75) {
+        unit.burnTickAccum = 0;
+        const burnDmg = Math.max(5, Math.floor(unit.burnDps * 0.75));
+        const { invulnBlocked } = applyRawHpLossWithShieldAndArchangel(world, unit, burnDmg, 'เผาไหม้');
+        if (!invulnBlocked) {
+          unit.hitFlashTimer = Math.max(unit.hitFlashTimer, 0.08);
+          spawnDamagePopup(world, unit.x, unit.y - 6, burnDmg, false, 'เผาไหม้', false, null);
+        }
+        if (unit.hp <= 0) {
+          resetUnitToIdle(unit);
+          continue;
+        }
+      }
+    }
+    if (unit.slowTimer > 0) unit.slowTimer = Math.max(0, unit.slowTimer - dt);
+    if (unit.blindTimer > 0) unit.blindTimer = Math.max(0, unit.blindTimer - dt);
+    if (unit.silenceTimer > 0) unit.silenceTimer = Math.max(0, unit.silenceTimer - dt);
+    if (unit.defBreakTimer > 0) unit.defBreakTimer = Math.max(0, unit.defBreakTimer - dt);
+    if (unit.antiHealTimer > 0) unit.antiHealTimer = Math.max(0, unit.antiHealTimer - dt);
+
+    // Anti-Freeze Watchdog: never allow a unit to remain stuck outside IDLE/VICTORY
+    if (unit.state !== 'IDLE' && unit.state !== 'VICTORY') {
+      unit.busyElapsed += dt;
+      if (unit.busyElapsed >= WATCHDOG_MAX_BUSY_SEC) {
+        resetUnitToIdle(unit);
+        continue;
+      }
+    } else {
+      unit.busyElapsed = 0;
+    }
+
+    // Explicit State Machine
+    if (unit.state === 'WINDUP') {
+      unit.stateTimer -= dt;
+      const dur = Math.max(0.05, unit.stateDuration);
+      const progress = Math.min(1, 1 - Math.max(0, unit.stateTimer) / dur);
+      const pullDir = unit.facing === 'right' ? -1 : 1;
+      const pullDist = unit.isUltimateStrike ? 7 : 4;
+      unit.x = unit.homeX + pullDir * Math.sin(progress * Math.PI * 0.5) * pullDist;
+      unit.y = unit.homeY;
+
+      // Rising elemental aura particles during Ultimate WINDUP
+      if (unit.isUltimateStrike) {
+        unit.smokeEmitTimer -= dt;
+        if (unit.smokeEmitTimer <= 0) {
+          unit.smokeEmitTimer = 0.055;
+          const elemColor = ELEMENT_INFO[unit.element].colorHex;
+          world.smokeSparks.push({
+            id: world.nextVfxId++,
+            x: unit.x + (Math.random() - 0.5) * 26,
+            y: unit.y + 12 + (Math.random() - 0.5) * 6,
+            vx: (Math.random() - 0.5) * 10,
+            vy: -38 - Math.random() * 28,
+            size: Math.random() > 0.4 ? 2 : 3,
+            color: Math.random() > 0.35 ? elemColor : '#FFFFFF',
+            isSmoke: false,
+            age: 0,
+            maxLife: 0.34,
+          });
+        }
+      }
+
+      if (unit.stateTimer <= 0) {
+        onWindupComplete(world, unit);
+      }
+    } else if (unit.state === 'DASH_IN') {
+      // Normal melee dynamically tracks enemy front edge; Ultimate melee dashes to center-front
+      if (unit.pendingAction && !unit.isUltimateStrike) {
+        const tgt = findUnitById(world, unit.pendingAction.targetUnitId);
+        if (tgt && tgt.hp > 0) {
+          const edge = getMeleeFrontEdge(unit, tgt);
+          unit.dashDestX = edge.x;
+          unit.dashDestY = edge.y;
+        }
+      }
+
+      unit.stateTimer -= dt;
+      const dur = Math.max(0.05, unit.stateDuration);
+      const progress = Math.min(1, 1 - Math.max(0, unit.stateTimer) / dur);
+      const ease = 1 - Math.pow(1 - progress, 2);
+
+      unit.x = unit.dashStartX + (unit.dashDestX - unit.dashStartX) * ease;
+      unit.y = unit.dashStartY + (unit.dashDestY - unit.dashStartY) * ease;
+
+      // Spawn fading Col 4 DASH afterimages (2 for normal, 4 glowing elemental for Ultimate)
+      if (unit.isUltimateStrike) {
+        const thresholds = [0.18, 0.4, 0.62, 0.82];
+        if (
+          unit.afterimagesSpawned < thresholds.length &&
+          progress >= thresholds[unit.afterimagesSpawned]
+        ) {
+          unit.afterimagesSpawned++;
+          spawnDashAfterimage(world, unit, true);
+        }
+      } else {
+        if (unit.afterimagesSpawned === 0 && progress >= 0.3) {
+          unit.afterimagesSpawned = 1;
+          spawnDashAfterimage(world, unit, false);
+        } else if (unit.afterimagesSpawned === 1 && progress >= 0.65) {
+          unit.afterimagesSpawned = 2;
+          spawnDashAfterimage(world, unit, false);
+        }
+      }
+
+      if (unit.stateTimer <= 0) {
+        onMeleeDashInComplete(world, unit);
+      }
+    } else if (unit.state === 'STRIKE') {
+      unit.stateTimer -= dt;
+      const dur = Math.max(0.05, unit.stateDuration);
+      const progress = Math.min(1, 1 - Math.max(0, unit.stateTimer) / dur);
+
+      const isAtEnemy = Math.hypot(unit.x - unit.homeX, unit.y - unit.homeY) > 12;
+      if (!isAtEnemy && unit.rangedRecoilX !== 0) {
+        const recoilDir = unit.facing === 'right' ? -1 : 1;
+        unit.rangedRecoilX = recoilDir * (unit.isUltimateStrike ? 7 : 6) * Math.max(0, 1 - progress * 1.4);
+      }
+
+      if (unit.stateTimer <= 0) {
+        unit.rangedRecoilX = 0;
+
+        if (unit.isUltimateStrike) {
+          // UR True Ultimate STRIKE (Col 2, 0.40s) -> FOLLOW_THROUGH (Col 3, 0.33s) with dissipating embers & smoke!
+          unit.state = 'FOLLOW_THROUGH';
+          unit.stateDuration = ULTIMATE_FOLLOW_THROUGH_SEC;
+          unit.stateTimer = ULTIMATE_FOLLOW_THROUGH_SEC;
+          unit.smokeEmitTimer = 0;
+          const elemColor = ELEMENT_INFO[unit.element].colorHex;
+          spawnSmokeSparks(world, unit.x + (unit.facing === 'right' ? 14 : -14), unit.y - 4, elemColor, 6);
+          spawnSmokeSparks(world, 268, 124, elemColor, 8);
+        } else if (unit.castKind === 'SKILL' || unit.isElementalRaidBoss) {
+          // Active Skill (< UR) & Raid Boss attacks always play Col 3 Post-Attack recovery before returning
+          unit.state = 'FOLLOW_THROUGH';
+          unit.stateDuration = unit.isElementalRaidBoss ? 0.22 : ACTIVE_SKILL_FOLLOW_THROUGH_SEC;
+          unit.stateTimer = unit.stateDuration;
+          unit.smokeEmitTimer = 0.2;
+        } else if (isAtEnemy) {
+          // Normal Melee: immediately hop back to (homeX, homeY) via DASH_BACK (Col 0, 0.16s)
+          unit.state = 'DASH_BACK';
+          unit.stateDuration = NORMAL_MELEE_DASH_BACK_SEC;
+          unit.stateTimer = NORMAL_MELEE_DASH_BACK_SEC;
+          unit.dashStartX = unit.x;
+          unit.dashStartY = unit.y;
+          unit.dashDestX = unit.homeX;
+          unit.dashDestY = unit.homeY;
+        } else {
+          // Normal Ranged: return cleanly to IDLE (Col 0)
+          resetUnitToIdle(unit);
+          unit.attackTimer = 0;
+        }
+      }
+    } else if (unit.state === 'FOLLOW_THROUGH') {
+      unit.stateTimer -= dt;
+      if (unit.isUltimateStrike) {
+        unit.smokeEmitTimer -= dt;
+        if (unit.smokeEmitTimer <= 0) {
+          unit.smokeEmitTimer = 0.08;
+          const elemColor = ELEMENT_INFO[unit.element].colorHex;
+          spawnSmokeSparks(world, unit.x + (unit.facing === 'right' ? 12 : -12), unit.y - 2, elemColor, 2);
+        }
+      }
+
+      if (unit.stateTimer <= 0) {
+        const awayFromHome = Math.hypot(unit.x - unit.homeX, unit.y - unit.homeY) > 6;
+        if (awayFromHome) {
+          const backSec = unit.castKind === 'SKILL' ? ACTIVE_SKILL_DASH_BACK_SEC : NORMAL_MELEE_DASH_BACK_SEC;
+          unit.state = 'DASH_BACK';
+          unit.stateDuration = backSec;
+          unit.stateTimer = backSec;
+          unit.dashStartX = unit.x;
+          unit.dashStartY = unit.y;
+          unit.dashDestX = unit.homeX;
+          unit.dashDestY = unit.homeY;
+          unit.isUltimateStrike = false;
+        } else {
+          resetUnitToIdle(unit);
+          unit.attackTimer = 0;
+        }
+      }
+    } else if (unit.state === 'DASH_BACK') {
+      unit.stateTimer -= dt;
+      const dur = Math.max(0.05, unit.stateDuration);
+      const t = Math.min(1, 1 - Math.max(0, unit.stateTimer) / dur);
+      const ease = t * (2 - t);
+      const hopArc = Math.sin(t * Math.PI) * 12;
+
+      unit.x = unit.dashStartX + (unit.homeX - unit.dashStartX) * ease;
+      unit.y = unit.dashStartY + (unit.homeY - unit.dashStartY) * ease - hopArc;
+
+      if (unit.stateTimer <= 0) {
+        resetUnitToIdle(unit);
+        unit.attackTimer = 0;
+      }
+    } else if (unit.state === 'IDLE') {
+      unit.x = unit.homeX;
+      unit.y = unit.homeY;
+      unit.rangedRecoilX = 0;
+    }
+  }
+
+  // 2. Update Dash Afterimages & Smoke/Spark Particles
+  world.afterimages = world.afterimages.filter((img) => {
+    img.age += dt;
+    return img.age < img.maxLife;
+  });
+
+  world.smokeSparks = world.smokeSparks.filter((pt) => {
+    pt.age += dt;
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    pt.vx *= 0.96;
+    return pt.age < pt.maxLife;
+  });
+
+  // 3. Update Projectiles with Math.atan2 homing vector & real per-frame hitbox collision
+  const survivingProjectiles: ActiveProjectile[] = [];
+  for (const proj of world.projectiles) {
+    proj.age += dt;
+    if (proj.age >= proj.maxLife) continue;
+
+    let target = findUnitById(world, proj.targetUnitId);
+    if (!target || target.hp <= 0) {
+      const pool = proj.fromEnemy ? world.heroes : world.enemies;
+      const alive = pool.filter((u) => u.hp > 0);
+      if (alive.length === 0) continue;
+      target = alive.reduce((best, cur) => {
+        const dCur = Math.hypot(cur.x - proj.x, cur.y - proj.y);
+        const dBest = Math.hypot(best.x - proj.x, best.y - proj.y);
+        return dCur < dBest ? cur : best;
+      }, alive[0]);
+      proj.targetUnitId = target.unitId;
+    }
+
+    const dx = target.x - proj.x;
+    const dy = target.y - proj.y;
+    const distBefore = Math.hypot(dx, dy);
+    proj.angle = Math.atan2(dy, dx);
+
+    const stepDist = proj.speed * dt;
+    if (distBefore <= target.hitboxRadius + proj.radius + stepDist * 0.5) {
+      const attacker = findUnitById(world, proj.attackerUnitId);
+      if (attacker) {
+        applyImpactDamage(
+          world,
+          attacker,
+          target,
+          proj.skillMult,
+          proj.castKind,
+          false,
+          proj.defIgnore,
+          proj.castKind === 'SKILL' ? 'สกิล!' : null
+        );
+        if (proj.pierceTargetId) {
+          const pierceTgt = findUnitById(world, proj.pierceTargetId);
+          if (pierceTgt && pierceTgt.hp > 0 && pierceTgt.unitId !== target.unitId) {
+            applyImpactDamage(
+              world,
+              attacker,
+              pierceTgt,
+              proj.skillMult * 0.72,
+              'SKILL',
+              false,
+              0,
+              'ทะลวง!'
+            );
+          }
+        }
+      }
+      continue;
+    }
+
+    proj.x += Math.cos(proj.angle) * stepDist;
+    proj.y += Math.sin(proj.angle) * stepDist;
+
+    const distAfter = Math.hypot(target.x - proj.x, target.y - proj.y);
+    if (distAfter <= target.hitboxRadius + proj.radius) {
+      const attacker = findUnitById(world, proj.attackerUnitId);
+      if (attacker) {
+        applyImpactDamage(
+          world,
+          attacker,
+          target,
+          proj.skillMult,
+          proj.castKind,
+          false,
+          proj.defIgnore,
+          proj.castKind === 'SKILL' ? 'สกิล!' : null
+        );
+        if (proj.pierceTargetId) {
+          const pierceTgt = findUnitById(world, proj.pierceTargetId);
+          if (pierceTgt && pierceTgt.hp > 0 && pierceTgt.unitId !== target.unitId) {
+            applyImpactDamage(
+              world,
+              attacker,
+              pierceTgt,
+              proj.skillMult * 0.72,
+              'SKILL',
+              false,
+              0,
+              'ทะลวง!'
+            );
+          }
+        }
+      }
+      continue;
+    }
+
+    proj.trail.push({ x: proj.x, y: proj.y });
+    if (proj.trail.length > 5) proj.trail.shift();
+    survivingProjectiles.push(proj);
+  }
+  world.projectiles = survivingProjectiles;
+
+  // 4. Update Massive Layered AoE Ultimates
+  world.massiveUlts = world.massiveUlts.filter((ult) => {
+    ult.age += dt;
+    const caster = findUnitById(world, ult.attackerUnitId);
+    if (caster && caster.hp > 0 && ult.age < ult.strikeDuration) {
+      const muzzle = getMuzzleCoordinate(caster);
+      ult.originX = muzzle.x;
+      ult.originY = muzzle.y;
+    }
+    return ult.age < ult.maxLife;
+  });
+
+  // 4B. Update Boss Skill 2 & Boss Calamity Ultimate VFX + Flying Loot Orbs
+  world.bossSkillVfx = world.bossSkillVfx.filter((vfx) => {
+    vfx.age += dt;
+    return vfx.age < vfx.maxLife;
+  });
+
+  world.lootOrbs = world.lootOrbs.filter((orb) => {
+    orb.age += dt;
+    orb.x += orb.vx * dt;
+    orb.y += orb.vy * dt;
+    orb.vy += 260 * dt; // Arcade gravity bounce
+    if (orb.y >= orb.floorY) {
+      orb.y = orb.floorY;
+      orb.vy = -Math.abs(orb.vy) * 0.48;
+      orb.vx *= 0.82;
+    }
+    return orb.age < orb.maxLife;
+  });
+
+  // 5. Update Slash Arcs, Impact Bursts, and Damage Popups
+  world.slashes = world.slashes.filter((s) => {
+    s.age += dt;
+    return s.age < s.maxLife;
+  });
+
+  world.impacts = world.impacts.filter((imp) => {
+    imp.age += dt;
+    return imp.age < imp.maxLife;
+  });
+
+  world.popups = world.popups.filter((p) => {
+    p.age += dt;
+    return p.age < p.maxLife;
+  });
+
+  // 6. Check Wave Win / Loss
+  const aliveHeroes = world.heroes.filter((h) => h.hp > 0);
+  const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
+
+  if (aliveEnemies.length === 0) {
+    const hadRaidBoss = world.enemies.some((e) => e.isElementalRaidBoss);
+    if (world.pendingWaveOutcome !== 'WIN') {
+      world.pendingWaveOutcome = 'WIN';
+      world.waveResolveTimer = hadRaidBoss ? 1.25 : 0.85;
+      for (const h of aliveHeroes) {
+        h.pendingAction = null;
+        if (h.state === 'IDLE') {
+          h.state = 'VICTORY';
+          h.stateTimer = world.waveResolveTimer;
+          h.stateDuration = world.waveResolveTimer;
+        }
+      }
+    } else {
+      for (const h of aliveHeroes) {
+        if (h.state === 'IDLE') {
+          h.state = 'VICTORY';
+        }
+      }
+      world.waveResolveTimer -= dt;
+      if (world.waveResolveTimer <= 0) {
+        world.pendingWaveOutcome = 'NONE';
+        opts.onWaveWin();
+      }
+    }
+    return;
+  }
+
+  if (aliveHeroes.length === 0) {
+    if (world.pendingWaveOutcome !== 'LOSE') {
+      world.pendingWaveOutcome = 'LOSE';
+      world.waveResolveTimer = 0.45;
+    } else {
+      world.waveResolveTimer -= dt;
+      if (world.waveResolveTimer <= 0) {
+        world.pendingWaveOutcome = 'NONE';
+        opts.onWaveLose();
+      }
+    }
+    return;
+  }
+
+  world.pendingWaveOutcome = 'NONE';
+
+  // 7. Advance Attack Cooldowns ONLY for units currently in IDLE state (never interrupt active cycles!)
+  let urUltQueuedThisTick = world.ultDimTimer > 0.15;
+  for (const hero of aliveHeroes) {
+    if (hero.state !== 'IDLE') continue;
+
+    if (opts.autoBattle && hero.energy >= 100 && hero.silenceTimer <= 0) {
+      if (hero.rarity === 'UR') {
+        if (!urUltQueuedThisTick) {
+          urUltQueuedThisTick = true;
+          triggerHeroUltimate(world, hero.slotIndex, opts.onCutIn);
+          continue;
+        }
+      } else {
+        // Non-UR Active Skills execute immediately without waiting for UR dim queue
+        triggerHeroUltimate(world, hero.slotIndex, opts.onCutIn);
+        continue;
+      }
+    }
+
+    // Slow status (-25% ASPD) reduces hero attack timer charge rate
+    const aspdMult = hero.slowTimer > 0 ? 0.75 : 1.0;
+    const cooldown = Math.max(0.52, 1.32 - hero.spd / 220);
+    hero.attackTimer += dt * aspdMult;
+    if (hero.attackTimer >= cooldown) {
+      hero.attackTimer = 0;
+      const target = aliveEnemies[0];
+      const isRanged = hero.attackType === 'Ranged';
+      const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
+      hero.state = 'WINDUP';
+      hero.stateDuration = windupSec;
+      hero.stateTimer = windupSec;
+      hero.busyElapsed = 0;
+      hero.castKind = 'NORMAL';
+      hero.isUltimateStrike = false;
+      hero.pendingAction = {
+        kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
+        castKind: 'NORMAL',
+        targetUnitId: target.unitId,
+        allTargetIds: [target.unitId],
+        skillMult: 1.0,
+        defIgnore: 0,
+        isUltimate: false,
+      };
+    }
+  }
+
+  for (const enemy of aliveEnemies) {
+    if (enemy.state !== 'IDLE') continue;
+
+    // ==================== ELEMENTAL RAID BOSS 3-SKILL AI ====================
+    if (enemy.isElementalRaidBoss && enemy.bossElement) {
+      const bossDef = ELEMENTAL_RAID_BOSSES[enemy.bossElement];
+      const cooldown = Math.max(0.72, 1.68 - enemy.spd / 245);
+      enemy.attackTimer += dt;
+      if (enemy.attackTimer >= cooldown) {
+        enemy.attackTimer = 0;
+        enemy.bossTurnCount += 1;
+
+        // SKILL 3: Boss Calamity Ultimate when Boss Rage Gauge >= 100%
+        if (enemy.bossGauge >= 100) {
+          enemy.bossGauge = 0;
+          enemy.activeBossSkill = 3;
+          enemy.state = 'WINDUP';
+          enemy.stateDuration = 0.62; // Hold Col 1 with giant elemental magic circle + crimson warning!
+          enemy.stateTimer = 0.62;
+          enemy.busyElapsed = 0;
+          enemy.castKind = 'ULTIMATE';
+          enemy.isUltimateStrike = true;
+          world.ultDimDuration = 1.4;
+          world.ultDimTimer = 1.4;
+          world.ultCasterUnitId = enemy.unitId;
+          enemy.pendingAction = {
+            kind: 'BOSS_CALAMITY_ULT',
+            castKind: 'ULTIMATE',
+            targetUnitId: aliveHeroes[0].unitId,
+            allTargetIds: aliveHeroes.map((h) => h.unitId),
+            skillMult: 2.35,
+            defIgnore: 0.15,
+            isUltimate: true,
+            bossElement: enemy.bossElement,
+            bossSkillNameThai: bossDef.skill3.nameThai,
+          };
+          opts.onBossWarning?.({
+            element: enemy.bossElement,
+            bossNameThai: bossDef.bossNameThai,
+            skillNameThai: bossDef.skill3.nameThai,
+          });
+          soundFX.playBossWarningHorn();
+          continue;
+        }
+
+        // SKILL 2: Signature Elemental Skill every 3rd turn
+        if (enemy.bossTurnCount % 3 === 0) {
+          enemy.bossGauge = Math.min(100, enemy.bossGauge + 26);
+          enemy.activeBossSkill = 2;
+          enemy.state = 'WINDUP';
+          enemy.stateDuration = 0.34;
+          enemy.stateTimer = 0.34;
+          enemy.busyElapsed = 0;
+          enemy.castKind = 'SKILL';
+          enemy.isUltimateStrike = false;
+          enemy.pendingAction = {
+            kind: 'BOSS_SKILL_2',
+            castKind: 'SKILL',
+            targetUnitId: aliveHeroes[0].unitId,
+            allTargetIds: aliveHeroes.map((h) => h.unitId),
+            skillMult: 1.4,
+            defIgnore: 0,
+            isUltimate: false,
+            bossElement: enemy.bossElement,
+            bossSkillNameThai: bossDef.skill2.nameThai,
+          };
+          continue;
+        }
+
+        // SKILL 1: Basic Attack (Melee dash Col 4 -> Col 2 or Ranged bolt)
+        enemy.bossGauge = Math.min(100, enemy.bossGauge + 22);
+        enemy.activeBossSkill = 1;
+        // Frontline target priority for boss basic attacks
+        const sortedFront = [...aliveHeroes].sort((a, b) => b.x - a.x);
+        const target = sortedFront[0] ?? aliveHeroes[0];
+        const isRanged = enemy.attackType === 'Ranged';
+        enemy.state = 'WINDUP';
+        enemy.stateDuration = isRanged ? 0.2 : 0.16;
+        enemy.stateTimer = enemy.stateDuration;
+        enemy.busyElapsed = 0;
+        enemy.castKind = 'NORMAL';
+        enemy.isUltimateStrike = false;
+        enemy.pendingAction = {
+          kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
+          castKind: 'NORMAL',
+          targetUnitId: target.unitId,
+          allTargetIds: [target.unitId],
+          skillMult: 1.05,
+          defIgnore: 0,
+          isUltimate: false,
+        };
+      }
+      continue;
+    }
+
+    const cooldown = Math.max(0.85, 1.85 - enemy.spd / 240);
+    enemy.attackTimer += dt;
+    if (enemy.attackTimer >= cooldown) {
+      enemy.attackTimer = 0;
+      const target = aliveHeroes[Math.floor(Math.random() * aliveHeroes.length)];
+      const isRanged = enemy.attackType === 'Ranged';
+      const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
+      enemy.state = 'WINDUP';
+      enemy.stateDuration = windupSec;
+      enemy.stateTimer = windupSec;
+      enemy.busyElapsed = 0;
+      enemy.castKind = 'NORMAL';
+      enemy.isUltimateStrike = false;
+      enemy.pendingAction = {
+        kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
+        castKind: 'NORMAL',
+        targetUnitId: target.unitId,
+        allTargetIds: [target.unitId],
+        skillMult: 1.0,
+        defIgnore: 0,
+        isUltimate: false,
+      };
+    }
+  }
+}
