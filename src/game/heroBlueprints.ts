@@ -735,6 +735,23 @@ const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void
   r_orange_fox_ninja: buildOrangeFoxNinja,
   r_frost_archer: buildFrostArcher,
   r_shadow_acolyte: buildShadowMonarch,
+  // 10 New R-Rarity Anime Heroes (fallback blueprints when standalone PNGs preload)
+  IgnisStriker: buildStrawhatPirate,
+  AquaArcher: buildFrostArcher,
+  GaleShinobi: buildOrangeFoxNinja,
+  DawnSquire: buildAlchemistArm,
+  DuskAcolyte: buildShadowMonarch,
+  EmberRonin: buildThreeSwordMaster,
+  FrostApprentice: buildWaterSwordsman,
+  ZephyrScout: buildFrostArcher,
+  SolarCleric: buildGoldenWarrior,
+  NightRogue: buildCrescentReaper,
+  // 5 New SR-Rarity Anime Heroes (fallback blueprints when standalone PNGs preload)
+  CrimsonBlader: buildCurseKing,
+  TidalSorceress: buildWaterSwordsman,
+  TempestSamurai: buildThreeSwordMaster,
+  RadiantValkyrie: buildGoldenWarrior,
+  EclipseReaper: buildCrescentReaper,
 };
 
 export function getCompiledHeroSprite(

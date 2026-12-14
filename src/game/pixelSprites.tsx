@@ -19,12 +19,13 @@ interface MasterSheetCanvasProps {
   enemyShadowTint?: boolean;
   zoomPortrait?: boolean;
   isUltimate?: boolean;
+  animated?: boolean;
   filter: string;
   label: string;
   className?: string;
 }
 
-// Slices a crisp frame directly from the 15x5 Master Sprite Sheet onto a pixelated HTML5 Canvas
+// Slices a crisp frame directly from the 15x5 Master Sprite Sheet or Standalone 4x5 Sheet onto a pixelated HTML5 Canvas
 const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
   ({
     row,
@@ -36,6 +37,7 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
     enemyShadowTint = false,
     zoomPortrait = false,
     isUltimate = false,
+    animated = false,
     filter,
     label,
     className = '',
@@ -55,27 +57,57 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
 
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
-      ctx.imageSmoothingEnabled = false;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-      spriteSheetManager.drawFrame(
-        ctx,
-        row,
-        col,
-        canvas.width / 2,
-        canvas.height / 2,
-        canvas.height * 0.94,
-        facing,
-        {
-          whiteFlash,
-          silhouette,
-          enemyShadowTint,
-          zoomPortrait,
-          isUltimate,
-          centerCrop: true,
-          maxWidth: canvas.width * 0.96,
-        }
-      );
+      const drawAt = (tSec: number) => {
+        ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // When animated on master sheet, cycle gently between IDLE / WINDUP / STRIKE; on standalone sheets, animate idle/skill frames smoothly
+        const cycle = tSec % 2.4;
+        const activeCol: SpriteFrameCol = animated
+          ? cycle > 1.75
+            ? SPRITE_COL.STRIKE
+            : cycle > 1.5
+              ? SPRITE_COL.WINDUP
+              : SPRITE_COL.IDLE
+          : col;
+        const bobY = animated ? Math.sin(tSec * 4.5) * (canvas.height * 0.028) : 0;
+
+        spriteSheetManager.drawFrame(
+          ctx,
+          row,
+          activeCol,
+          canvas.width / 2,
+          canvas.height / 2 + bobY,
+          canvas.height * 0.92,
+          facing,
+          {
+            whiteFlash,
+            silhouette,
+            enemyShadowTint,
+            zoomPortrait,
+            isUltimate: isUltimate || (animated && activeCol === SPRITE_COL.STRIKE),
+            animTimeSec: animated ? tSec : undefined,
+            animProgress: animated && activeCol === SPRITE_COL.STRIKE ? (cycle - 1.75) / 0.65 : undefined,
+            centerCrop: true,
+            maxWidth: canvas.width * 0.96,
+          }
+        );
+      };
+
+      if (!animated) {
+        drawAt(0);
+        return;
+      }
+
+      let rafId = 0;
+      const startMs = performance.now();
+      const loop = (now: number) => {
+        drawAt((now - startMs) / 1000);
+        rafId = requestAnimationFrame(loop);
+      };
+      rafId = requestAnimationFrame(loop);
+      return () => cancelAnimationFrame(rafId);
     }, [
       row,
       col,
@@ -86,6 +118,7 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
       enemyShadowTint,
       zoomPortrait,
       isUltimate,
+      animated,
       sheetSnap.version,
     ]);
 
@@ -118,6 +151,7 @@ interface PixelHeroSpriteProps {
   silhouetteGlowColor?: string;
   zoomPortrait?: boolean;
   isUltimate?: boolean;
+  animated?: boolean;
   className?: string;
 }
 
@@ -134,6 +168,7 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
     silhouetteGlowColor,
     zoomPortrait = false,
     isUltimate = false,
+    animated = false,
     className = '',
   }) => {
     const hero = HEROES[heroId] ?? HEROES.FireDragonFighter;
@@ -164,6 +199,7 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
         silhouette={silhouette}
         zoomPortrait={zoomPortrait}
         isUltimate={isUltimate}
+        animated={animated}
         filter={filterStyle}
         label={hero.nameThai}
         className={className}

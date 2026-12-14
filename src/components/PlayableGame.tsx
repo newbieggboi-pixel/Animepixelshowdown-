@@ -45,7 +45,8 @@ import {
 import {
   HEROES,
   HERO_LIST,
-  LIMITED_UR_HERO_IDS,
+  GACHA_BANNER_RATES,
+  ITEM_ICON_URLS,
   RARITY_INFO,
   ELEMENT_INFO,
   GAME_MODES,
@@ -61,6 +62,7 @@ import {
   REDEEM_CODES,
   SEVEN_DAY_LOGIN_REWARDS,
   getLocalDateKey,
+  getFeaturedRateUpUrHero,
   refreshQuestResets,
   incrementQuestMetrics,
   getClaimableQuestCount,
@@ -76,7 +78,6 @@ import {
   getGearLimitBreakReq,
   rollWaveGearDrop,
   getRaidBossWaveLoot,
-  rollRaidBossRelicDrop,
   autoEquipBestTeam,
   autoEquipBestGearForHero,
   getExpNeeded,
@@ -284,6 +285,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   });
   const [ultScene, setUltScene] = useState<ActiveUltimateScene | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [towerGearDrop, setTowerGearDrop] = useState<{
+    id: number;
+    templateId: string;
+    floor: number;
+  } | null>(null);
   const [parallaxOffset, setParallaxOffset] = useState(0);
 
   const profileRef = useRef(profile);
@@ -627,34 +633,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const rElem = raidElementRef.current;
       const raidBoss = ELEMENTAL_RAID_BOSSES[rElem];
       const loot = getRaidBossWaveLoot(rElem, clearedWave);
-      const droppedGearId = rollRaidBossRelicDrop(clearedWave);
+      const bonusEnhanceStones = 2 + Math.floor(clearedWave / 5);
 
       const prevProfile = profileRef.current;
-      const nextGear = droppedGearId
-        ? [
-            ...prevProfile.gearInventory,
-            {
-              uid: `raid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              templateId: droppedGearId,
-              level: 0,
-              limitBroken: false,
-              equippedHeroId: null,
-            },
-          ]
-        : prevProfile.gearInventory;
-
       const updatedRaidProfile = incrementQuestMetrics(
         {
           ...prevProfile,
           gold: prevProfile.gold + loot.gold,
           gems: prevProfile.gems + loot.gems,
+          enhancementStones: (prevProfile.enhancementStones ?? 0) + bonusEnhanceStones,
           traitTokens: prevProfile.traitTokens + loot.traitTokens,
           starFragments: prevProfile.starFragments + loot.starFragments,
           elementalStones: {
             ...prevProfile.elementalStones,
             [rElem]: (prevProfile.elementalStones[rElem] ?? 0) + loot.stones,
           },
-          gearInventory: nextGear,
         },
         { wavesCleared: 1 }
       );
@@ -690,7 +683,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         gold: loot.gold,
         traitTokens: loot.traitTokens,
         starFragments: loot.starFragments,
-        droppedGearTemplateId: droppedGearId,
+        droppedGearTemplateId: null,
       });
 
       showToast(
@@ -705,7 +698,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const goldReward = Math.floor((95 + clearedWave * 35) * (isBoss ? 2.5 : 1) * modeInfo.goldMult);
     const gemReward = isBoss ? 35 + modeInfo.gemBonus : clearedWave % 2 === 0 ? 10 : 0;
     const expReward = Math.floor((38 + clearedWave * 14) * (isBoss ? 2 : 1));
-    const dropTplId = rollWaveGearDrop(clearedWave, isBoss, curMode);
+    // Equipment drops EXCLUSIVELY in Infinite Tower ('Endless') — normal waves drop Gold, EXP, Gems, and Enhancement Stones
+    const dropTplId = curMode === 'Endless' ? rollWaveGearDrop(clearedWave, isBoss, 'Endless') : null;
+    const enhanceStonesGained =
+      curMode === 'Dungeon'
+        ? isBoss
+          ? 5
+          : 2
+        : curMode === 'Campaign'
+          ? isBoss
+            ? 3
+            : 1
+          : 0;
 
     const allElems: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
     const bonusStoneElem = allElems[clearedWave % allElems.length];
@@ -735,7 +739,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       ? [
           ...prevProfile.gearInventory,
           {
-            uid: `drop-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            uid: `tower-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             templateId: dropTplId,
             level: 0,
             limitBroken: false,
@@ -751,6 +755,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         gems: prevProfile.gems + gemReward + bonusGems,
         level: nextLevel,
         exp: nextExp,
+        enhancementStones: (prevProfile.enhancementStones ?? 0) + enhanceStonesGained,
         traitTokens: prevProfile.traitTokens + bonusTraitTokens,
         elementalStones:
           bonusStones > 0
@@ -761,6 +766,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             : prevProfile.elementalStones,
         highestWave:
           curMode === 'Endless' ? Math.max(prevProfile.highestWave, clearedWave) : prevProfile.highestWave,
+        towerFloor:
+          curMode === 'Endless'
+            ? Math.max(prevProfile.towerFloor ?? 1, clearedWave + 1)
+            : (prevProfile.towerFloor ?? 1),
         campaignStage:
           curMode === 'Campaign'
             ? Math.max(prevProfile.campaignStage, clearedWave + 1)
@@ -775,12 +784,25 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setProfile(updatedWaveProfile);
     void saveToCloudNow(updatedWaveProfile, true);
 
-    const dropNote = dropTplId ? ` · ดรอป ${GEAR_TEMPLATES[dropTplId]?.nameThai}` : '';
+    if (dropTplId && curMode === 'Endless') {
+      const dropId = fxIdRef.current++;
+      setTowerGearDrop({ id: dropId, templateId: dropTplId, floor: clearedWave });
+      window.setTimeout(() => {
+        setTowerGearDrop((prev) => (prev && prev.id === dropId ? null : prev));
+      }, 3400);
+    }
+
+    const dropNote = dropTplId
+      ? ` · ดรอป [${GEAR_TEMPLATES[dropTplId]?.rarity}] ${GEAR_TEMPLATES[dropTplId]?.nameThai}`
+      : enhanceStonesGained > 0
+        ? ` · +${enhanceStonesGained} หินตีบวก`
+        : '';
     const gemNote = gemReward > 0 ? ` · +${gemReward} เพชร` : '';
     const bossNote = isBoss
       ? ` · +${bonusStones} ${ELEMENT_INFO[bonusStoneElem].stoneNameThai} · +1 หินสุ่มนิสัย`
       : '';
-    showToast(`ผ่านคลื่น ${clearedWave}! +${goldReward.toLocaleString()} ทอง${gemNote}${bossNote}${dropNote}`);
+    const clearLabel = curMode === 'Endless' ? `หอคอยชั้น ${clearedWave}` : `คลื่น ${clearedWave}`;
+    showToast(`ผ่าน${clearLabel}! +${goldReward.toLocaleString()} ทอง${gemNote}${bossNote}${dropNote}`);
 
     const nextWave = clearedWave + 1;
     waveRef.current = nextWave;
@@ -1111,20 +1133,28 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const results: SummonPullResult[] = [];
     let gotSRPlus = false;
 
-    // Exact Drop Rates: UR 1.5%, SSR 13.5%, SR 35.0%, R 50.0%
+    const bannerRates =
+      bannerType === 'limited' ? GACHA_BANNER_RATES.limited : GACHA_BANNER_RATES.standard;
+    const { hero: featuredUrHero, allUrHeroes } = getFeaturedRateUpUrHero(Date.now());
+    const nonFeaturedUrHeroes = allUrHeroes.filter((h) => h.id !== featuredUrHero.id);
+
+    // Exact Dual-Banner Drop Rates:
+    // Normal Banner: R 62%, SR 25%, SSR 10%, UR 3%
+    // Limited UR Rate-Up Banner: R 60%, SR 25%, SSR 11.5%, UR 3.5% (75% Featured UR / 25% other URs)
     const rollRarity = (forceSR: boolean, hitSSRPity: boolean, hitURPity: boolean): RarityType => {
       if (hitURPity) return 'UR';
-      if (hitSSRPity) return Math.random() <= 0.1 ? 'UR' : 'SSR';
+      if (hitSSRPity) return Math.random() <= 0.12 ? 'UR' : 'SSR';
       if (forceSR) {
-        const r = Math.random() * 50;
-        if (r <= 1.5) return 'UR';
-        if (r <= 15.0) return 'SSR';
+        const srPlusTotal = bannerRates.UR + bannerRates.SSR + bannerRates.SR;
+        const r = Math.random() * srPlusTotal;
+        if (r <= bannerRates.UR) return 'UR';
+        if (r <= bannerRates.UR + bannerRates.SSR) return 'SSR';
         return 'SR';
       }
       const r = Math.random() * 100;
-      if (r <= 1.5) return 'UR';
-      if (r <= 15.0) return 'SSR';
-      if (r <= 50.0) return 'SR';
+      if (r <= bannerRates.UR) return 'UR';
+      if (r <= bannerRates.UR + bannerRates.SSR) return 'SSR';
+      if (r <= bannerRates.UR + bannerRates.SSR + bannerRates.SR) return 'SR';
       return 'R';
     };
 
@@ -1148,14 +1178,26 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         gotSRPlus = true;
       }
 
-      let pool =
-        rarity === 'UR' && bannerType === 'limited'
-          ? HERO_LIST.filter((h) => LIMITED_UR_HERO_IDS.includes(h.id))
-          : HERO_LIST.filter((h) => h.rarity === rarity);
-      if (pool.length === 0) {
-        pool = HERO_LIST.filter((h) => h.rarity === 'SR');
+      let picked = HERO_LIST[0];
+      if (rarity === 'UR' && bannerType === 'limited') {
+        // 75% Featured Hourly Rate-Up UR, 25% split evenly among all other UR heroes
+        if (
+          Math.random() < GACHA_BANNER_RATES.limited.featuredUrShare ||
+          nonFeaturedUrHeroes.length === 0
+        ) {
+          picked = featuredUrHero;
+        } else {
+          picked =
+            nonFeaturedUrHeroes[Math.floor(Math.random() * nonFeaturedUrHeroes.length)] ??
+            featuredUrHero;
+        }
+      } else {
+        let pool = HERO_LIST.filter((h) => h.rarity === rarity);
+        if (pool.length === 0) {
+          pool = HERO_LIST.filter((h) => h.rarity === 'SR');
+        }
+        picked = pool[Math.floor(Math.random() * pool.length)] ?? HERO_LIST[0];
       }
-      const picked = pool[Math.floor(Math.random() * pool.length)] ?? HERO_LIST[0];
       const resolvedRarity: RarityType = picked.rarity;
       const existing = nextOwned[picked.id];
       const rInfo = RARITY_INFO[resolvedRarity];
@@ -3135,35 +3177,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     className="ui-card-stagger rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2"
                   >
                     <div className="flex items-center gap-1 text-[10px] text-slate-300">
-                      {raidVictoryLoot.droppedGearTemplateId &&
-                      GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId] ? (
-                        <ItemSheetIcon
-                          slice={GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].iconSlice}
-                          rarity={GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity}
-                          size={18}
-                        />
-                      ) : (
-                        <ChestSheetIcon slice="chest_raid" rarity="SSR" size={18} />
-                      )}
-                      <span className="truncate">หีบอุปกรณ์</span>
+                      <img
+                        src={ITEM_ICON_URLS.enhanceStone}
+                        alt="หินตีบวกพื้นฐาน"
+                        referrerPolicy="no-referrer"
+                        className="pixelated h-4 w-4 object-contain"
+                      />
+                      <span className="truncate">หินตีบวก</span>
                     </div>
-                    {raidVictoryLoot.droppedGearTemplateId &&
-                    GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId] ? (
-                      <div
-                        className={`mt-0.5 truncate text-[11px] font-bold ${
-                          GEAR_RARITY_INFO[
-                            GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity
-                          ].textClass
-                        }`}
-                      >
-                        [{GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].rarity}]{' '}
-                        {GEAR_TEMPLATES[raidVictoryLoot.droppedGearTemplateId].nameThai}
-                      </div>
-                    ) : (
-                      <div className="mt-0.5 truncate text-[10px] font-semibold text-slate-500">
-                        ไม่ดรอป
-                      </div>
-                    )}
+                    <div className="mt-0.5 font-mono text-sm font-bold text-amber-200 tabular-nums">
+                      +{2 + Math.floor(raidVictoryLoot.wave / 5)}
+                    </div>
                   </div>
                 </div>
 
@@ -3262,6 +3286,34 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
           {/* Crisp Top Anime Cut-In Banner */}
           <UltimateVfxOverlay scene={ultScene} />
+
+          {/* Exclusive Infinite Tower Equipment Drop Popup with Pixel Art Icon */}
+          {towerGearDrop && GEAR_TEMPLATES[towerGearDrop.templateId] && (() => {
+            const dropTpl = GEAR_TEMPLATES[towerGearDrop.templateId];
+            const dropRarity = GEAR_RARITY_INFO[dropTpl.rarity];
+            return (
+              <div
+                key={towerGearDrop.id}
+                className={`pointer-events-none absolute right-3 bottom-3 z-40 flex items-center gap-2.5 rounded-xl border-2 bg-[#0F1426]/95 px-3 py-2 shadow-2xl backdrop-blur-xs ${dropRarity.borderClass}`}
+              >
+                <ItemSheetIcon
+                  slice={dropTpl.iconSlice}
+                  iconUrl={dropTpl.iconUrl}
+                  rarity={dropTpl.rarity}
+                  size={44}
+                  alt={dropTpl.nameThai}
+                />
+                <div className="min-w-0">
+                  <div className="font-mono text-[9.5px] font-bold tracking-wider text-purple-300 uppercase">
+                    หอคอยชั้น {towerGearDrop.floor} · ดรอปอุปกรณ์!
+                  </div>
+                  <div className={`truncate font-display text-xs font-bold ${dropRarity.textClass}`}>
+                    [{dropTpl.rarity}] {dropTpl.nameThai}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Toast Notification */}
           {toast && (

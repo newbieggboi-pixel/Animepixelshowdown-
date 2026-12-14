@@ -22,7 +22,8 @@ import {
 import {
   HEROES,
   HERO_LIST,
-  LIMITED_UR_HERO_IDS,
+  GACHA_BANNER_RATES,
+  ITEM_ICON_URLS,
   RARITY_INFO,
   ELEMENT_INFO,
   GEAR_SLOTS,
@@ -45,6 +46,7 @@ import {
   canClaimDailyLogin,
   refreshQuestResets,
   calculateHeroStats,
+  getFeaturedRateUpUrHero,
   getStarUpgradeRequirement,
   getHeroLevelUpGoldCost,
   getBreakthroughRequirement,
@@ -64,7 +66,7 @@ import {
   type TraitRarity,
   type QuestCategory,
 } from '../game/data';
-import { HeroPortraitFrame, RarityBadge } from '../game/pixelSprites';
+import { HeroPortraitFrame, PixelHeroSprite, RarityBadge } from '../game/pixelSprites';
 import { soundFX } from '../game/sound';
 import {
   ChamferButton,
@@ -203,6 +205,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
     heroId: string;
     isDuplicate: boolean;
   } | null>(null);
+  const [bannerNowMs, setBannerNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (activeTab !== 'Summon') return;
+    setBannerNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setBannerNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [activeTab]);
 
   useEffect(() => {
     if (!profile.ownedHeroes[selectedTraitHeroId]) {
@@ -788,8 +800,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                           <div className="flex items-start gap-2">
                                             <ItemSheetIcon
                                               slice={tpl.iconSlice}
+                                              iconUrl={tpl.iconUrl}
                                               rarity={tpl.rarity}
-                                              size={40}
+                                              size={42}
+                                              alt={tpl.nameThai}
                                             />
                                             <div className="min-w-0 flex-1">
                                               <div className="flex items-center justify-between gap-1">
@@ -1022,8 +1036,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                         <div className="mt-2.5 flex h-10 w-10 items-center justify-center">
                                           <ItemSheetIcon
                                             slice={tpl.iconSlice}
+                                            iconUrl={tpl.iconUrl}
                                             rarity={tpl.rarity}
                                             size={40}
+                                            alt={tpl.nameThai}
                                           />
                                         </div>
 
@@ -1366,18 +1382,25 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   id: string;
                   nameThai: string;
                   qty: number;
-                  rarity: 'SR' | 'SSR' | 'UR';
+                  rarity: 'R' | 'SR' | 'SSR' | 'UR';
                   subtitle: string;
-                  element?: ElementType;
-                  currency?: 'gem' | 'gold' | 'shard';
+                  iconUrl: string;
                 }[] = [
+                  {
+                    id: 'mat_enhance',
+                    nameThai: 'หินตีบวกพื้นฐาน',
+                    qty: profile.enhancementStones ?? 0,
+                    rarity: 'R',
+                    subtitle: 'ฟาร์มจากด่านเนื้อเรื่อง',
+                    iconUrl: ITEM_ICON_URLS.enhanceStone,
+                  },
                   {
                     id: 'mat_trait',
                     nameThai: 'หินสุ่มนิสัย',
                     qty: profile.traitTokens,
                     rarity: 'UR',
                     subtitle: 'ใช้สุ่มนิสัยฮีโร่',
-                    currency: 'gem',
+                    iconUrl: ITEM_ICON_URLS.traitToken,
                   },
                   {
                     id: 'mat_star',
@@ -1385,7 +1408,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     qty: profile.starFragments,
                     rarity: 'SSR',
                     subtitle: 'ใช้อัปดาว 1★–6★',
-                    currency: 'shard',
+                    iconUrl: ITEM_ICON_URLS.starFragment,
                   },
                   {
                     id: 'mat_soul',
@@ -1393,7 +1416,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     qty: profile.soulShards,
                     rarity: 'SSR',
                     subtitle: 'ได้จากการย่อยตัวซ้ำ',
-                    currency: 'shard',
+                    iconUrl: ITEM_ICON_URLS.soulShard,
                   },
                   ...ALL_ELEMENTS.map((el) => ({
                     id: `mat_stone_${el}`,
@@ -1401,7 +1424,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     qty: profile.elementalStones[el] ?? 0,
                     rarity: 'SR' as const,
                     subtitle: `ปลดลิมิตธาตุ${ELEMENT_INFO[el].nameThai}`,
-                    element: el,
+                    iconUrl: ITEM_ICON_URLS[el],
                   })),
                 ];
 
@@ -1469,8 +1492,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           <div className="flex min-w-0 flex-1 items-center gap-2">
                             <ItemSheetIcon
                               slice={inspectedTpl.iconSlice}
+                              iconUrl={inspectedTpl.iconUrl}
                               rarity={inspectedTpl.rarity}
-                              size={38}
+                              size={40}
+                              alt={inspectedTpl.nameThai}
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5">
@@ -1572,11 +1597,12 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 x{mat.qty.toLocaleString()}
                               </span>
                               <div className="mt-2.5 flex h-10 w-10 items-center justify-center">
-                                {mat.element ? (
-                                  <GlowingElementOrb element={mat.element} size={34} />
-                                ) : (
-                                  <CurrencyKitIcon kind={mat.currency ?? 'shard'} size={34} />
-                                )}
+                                <ItemSheetIcon
+                                  iconUrl={mat.iconUrl}
+                                  rarity={mat.rarity}
+                                  size={40}
+                                  alt={mat.nameThai}
+                                />
                               </div>
                               <div className={`w-full truncate text-[11px] font-bold ${rInfo.textClass}`}>
                                 {mat.nameThai}
@@ -1593,7 +1619,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                       ? 'traits'
                                       : mat.id === 'mat_star' || mat.id === 'mat_soul'
                                         ? 'stars'
-                                        : 'roster'
+                                        : mat.id === 'mat_enhance'
+                                          ? 'gear'
+                                          : 'roster'
                                   );
                                   onSwitchTab?.('Heroes');
                                 }}
@@ -1612,7 +1640,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           ยังไม่มีอุปกรณ์ในหมวดนี้
                         </div>
                         <p className="mt-0.5 text-[11px] text-slate-400">
-                          ผ่านเวฟหรือปราบบอสเพื่อรับอุปกรณ์ใหม่และเพิ่มพลังรบให้ทีม!
+                          ไต่หอคอยไร้สิ้นสุด (Infinite Tower) เพื่อดรอปอุปกรณ์ N–UR และเพิ่มพลังรบให้ทีม!
                         </p>
                       </div>
                     ) : (
@@ -1669,8 +1697,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               <div className="mt-2.5 flex h-10 w-10 items-center justify-center">
                                 <ItemSheetIcon
                                   slice={tpl.iconSlice}
+                                  iconUrl={tpl.iconUrl}
                                   rarity={tpl.rarity}
                                   size={40}
+                                  alt={tpl.nameThai}
                                 />
                               </div>
 
@@ -1730,154 +1760,301 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 );
               })()}
 
-              {/* ================= SUMMON / GACHA TAB (COMPACT FOR LANDSCAPE) ================= */}
-              {activeTab === 'Summon' && (
+              {/* ================= SUMMON / DUAL GACHA BANNERS (NORMAL + HOURLY UR RATE-UP) ================= */}
+              {activeTab === 'Summon' && (() => {
+                const { hero: featuredUr, remainingSec, allUrHeroes } =
+                  getFeaturedRateUpUrHero(bannerNowMs);
+                const mins = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+                const secs = String(remainingSec % 60).padStart(2, '0');
+                const featuredElem = ELEMENT_INFO[featuredUr.element];
+                const nextUrIdx =
+                  (allUrHeroes.findIndex((h) => h.id === featuredUr.id) + 1) %
+                  Math.max(1, allUrHeroes.length);
+                const nextUrHero = allUrHeroes[nextUrIdx];
+                const stdRates = GACHA_BANNER_RATES.standard;
+                const limRates = GACHA_BANNER_RATES.limited;
+
+                return (
                 <div className="space-y-2.5">
-                  {/* Standard / Limited Banner Selector */}
+                  {/* Dual Banner Tabs: Normal Banner vs Limited Hourly UR Rate-Up */}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setSummonBanner('limited')}
-                      className={`flex items-center justify-between gap-1.5 rounded-lg border-2 px-2.5 py-1.5 text-left transition-all ${
-                        summonBanner === 'limited'
-                          ? 'border-fuchsia-400 bg-gradient-to-r from-[#2D1439] via-[#21183D] to-[#1A1A36] text-white shadow-[0_0_14px_rgba(244,63,94,0.3)]'
-                          : 'border-slate-800 bg-[#12172A] text-slate-400 hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-display text-xs font-bold">
-                          ตู้ลิมิเต็ด: {LIMITED_UR_HERO_IDS.length} ราชันย์ UR
-                        </div>
-                        <div className="truncate text-[10px] text-fuchsia-200/80">
-                          สึคุนะ (NEW) · จินอู · ริมุรุ · โกโจ · คิรัว · ซาซึเกะ
-                        </div>
-                      </div>
-                      <RarityBadge rarity="UR" compact />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setSummonBanner('standard')}
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setSummonBanner('standard');
+                      }}
                       className={`flex items-center justify-between gap-1.5 rounded-lg border-2 px-2.5 py-1.5 text-left transition-all ${
                         summonBanner === 'standard'
-                          ? 'border-amber-400 bg-[#1F2544] text-white shadow-[0_0_12px_rgba(245,158,11,0.26)]'
+                          ? 'border-amber-400 bg-gradient-to-r from-[#222848] to-[#171C36] text-white shadow-[0_0_12px_rgba(245,158,11,0.28)]'
                           : 'border-slate-800 bg-[#12172A] text-slate-400 hover:border-slate-600'
                       }`}
                     >
                       <div className="min-w-0">
                         <div className="truncate font-display text-xs font-bold">
-                          ตู้มาตรฐาน: อัญเชิญรวม {HERO_LIST.length} ฮีโร่
+                          ตู้ปกติ (Normal Banner)
                         </div>
-                        <div className="truncate text-[10px] text-slate-300/80">
-                          รวมทุกแรงก์ R / SR / SSR / UR
+                        <div className="truncate font-mono text-[10px] text-slate-300/85">
+                          R {stdRates.R}% · SR {stdRates.SR}% · SSR {stdRates.SSR}% · UR {stdRates.UR}%
                         </div>
                       </div>
                       <RarityBadge rarity="SSR" compact />
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setSummonBanner('limited');
+                      }}
+                      className={`flex items-center justify-between gap-1.5 rounded-lg border-2 px-2.5 py-1.5 text-left transition-all ${
+                        summonBanner === 'limited'
+                          ? 'border-fuchsia-400 bg-gradient-to-r from-[#341242] via-[#24163F] to-[#1A1A36] text-white shadow-[0_0_16px_rgba(244,63,94,0.34)]'
+                          : 'border-slate-800 bg-[#12172A] text-slate-400 hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-display text-xs font-bold text-fuchsia-100">
+                          ตู้อัปเรท UR ลิมิเต็ด (รีทุก 1 ชม.)
+                        </div>
+                        <div className="flex items-center gap-1 truncate font-mono text-[10px] text-rose-200/90 tabular-nums">
+                          <Clock className="h-3 w-3 shrink-0 text-amber-300" />
+                          <span>เปลี่ยนตัวใน {mins}:{secs}</span>
+                        </div>
+                      </div>
+                      <RarityBadge rarity="UR" compact />
+                    </button>
                   </div>
 
-                  {/* Compact Banner Artwork + Pity */}
-                  <div
-                    className={`relative overflow-hidden rounded-lg border-2 bg-[#0D1020] ${
-                      summonBanner === 'limited' ? 'border-fuchsia-500/60' : 'border-amber-400/50'
-                    }`}
-                  >
-                    <img
-                      src={GACHA_ALTAR_BG}
-                      alt="แท่นอัญเชิญจันทราทมิฬ"
-                      referrerPolicy="no-referrer"
-                      className="pixelated h-28 w-full object-cover opacity-75 sm:h-36"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B0E17] via-[#0B0E17]/65 to-transparent" />
-                    <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-3 p-2.5 sm:p-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <RarityBadge rarity={summonBanner === 'limited' ? 'UR' : 'SSR'} compact />
-                          <span className="font-mono text-[10px] font-bold tracking-wider text-fuchsia-300 uppercase">
-                            {summonBanner === 'limited' ? 'LIMITED RATE-UP' : 'STANDARD'}
-                          </span>
-                        </div>
-                        <h3 className="mt-0.5 truncate font-display text-base font-bold text-white sm:text-lg">
-                          {summonBanner === 'limited'
-                            ? `ตู้ลิมิเต็ด: ${LIMITED_UR_HERO_IDS.length} ราชันย์อัลติเมท (UR)`
-                            : `ตู้มาตรฐาน: รวมพลฮีโร่อนิเมะ ${HERO_LIST.length} ตัว`}
-                        </h3>
-                        <p className="text-[10px] text-slate-300 sm:text-xs">
-                          UR 1.5% · SSR 13.5% · SR 35% · R 50% · การันตี UR ครบ 150
-                        </p>
-                      </div>
+                  {/* Active Banner Showcase */}
+                  {summonBanner === 'limited' ? (
+                    <div className="relative overflow-hidden rounded-xl border-2 border-fuchsia-400/75 bg-[#0D1020]">
+                      <img
+                        src={GACHA_ALTAR_BG}
+                        alt="ตู้อัปเรท UR ลิมิเต็ด"
+                        referrerPolicy="no-referrer"
+                        className="pixelated absolute inset-0 h-full w-full object-cover opacity-55"
+                      />
+                      <div
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          background: `linear-gradient(95deg, rgba(11,14,23,0.92) 0%, rgba(22,12,38,0.78) 48%, ${featuredUr.accentHex}33 100%)`,
+                        }}
+                      />
 
-                      <div className="w-44 space-y-1 sm:w-56">
-                        <div>
-                          <div className="flex justify-between font-mono text-[10px] font-bold text-rose-300 tabular-nums">
-                            <span>UR Pity</span>
-                            <span>
-                              {profile.urPityCount}/{UR_PITY_THRESHOLD}
+                      <div className="relative z-10 grid grid-cols-1 items-center gap-2.5 p-2.5 sm:grid-cols-12 sm:p-3">
+                        {/* Animated Featured UR Hero Sprite Showcase */}
+                        <div className="flex items-center gap-3 sm:col-span-7">
+                          <div
+                            className="relative flex h-24 w-24 shrink-0 items-center justify-center rounded-xl border-2 bg-[#0A0D1A]/85 sm:h-28 sm:w-28"
+                            style={{
+                              borderColor: featuredUr.accentHex,
+                              boxShadow: `0 0 22px ${featuredUr.accentHex}66`,
+                            }}
+                          >
+                            <PixelHeroSprite
+                              heroId={featuredUr.id}
+                              size={88}
+                              facing="right"
+                              animated
+                            />
+                            <span className="pointer-events-none absolute -top-2 left-1/2 -translate-x-1/2 rounded bg-gradient-to-r from-rose-500 via-fuchsia-500 to-amber-400 px-1.5 py-0.5 font-mono text-[9px] font-black text-white shadow whitespace-nowrap">
+                              RATE-UP 75%
                             </span>
                           </div>
-                          <div className="mt-0.5 h-2 overflow-hidden rounded-xs border border-rose-500/50 bg-slate-950/90">
-                            <div
-                              className="h-full bg-gradient-to-r from-rose-500 via-fuchsia-400 to-purple-400"
-                              style={{
-                                width: `${Math.min(
-                                  100,
-                                  (profile.urPityCount / UR_PITY_THRESHOLD) * 100
-                                )}%`,
-                              }}
-                            />
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <RarityBadge rarity="UR" compact />
+                              <GlowingElementOrb element={featuredUr.element} size={16} />
+                              <span className={`font-mono text-[10px] font-bold ${featuredElem.textClass}`}>
+                                ธาตุ{featuredElem.nameThai}
+                              </span>
+                              <span className="inline-flex items-center gap-1 rounded border border-amber-400/60 bg-amber-950/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#FFF2CC] tabular-nums">
+                                <Clock className="h-3 w-3 text-amber-300" />
+                                เปลี่ยนตัวใน {mins}:{secs}
+                              </span>
+                            </div>
+
+                            <h3 className="truncate font-display text-base font-bold text-white drop-shadow sm:text-lg">
+                              {featuredUr.nameThai}
+                            </h3>
+                            <div className="truncate text-[10px] font-semibold text-fuchsia-200">
+                              {featuredUr.titleThai}
+                            </div>
+
+                            {/* Ultimate Skill Preview */}
+                            <div className="rounded-lg border border-fuchsia-400/35 bg-[#0A0E1B]/80 px-2 py-1">
+                              <div className="flex items-center gap-1 text-[10px] font-bold text-amber-300">
+                                <Sparkles className="h-3 w-3 shrink-0" />
+                                <span className="truncate">
+                                  อัลติเมท: {featuredUr.ultimateNameThai}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-slate-300">
+                                {featuredUr.ultimateDescThai}
+                              </p>
+                            </div>
                           </div>
                         </div>
-                        <div>
-                          <div className="flex justify-between font-mono text-[10px] text-amber-200 tabular-nums">
-                            <span>SSR Pity</span>
-                            <span>
-                              {profile.pityCount}/{SSR_PITY_THRESHOLD}
+
+                        {/* Right: Boosted UR Rate Breakdown & Pity Gauges */}
+                        <div className="space-y-1.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B]/80 p-2 sm:col-span-5">
+                          <div className="flex items-center justify-between text-[10px] font-bold">
+                            <span className="text-fuchsia-300">UR 3.5% (อัปเรท 75%)</span>
+                            <span className="text-slate-300">UR อื่น 25%</span>
+                          </div>
+                          <div className="font-mono text-[9.5px] text-slate-300 tabular-nums">
+                            R {limRates.R}% · SR {limRates.SR}% · SSR {limRates.SSR}% · UR {limRates.UR}%
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between font-mono text-[10px] font-bold text-rose-300 tabular-nums">
+                              <span>UR Pity (การันตี UR)</span>
+                              <span>
+                                {profile.urPityCount}/{UR_PITY_THRESHOLD}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-2 overflow-hidden rounded-xs border border-rose-500/50 bg-slate-950/90">
+                              <div
+                                className="h-full bg-gradient-to-r from-rose-500 via-fuchsia-400 to-purple-400"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    (profile.urPityCount / UR_PITY_THRESHOLD) * 100
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="flex justify-between font-mono text-[10px] text-amber-200 tabular-nums">
+                              <span>SSR Pity</span>
+                              <span>
+                                {profile.pityCount}/{SSR_PITY_THRESHOLD}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1.5 overflow-hidden rounded-xs bg-slate-950/90">
+                              <div
+                                className="h-full bg-gradient-to-r from-amber-500 to-yellow-300"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    (profile.pityCount / SSR_PITY_THRESHOLD) * 100
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+
+                          {nextUrHero && (
+                            <div className="truncate border-t border-slate-800 pt-1 text-[9.5px] text-slate-400">
+                              ชั่วโมงถัดไป:{' '}
+                              <strong className="text-fuchsia-200">{nextUrHero.nameThai}</strong>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="relative overflow-hidden rounded-xl border-2 border-amber-400/60 bg-[#0D1020]">
+                      <img
+                        src={GACHA_ALTAR_BG}
+                        alt="ตู้ปกติ"
+                        referrerPolicy="no-referrer"
+                        className="pixelated h-28 w-full object-cover opacity-70 sm:h-32"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0B0E17] via-[#0B0E17]/70 to-transparent" />
+                      <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-end justify-between gap-3 p-2.5 sm:p-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <RarityBadge rarity="SSR" compact />
+                            <span className="font-mono text-[10px] font-bold tracking-wider text-amber-300 uppercase">
+                              NORMAL BANNER · ALL {HERO_LIST.length} HEROES
                             </span>
                           </div>
-                          <div className="mt-0.5 h-1.5 overflow-hidden rounded-xs bg-slate-950/90">
-                            <div
-                              className="h-full bg-gradient-to-r from-amber-500 to-yellow-300"
-                              style={{
-                                width: `${Math.min(
-                                  100,
-                                  (profile.pityCount / SSR_PITY_THRESHOLD) * 100
-                                )}%`,
-                              }}
-                            />
+                          <h3 className="mt-0.5 truncate font-display text-base font-bold text-white sm:text-lg">
+                            ตู้ปกติ: อัญเชิญรวมฮีโร่อนิเมะครบ {HERO_LIST.length} ตัว
+                          </h3>
+                          <p className="font-mono text-[10px] text-slate-200 sm:text-xs">
+                            R {stdRates.R}% · SR {stdRates.SR}% · SSR {stdRates.SSR}% · UR {stdRates.UR}% · การันตี UR ครบ 150
+                          </p>
+                        </div>
+
+                        <div className="w-44 space-y-1 sm:w-56">
+                          <div>
+                            <div className="flex justify-between font-mono text-[10px] font-bold text-rose-300 tabular-nums">
+                              <span>UR Pity</span>
+                              <span>
+                                {profile.urPityCount}/{UR_PITY_THRESHOLD}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-2 overflow-hidden rounded-xs border border-rose-500/50 bg-slate-950/90">
+                              <div
+                                className="h-full bg-gradient-to-r from-rose-500 via-fuchsia-400 to-purple-400"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    (profile.urPityCount / UR_PITY_THRESHOLD) * 100
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between font-mono text-[10px] text-amber-200 tabular-nums">
+                              <span>SSR Pity</span>
+                              <span>
+                                {profile.pityCount}/{SSR_PITY_THRESHOLD}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1.5 overflow-hidden rounded-xs bg-slate-950/90">
+                              <div
+                                className="h-full bg-gradient-to-r from-amber-500 to-yellow-300"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    (profile.pityCount / SSR_PITY_THRESHOLD) * 100
+                                  )}%`,
+                                }}
+                              />
+                            </div>
                           </div>
                         </div>
                       </div>
                     </div>
-                  </div>
+                  )}
 
-                  {/* Featured UR Heroes Strip */}
+                  {/* Rotating UR Pool Strip */}
                   <div className="rounded-lg border border-fuchsia-500/35 bg-[#121327] p-2">
-                    <div className="mb-1.5 flex items-center justify-between">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
                       <span className="truncate font-display text-[11px] font-bold text-fuchsia-200">
-                        ฮีโร่ระดับ UR ประจำตู้ ({LIMITED_UR_HERO_IDS.length} ตัว — อัลติเมท 5.5x AoE)
+                        {summonBanner === 'limited'
+                          ? `ตารางหมุนเวียน UR ทุก 1 ชั่วโมง (${allUrHeroes.length} ตัว — ตัวเด่นโอกาสออก 75% เมื่อได้ UR)`
+                          : `รวมพลฮีโร่ UR ในตู้ปกติ (${allUrHeroes.length} ตัว — อัลติเมท 5.5x AoE)`}
                       </span>
                       <RarityBadge rarity="UR" compact />
                     </div>
                     <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                      {LIMITED_UR_HERO_IDS.map((urId) => {
-                        const urHero = HEROES[urId];
-                        if (!urHero) return null;
-                        const isNewFeatured = urId === 'CurseKingSukuna';
+                      {allUrHeroes.map((urHero) => {
+                        const isFeaturedNow =
+                          summonBanner === 'limited' && urHero.id === featuredUr.id;
                         return (
                           <div
-                            key={urId}
-                            className={`relative flex items-center gap-1.5 rounded border p-1 ${
-                              isNewFeatured
-                                ? 'border-rose-400/80 bg-gradient-to-br from-[#2B1228] to-[#1B1733]'
-                                : 'border-fuchsia-500/40 bg-[#1B1733]'
+                            key={urHero.id}
+                            className={`relative flex items-center gap-1.5 rounded border p-1 transition-all ${
+                              isFeaturedNow
+                                ? 'border-amber-300 bg-gradient-to-br from-[#3B1339] to-[#1D163A] shadow-[0_0_12px_rgba(244,63,94,0.4)]'
+                                : 'border-fuchsia-500/35 bg-[#1B1733] opacity-85'
                             }`}
                           >
-                            {isNewFeatured && (
-                              <span className="pointer-events-none absolute -top-1.5 -left-1 z-20 rounded-xs bg-gradient-to-r from-rose-500 to-orange-500 px-1 py-[1px] font-mono text-[8px] font-black text-white">
-                                NEW
+                            {isFeaturedNow && (
+                              <span className="pointer-events-none absolute -top-1.5 -left-1 z-20 rounded-xs bg-gradient-to-r from-rose-500 to-amber-500 px-1 py-[1px] font-mono text-[8px] font-black text-white">
+                                UP 75%
                               </span>
                             )}
-                            <HeroPortraitFrame heroId={urId} size={32} showRarityTag={false} />
+                            <HeroPortraitFrame heroId={urHero.id} size={32} showRarityTag={false} />
                             <div className="min-w-0">
                               <div className="truncate font-display text-[10px] font-bold text-fuchsia-100">
                                 {urHero.nameThai}
@@ -2011,7 +2188,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     </div>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* ================= MODES & ELEMENTAL RAIDS TAB (ILLUSTRATED SHOWCASE) ================= */}
               {activeTab === 'Modes' && (

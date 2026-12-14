@@ -605,7 +605,12 @@ export const ItemKitIcon: React.FC<{
 ItemKitIcon.displayName = 'ItemKitIcon';
 
 // ==================== 8B. FANTASY RPG ITEM ICON COLLECTION SLICER (WEAPONS / ARMOR / RELICS / CHESTS / TICKET) ====================
-const RARITY_FRAME_STYLE: Record<'R' | 'SR' | 'SSR' | 'UR', { border: string; glow: string; bg: string }> = {
+const RARITY_FRAME_STYLE: Record<'N' | 'R' | 'SR' | 'SSR' | 'UR', { border: string; glow: string; bg: string }> = {
+  N: {
+    border: '#94A3B8',
+    glow: 'rgba(148, 163, 184, 0.28)',
+    bg: 'radial-gradient(circle at 50% 35%, rgba(148,163,184,0.18), rgba(11,14,23,0.94))',
+  },
   R: {
     border: '#38BDF8',
     glow: 'rgba(56, 189, 248, 0.35)',
@@ -629,19 +634,21 @@ const RARITY_FRAME_STYLE: Record<'R' | 'SR' | 'SSR' | 'UR', { border: string; gl
 };
 
 export const ItemSheetIcon: React.FC<{
-  slice: ItemSheetSliceKey;
-  rarity?: 'R' | 'SR' | 'SSR' | 'UR';
+  slice?: ItemSheetSliceKey;
+  iconUrl?: string;
+  rarity?: 'N' | 'R' | 'SR' | 'SSR' | 'UR';
   size?: number;
   className?: string;
   alt?: string;
   transparentOuter?: boolean;
-}> = memo(({ slice, rarity = 'R', size = 48, className = '', alt, transparentOuter = false }) => {
+}> = memo(({ slice = 'r_wpn_0', iconUrl, rarity = 'R', size = 48, className = '', alt, transparentOuter = false }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { image, loaded, version } = useItemSheetTexture();
   const rect = ITEM_SHEET_SLICES[slice];
   const frameStyle = RARITY_FRAME_STYLE[rarity];
 
   useEffect(() => {
+    if (iconUrl) return;
     const canvas = canvasRef.current;
     if (!canvas || !image || !loaded) return;
     const ctx = canvas.getContext('2d');
@@ -671,7 +678,7 @@ export const ItemSheetIcon: React.FC<{
       const dh = rect.h * scale;
       ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
     }
-  }, [image, loaded, version, slice, rect.x, rect.y, rect.w, rect.h, size]);
+  }, [iconUrl, image, loaded, version, slice, rect.x, rect.y, rect.w, rect.h, size]);
 
   if (transparentOuter) {
     return (
@@ -680,7 +687,17 @@ export const ItemSheetIcon: React.FC<{
         style={{ width: size, height: size }}
         aria-label={alt}
       >
-        <canvas ref={canvasRef} style={{ width: size, height: size }} className="block" />
+        {iconUrl ? (
+          <img
+            src={iconUrl}
+            alt={alt ?? ''}
+            referrerPolicy="no-referrer"
+            style={{ width: size, height: size, imageRendering: 'pixelated' }}
+            className="pixelated block object-contain select-none"
+          />
+        ) : (
+          <canvas ref={canvasRef} style={{ width: size, height: size }} className="block" />
+        )}
       </span>
     );
   }
@@ -697,11 +714,21 @@ export const ItemSheetIcon: React.FC<{
       }}
       aria-label={alt}
     >
-      <canvas
-        ref={canvasRef}
-        style={{ width: size - 8, height: size - 8 }}
-        className="block rounded-lg"
-      />
+      {iconUrl ? (
+        <img
+          src={iconUrl}
+          alt={alt ?? ''}
+          referrerPolicy="no-referrer"
+          style={{ width: Math.max(12, size - 8), height: Math.max(12, size - 8), imageRendering: 'pixelated' }}
+          className="pixelated block rounded-lg object-contain select-none"
+        />
+      ) : (
+        <canvas
+          ref={canvasRef}
+          style={{ width: size - 8, height: size - 8 }}
+          className="block rounded-lg"
+        />
+      )}
     </span>
   );
 });

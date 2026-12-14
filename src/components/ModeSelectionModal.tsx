@@ -126,7 +126,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                       โหมดเนื้อเรื่อง
                     </h4>
                     <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
-                      บุกวิหารลอยฟ้า ศัตรูสมดุลพร้อมโบนัสเพชรทุกคลื่นบอส
+                      บุกวิหารลอยฟ้า ฟาร์มทอง EXP เพชร และหินตีบวก (ไม่ดรอปอุปกรณ์)
                     </p>
                   </div>
 
@@ -135,10 +135,16 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                       <CurrencyKitIcon kind="gem" size={13} /> เพชร
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-[#E6C786]">
-                      <CurrencyKitIcon kind="gold" size={13} /> x1.15
+                      <CurrencyKitIcon kind="gold" size={13} /> x1.2
                     </span>
                     <span className="inline-flex items-center gap-0.5 text-amber-200">
-                      <ItemKitIcon kind="chest" size={13} /> 40%
+                      <img
+                        src="/assets/items/item_enhance_stone.png"
+                        alt="หินตีบวก"
+                        referrerPolicy="no-referrer"
+                        className="pixelated h-3.5 w-3.5 object-contain"
+                      />
+                      หินตีบวก
                     </span>
                   </div>
 
@@ -186,7 +192,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                       บอสเรดธาตุ
                     </h4>
                     <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-200">
-                      ท้าทายมหาบอส 5 ธาตุ ยิ่งเวฟสูงรางวัลหินธาตุและ Relic ยิ่งพุ่งสูง
+                      ท้าทายมหาบอส 5 ธาตุ ยิ่งเวฟสูงรางวัลหินธาตุ เศษดาว และหินนิสัยยิ่งพุ่งสูง
                     </p>
                   </div>
 
@@ -197,8 +203,8 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                     <span className="inline-flex items-center gap-0.5 text-purple-200">
                       <CurrencyKitIcon kind="shard" size={13} /> เศษดาว
                     </span>
-                    <span className="inline-flex items-center gap-0.5 text-[#FFF2CC]">
-                      <ItemKitIcon kind="chest" size={13} /> Relic
+                    <span className="inline-flex items-center gap-0.5 text-sky-200">
+                      <CurrencyKitIcon kind="gem" size={13} /> เพชร
                     </span>
                   </div>
 
@@ -229,15 +235,19 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                 <ModeKitArtwork card="void" />
                 <StarFlare size={12} className="absolute top-2 right-2 z-10" delayMs={450} />
 
-                {/* Top Highest Wave Record */}
+                {/* Top Highest Tower Floor Record */}
                 <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
                   <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-purple-200 drop-shadow tabular-nums">
                     <Zap className="h-3 w-3 text-purple-300" />
-                    สูงสุด W.{profile.highestWave}
+                    ชั้นสูงสุด F.{profile.towerFloor}
                   </span>
-                  {currentMode === 'Endless' && (
+                  {currentMode === 'Endless' ? (
                     <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
                       กำลังเล่น
+                    </span>
+                  ) : (
+                    <span className="rounded bg-fuchsia-500/30 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200">
+                      ดรอปอุปกรณ์เท่านั้น!
                     </span>
                   )}
                 </div>
@@ -246,30 +256,36 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                 <div className="relative z-10 mt-2 space-y-1.5">
                   <div>
                     <div className="font-mono text-[9px] font-bold tracking-wider text-purple-300">
-                      ENDLESS TOWER
+                      INFINITE TOWER · EXCLUSIVE GEAR
                     </div>
                     <h4 className="truncate font-display text-sm font-bold text-white drop-shadow sm:text-base">
-                      หอคอยไร้ที่สิ้นสุด
+                      หอคอยไร้สิ้นสุด
                     </h4>
                     <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
-                      ไต่หอคอยไร้ขีดจำกัดพร้อมบอสทุก 5 คลื่น ฟาร์มเพชรและ EXP ต่อเนื่อง
+                      F.1-15: N/R · F.16-35: R/SR · F.36-60: SR/SSR · F.61+: SSR/UR!
                     </p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 border-t border-[#E6C786]/20 pt-1.5 text-[10px] font-semibold text-slate-200">
+                    <span className="inline-flex items-center gap-0.5 text-fuchsia-200">
+                      <img
+                        src="/assets/items/wpn_shadow_monarch.png"
+                        alt="อุปกรณ์ N-UR"
+                        referrerPolicy="no-referrer"
+                        className="pixelated h-3.5 w-3.5 object-contain"
+                      />
+                      อุปกรณ์ N–UR
+                    </span>
                     <span className="inline-flex items-center gap-0.5 text-sky-200">
                       <CurrencyKitIcon kind="gem" size={13} /> เพชร
                     </span>
-                    <span className="inline-flex items-center gap-0.5 text-[#E6C786]">
-                      <CurrencyKitIcon kind="gold" size={13} /> EXP
-                    </span>
                     <span className="inline-flex items-center gap-0.5 text-purple-300">
-                      <ShieldAlert className="h-3 w-3" /> บอส/5W
+                      <ShieldAlert className="h-3 w-3" /> บอส/5F
                     </span>
                   </div>
 
                   <div className="flex items-center justify-between rounded-md border border-purple-400/50 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="truncate">เข้าสู่หอคอย</span>
+                    <span className="truncate">ไต่หอคอยฟาร์มอุปกรณ์</span>
                     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-purple-300" />
                   </div>
                 </div>
@@ -437,9 +453,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                       <span className={`truncate ${eInfo.textClass}`}>หิน +{loot.stones}</span>
                       <span className="truncate text-purple-300">เพชร +{loot.gems}</span>
                       <span className="truncate text-sky-300">นิสัย +{loot.traitTokens}</span>
-                      <span className="truncate text-fuchsia-300">
-                        Relic {Math.round(loot.relicDropChance * 100)}%
-                      </span>
+                      <span className="truncate text-amber-300">เศษดาว +{loot.starFragments}</span>
                     </div>
                   </div>
 

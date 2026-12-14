@@ -19,7 +19,7 @@ export const ROBLOX_MASTER_SHEET_ASSET_ID = 'rbxassetid://76534252804516';
 export const REF_SHEET_WIDTH = 768;
 export const REF_SHEET_HEIGHT = 1024;
 export const MASTER_HERO_ROWS = 15;
-export const TOTAL_HERO_ROWS = 16;
+export const TOTAL_HERO_ROWS = 31;
 
 export type StandaloneAnimState = 'idle' | 'run' | 'attack' | 'skill' | 'hit';
 
@@ -41,24 +41,51 @@ export interface StandaloneHeroSheetConfig {
   animations: Record<StandaloneAnimState, StandaloneAnimSpec>;
 }
 
-// Standalone per-hero multi-row transparent pixel art sprite sheets (5 standard rows: Idle, Run, Attack, Skill/Ult, Hit/Death)
-export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> = {
-  15: {
-    heroId: 'CurseKingSukuna',
-    spriteRow: 15,
-    imageUrl: '/assets/aistudio/sukuna_pixel_spritesheet.png',
+const STANDARD_4X5_ANIMS: Record<StandaloneAnimState, StandaloneAnimSpec> = {
+  idle: { row: 0, frames: 4, fps: 6, bodyAnchor: 0.5 },
+  run: { row: 1, frames: 4, fps: 10, bodyAnchor: 0.5 },
+  attack: { row: 2, frames: 4, fps: 10, bodyAnchor: 0.38 },
+  skill: { row: 3, frames: 4, fps: 8, bodyAnchor: 0.38 },
+  hit: { row: 4, frames: 4, fps: 7, bodyAnchor: 0.5 },
+};
+
+function makeStandaloneHeroSheet(
+  spriteRow: number,
+  heroId: string,
+  imageUrl = `/assets/heroes/${heroId}.png`
+): StandaloneHeroSheetConfig {
+  return {
+    heroId,
+    spriteRow,
+    imageUrl,
     frameWidth: 128,
     frameHeight: 128,
     cols: 4,
     rows: 5,
-    animations: {
-      idle: { row: 0, frames: 4, fps: 6, bodyAnchor: 0.5 },
-      run: { row: 1, frames: 4, fps: 10, bodyAnchor: 0.5 },
-      attack: { row: 2, frames: 4, fps: 10, bodyAnchor: 0.38 },
-      skill: { row: 3, frames: 4, fps: 8, bodyAnchor: 0.38 },
-      hit: { row: 4, frames: 4, fps: 7, bodyAnchor: 0.5 },
-    },
-  },
+    animations: STANDARD_4X5_ANIMS,
+  };
+}
+
+// Standalone per-hero multi-row transparent pixel art sprite sheets (5 standard rows: Idle, Run, Attack, Skill/Ult, Hit/Death)
+export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> = {
+  15: makeStandaloneHeroSheet(15, 'CurseKingSukuna', '/assets/aistudio/sukuna_pixel_spritesheet.png'),
+  // 10 New R-Rarity Anime Heroes (Rows 16..25)
+  16: makeStandaloneHeroSheet(16, 'IgnisStriker'),
+  17: makeStandaloneHeroSheet(17, 'AquaArcher'),
+  18: makeStandaloneHeroSheet(18, 'GaleShinobi'),
+  19: makeStandaloneHeroSheet(19, 'DawnSquire'),
+  20: makeStandaloneHeroSheet(20, 'DuskAcolyte'),
+  21: makeStandaloneHeroSheet(21, 'EmberRonin'),
+  22: makeStandaloneHeroSheet(22, 'FrostApprentice'),
+  23: makeStandaloneHeroSheet(23, 'ZephyrScout'),
+  24: makeStandaloneHeroSheet(24, 'SolarCleric'),
+  25: makeStandaloneHeroSheet(25, 'NightRogue'),
+  // 5 New SR-Rarity Anime Heroes (Rows 26..30)
+  26: makeStandaloneHeroSheet(26, 'CrimsonBlader'),
+  27: makeStandaloneHeroSheet(27, 'TidalSorceress'),
+  28: makeStandaloneHeroSheet(28, 'TempestSamurai'),
+  29: makeStandaloneHeroSheet(29, 'RadiantValkyrie'),
+  30: makeStandaloneHeroSheet(30, 'EclipseReaper'),
 };
 
 export interface SpriteGridConfig {

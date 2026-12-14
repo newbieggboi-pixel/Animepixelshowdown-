@@ -27,8 +27,9 @@ export type UltimateVfxType =
 import type { ItemSheetSliceKey } from './itemSheetTexture';
 
 export type GearSlot = 'Weapon' | 'Armor' | 'Relic';
-export type GearRarity = 'R' | 'SR' | 'SSR' | 'UR';
+export type GearRarity = 'N' | 'R' | 'SR' | 'SSR' | 'UR';
 export type GearSetId =
+  | 'NoviceTraveler'
   | 'VanguardIron'
   | 'ArcaneMystic'
   | 'SunfirePaladin'
@@ -112,6 +113,7 @@ export interface GearTemplate {
   rarity: GearRarity;
   setId: GearSetId;
   iconSlice: ItemSheetSliceKey;
+  iconUrl: string;
   baseHP: number;
   hpPct: number;
   baseATK: number;
@@ -122,6 +124,19 @@ export interface GearTemplate {
   energyGainPct: number;
   spdPct: number;
 }
+
+export const ITEM_ICON_URLS = {
+  hpPotion: '/assets/items/item_hp_potion.png',
+  enhanceStone: '/assets/items/item_enhance_stone.png',
+  traitToken: '/assets/items/item_trait_token.png',
+  starFragment: '/assets/items/item_star_fragment.png',
+  soulShard: '/assets/items/item_soul_shard.png',
+  Fire: '/assets/items/stone_fire.png',
+  Water: '/assets/items/stone_water.png',
+  Wind: '/assets/items/stone_wind.png',
+  Light: '/assets/items/stone_light.png',
+  Dark: '/assets/items/stone_dark.png',
+} as const;
 
 export interface GearInstance {
   uid: string;
@@ -198,7 +213,9 @@ export interface PlayerProfile {
   urPityCount: number; // 150-pull hard UR pity
   totalPulls: number;
   highestWave: number;
+  towerFloor: number; // Infinite Tower (หอคอยไร้สิ้นสุด) current/highest floor
   campaignStage: number;
+  enhancementStones: number; // หินตีบวกพื้นฐาน
   traitTokens: number; // หินสุ่มนิสัย
   soulShards: number; // เศษวิญญาณ
   starFragments: number; // เศษดาว
@@ -237,6 +254,22 @@ export const LIMITED_UR_HERO_IDS: string[] = [
   'ShadowAvenger',
 ];
 
+export const GACHA_BANNER_RATES = {
+  standard: {
+    R: 62,
+    SR: 25,
+    SSR: 10,
+    UR: 3,
+  },
+  limited: {
+    R: 60,
+    SR: 25,
+    SSR: 11.5,
+    UR: 3.5,
+    featuredUrShare: 0.75, // 75% chance for Featured Rate-Up UR when pulling UR
+  },
+} as const;
+
 export const RARITY_INFO: Record<
   RarityType,
   {
@@ -267,7 +300,7 @@ export const RARITY_INFO: Record<
     textClass: 'text-slate-300',
     baseStars: 1,
     levelGrowth: 0.07,
-    gachaRate: 50,
+    gachaRate: 62,
     skillMultiplier: 1.6,
     defIgnore: 0,
     readyLabelThai: 'สกิลพร้อม',
@@ -285,7 +318,7 @@ export const RARITY_INFO: Record<
     textClass: 'text-emerald-300',
     baseStars: 1,
     levelGrowth: 0.085,
-    gachaRate: 35,
+    gachaRate: 25,
     skillMultiplier: 2.1,
     defIgnore: 0,
     readyLabelThai: 'สกิลพร้อม',
@@ -303,7 +336,7 @@ export const RARITY_INFO: Record<
     textClass: 'text-amber-300',
     baseStars: 1,
     levelGrowth: 0.105,
-    gachaRate: 13.5,
+    gachaRate: 10,
     skillMultiplier: 2.8,
     defIgnore: 0,
     readyLabelThai: 'สกิลพร้อม',
@@ -321,7 +354,7 @@ export const RARITY_INFO: Record<
     textClass: 'text-fuchsia-300',
     baseStars: 1,
     levelGrowth: 0.14,
-    gachaRate: 1.5,
+    gachaRate: 3,
     skillMultiplier: 5.5,
     defIgnore: 0.25,
     readyLabelThai: 'อัลติเมทพร้อม',
@@ -796,23 +829,9 @@ export function getRaidBossWaveLoot(element: ElementType, wave: number): RaidBos
   };
 }
 
-export function rollRaidBossRelicDrop(wave: number): string | null {
-  const W = Math.max(1, Math.floor(wave));
-  const chance = Math.min(0.85, 0.15 + W * 0.03);
-  if (Math.random() > chance) return null;
-
-  // Higher waves bias toward UR & SSR Relics / Weapons / Armor
-  const urChance = Math.min(0.55, 0.14 + W * 0.018);
-  const ssrChance = Math.min(0.45, 0.28 + W * 0.012);
-  const rRoll = Math.random();
-  const targetRarity: GearRarity =
-    rRoll <= urChance ? 'UR' : rRoll <= urChance + ssrChance ? 'SSR' : 'SR';
-  const relicPriority = Object.values(GEAR_TEMPLATES).filter(
-    (g) => g.rarity === targetRarity && (g.slot === 'Relic' || g.slot === 'Weapon')
-  );
-  const fallbackPool = Object.values(GEAR_TEMPLATES).filter((g) => g.rarity === targetRarity);
-  const pool = relicPriority.length > 0 ? relicPriority : fallbackPool;
-  return pool[Math.floor(Math.random() * pool.length)]?.templateId ?? 'rel_sunfire_paladin';
+export function rollRaidBossRelicDrop(_wave: number): string | null {
+  // Equipment drops are exclusive to Infinite Tower (หอคอยไร้สิ้นสุด)
+  return null;
 }
 
 export const RAID_WAVE_TIERS: number[] = [1, 5, 10, 20, 50];
@@ -904,6 +923,7 @@ export const LIMIT_BREAK_DUPLICATES: Record<GearRarity, number> = {
   SSR: 2,
   SR: 3,
   R: 5,
+  N: 5,
 };
 
 export const GEAR_RARITY_INFO: Record<
@@ -917,6 +937,14 @@ export const GEAR_RARITY_INFO: Record<
     chestSlice: 'chest_r' | 'chest_sr' | 'chest_ssr' | 'chest_ur';
   }
 > = {
+  N: {
+    nameThai: 'N (Normal)',
+    colorHex: '#94A3B8',
+    textClass: 'text-slate-300',
+    borderClass: 'border-slate-500/60',
+    baseGemCost: 15,
+    chestSlice: 'chest_r',
+  },
   R: {
     nameThai: 'R (Blue)',
     colorHex: '#38BDF8',
@@ -952,6 +980,21 @@ export const GEAR_RARITY_INFO: Record<
 };
 
 export const GEAR_SETS: Record<GearSetId, GearSetDefinition> = {
+  NoviceTraveler: {
+    id: 'NoviceTraveler',
+    nameThai: 'เซ็ทนักผจญภัยฝึกหัด',
+    rarity: 'N',
+    accentHex: '#94A3B8',
+    hpPct: 0.08,
+    atkPct: 0.06,
+    defPct: 0.06,
+    critRateAdd: 0,
+    critDmgAdd: 0,
+    energyGainPct: 0,
+    bonusDescThai: '+8% HP · +6% ATK · +6% DEF',
+    passiveNameThai: 'ก้าวแรกแห่งผู้กล้า',
+    passiveDescThai: 'เพิ่มค่าสถานะพื้นฐานอย่างสมดุล เหมาะสำหรับไต่หอคอยชั้นเริ่มต้น',
+  },
   VanguardIron: {
     id: 'VanguardIron',
     nameThai: 'เซ็ทอัศวินเริ่มต้น',
@@ -1037,30 +1080,30 @@ export const GAME_MODES: Record<
 > = {
   Endless: {
     id: 'Endless',
-    nameThai: 'ไต่คลื่นไร้สิ้นสุด (INF)',
-    subtitleThai: 'ท้าทายฝูงอสูรไร้ขีดจำกัดพร้อมบอสทุก 5 คลื่น เพื่อสร้างสถิติคลื่นสูงสุด',
+    nameThai: 'หอคอยไร้สิ้นสุด (Infinite Tower)',
+    subtitleThai: 'โหมดเดียวที่ดรอปอุปกรณ์ N–UR ยิ่งชั้นสูงยิ่งมีโอกาสดรอป SSR และ UR!',
     enemyScale: 1.0,
     goldMult: 1.0,
-    gemBonus: 10,
-    dropRate: 0.35,
+    gemBonus: 12,
+    dropRate: 1.0,
   },
   Campaign: {
     id: 'Campaign',
     nameThai: 'ด่านเนื้อเรื่อง',
-    subtitleThai: 'บุกตะลุยปราสาทจันทราทมิฬ ศัตรูสมดุล พร้อมโบนัสเพชรพิเศษทุกคลื่นบอส',
+    subtitleThai: 'บุกตะลุยปราสาทจันทราทมิฬ ฟาร์มทอง EXP เพชร และหินตีบวกพื้นฐาน',
     enemyScale: 0.92,
-    goldMult: 1.15,
+    goldMult: 1.2,
     gemBonus: 18,
-    dropRate: 0.4,
+    dropRate: 0,
   },
   Dungeon: {
     id: 'Dungeon',
     nameThai: 'ดันเจี้ยนฟาร์มทรัพยากร',
-    subtitleThai: 'ศัตรูแข็งแกร่งกว่าเดิม แต่ได้รับทอง x2.4 และโอกาสดรอปอุปกรณ์หายากสูงสุด',
+    subtitleThai: 'ศัตรูแข็งแกร่งกว่าเดิม แต่ได้รับทอง x2.4 และหินตีบวกจำนวนมาก',
     enemyScale: 1.12,
     goldMult: 2.4,
     gemBonus: 5,
-    dropRate: 0.68,
+    dropRate: 0,
   },
 };
 
@@ -1509,9 +1552,391 @@ export const HEROES: Record<string, HeroDefinition> = {
     accentHex: '#E11D48',
     secondaryHex: '#FB923C',
   },
+
+  // ==================== 10 NEW R-RARITY ANIME HEROES (Rows 16..25) ====================
+  IgnisStriker: {
+    id: 'IgnisStriker',
+    spriteRow: 16,
+    nameThai: 'นักสู้เพลิงฝึกหัด',
+    titleThai: 'กำปั้นอัคคีแห่งสำนักเปลวไฟ',
+    rarity: 'R',
+    element: 'Fire',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    baseHP: 640,
+    baseATK: 58,
+    baseDEF: 22,
+    baseSPD: 112,
+    critRate: 0.15,
+    critDamage: 1.55,
+    ultimateNameThai: 'หมัดเพลิงพิฆาต',
+    ultimateDescThai: 'รวบรวมเปลวไฟไว้ที่หมัดแล้วพุ่งต่อยเป้าหมายเดี่ยวอย่างรุนแรง 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'FireDragonWave',
+    accentHex: '#EF4444',
+    secondaryHex: '#FB923C',
+  },
+  AquaArcher: {
+    id: 'AquaArcher',
+    spriteRow: 17,
+    nameThai: 'พลธนูวารี',
+    titleThai: 'ลูกศรเกลียวคลื่นแม่นยำดุจสายน้ำ',
+    rarity: 'R',
+    element: 'Water',
+    attackType: 'Ranged',
+    projectileStyle: 'Arrow',
+    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    baseHP: 580,
+    baseATK: 61,
+    baseDEF: 18,
+    baseSPD: 116,
+    critRate: 0.17,
+    critDamage: 1.58,
+    ultimateNameThai: 'ศรคลื่นวารีทะลวง',
+    ultimateDescThai: 'น้าวคันธนูน้ำแข็งยิงลูกศรพลังน้ำใส่เป้าหมายเดี่ยว 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'MegiddoWaterBeam',
+    accentHex: '#38BDF8',
+    secondaryHex: '#BAE6FD',
+  },
+  GaleShinobi: {
+    id: 'GaleShinobi',
+    spriteRow: 18,
+    nameThai: 'นินจาสายลม',
+    titleThai: 'เงาคุไนวายุแห่งหมู่บ้านลับแล',
+    rarity: 'R',
+    element: 'Wind',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    baseHP: 610,
+    baseATK: 60,
+    baseDEF: 19,
+    baseSPD: 124,
+    critRate: 0.18,
+    critDamage: 1.58,
+    ultimateNameThai: 'พายุคุไนตัดลม',
+    ultimateDescThai: 'พุ่งฟันด้วยคุไนสายลมความเร็วสูงใส่เป้าหมายเดี่ยว 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'EmeraldDragonTornado',
+    accentHex: '#34D399',
+    secondaryHex: '#A7F3D0',
+  },
+  DawnSquire: {
+    id: 'DawnSquire',
+    spriteRow: 19,
+    nameThai: 'อัศวินแสงรุ่งอรุณ',
+    titleThai: 'ผู้พิทักษ์โล่เงินแห่งวิหารศักดิ์สิทธิ์',
+    rarity: 'R',
+    element: 'Light',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · แนวหน้า 1.6x',
+    baseHP: 740,
+    baseATK: 50,
+    baseDEF: 32,
+    baseSPD: 102,
+    critRate: 0.12,
+    critDamage: 1.5,
+    ultimateNameThai: 'ดาบแสงรุ่งอรุณ',
+    ultimateDescThai: 'ฟาดดาบอาบแสงสว่างใส่ศัตรูแนวหน้า 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'GoldenKamehamehaBeam',
+    accentHex: '#FACC15',
+    secondaryHex: '#FEF08A',
+  },
+  DuskAcolyte: {
+    id: 'DuskAcolyte',
+    spriteRow: 20,
+    nameThai: 'จอมเวทเงาฝึกหัด',
+    titleThai: 'ผู้ศึกษาคาถารัตติกาลต้องห้าม',
+    rarity: 'R',
+    element: 'Dark',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    baseHP: 560,
+    baseATK: 64,
+    baseDEF: 17,
+    baseSPD: 110,
+    critRate: 0.16,
+    critDamage: 1.6,
+    ultimateNameThai: 'ลูกแก้วเงาสลายวิญญาณ',
+    ultimateDescThai: 'ยิงบอลเวทมนตร์สีม่วงมืดระเบิดใส่ศัตรูเป้าหมาย 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'HollowPurpleSphere',
+    accentHex: '#A855F7',
+    secondaryHex: '#D8B4FE',
+  },
+  EmberRonin: {
+    id: 'EmberRonin',
+    spriteRow: 21,
+    nameThai: 'นักดาบภูเขาไฟ',
+    titleThai: 'โรนินคาตานะถ่านเพลิงพเนจร',
+    rarity: 'R',
+    element: 'Fire',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    baseHP: 630,
+    baseATK: 62,
+    baseDEF: 21,
+    baseSPD: 115,
+    critRate: 0.17,
+    critDamage: 1.6,
+    ultimateNameThai: 'ดาบสะเก็ดอัคคี',
+    ultimateDescThai: 'ชักคาตานะเพลิงฟันเฉือนเป้าหมายเดี่ยวอย่างเฉียบคม 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'RengokuFlameDragon',
+    accentHex: '#F97316',
+    secondaryHex: '#FDBA74',
+  },
+  FrostApprentice: {
+    id: 'FrostApprentice',
+    spriteRow: 22,
+    nameThai: 'จอมเวทน้ำแข็ง',
+    titleThai: 'ผู้ร่ายเกล็ดหิมะเยือกแข็ง',
+    rarity: 'R',
+    element: 'Water',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    baseHP: 590,
+    baseATK: 60,
+    baseDEF: 20,
+    baseSPD: 108,
+    critRate: 0.15,
+    critDamage: 1.56,
+    ultimateNameThai: 'หอกผลึกเหมันต์',
+    ultimateDescThai: 'เรียกหอกน้ำแข็งพุ่งเสียบเป้าหมายเดี่ยวอย่างเยือกเย็น 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'MegiddoWaterBeam',
+    accentHex: '#0EA5E9',
+    secondaryHex: '#E0F2FE',
+  },
+  ZephyrScout: {
+    id: 'ZephyrScout',
+    spriteRow: 23,
+    nameThai: 'นักล่าพายุ',
+    titleThai: 'หน่วยลาดตระเวนเคียวลมเหนือเมฆ',
+    rarity: 'R',
+    element: 'Wind',
+    attackType: 'Ranged',
+    projectileStyle: 'WindBlade',
+    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    baseHP: 595,
+    baseATK: 59,
+    baseDEF: 19,
+    baseSPD: 122,
+    critRate: 0.17,
+    critDamage: 1.58,
+    ultimateNameThai: 'คมมีดลมสลาตัน',
+    ultimateDescThai: 'เหวี่ยงคมลมมรกตตัดผ่านศัตรูเป้าหมายเดี่ยว 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'EmeraldSmashBurst',
+    accentHex: '#10B981',
+    secondaryHex: '#6EE7B7',
+  },
+  SolarCleric: {
+    id: 'SolarCleric',
+    spriteRow: 24,
+    nameThai: 'นักบวชสุริยัน',
+    titleThai: 'ผู้สวดภาวนาแห่งแสงฟื้นฟู',
+    rarity: 'R',
+    element: 'Light',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ยิงไกล · ฟื้นฟูทีม 1.6x',
+    baseHP: 650,
+    baseATK: 54,
+    baseDEF: 24,
+    baseSPD: 106,
+    critRate: 0.13,
+    critDamage: 1.52,
+    ultimateNameThai: 'พรแสงสุริยัน',
+    ultimateDescThai: 'ยิงลำแสงศักดิ์สิทธิ์ 160% ATK พร้อมฟื้นฟูพลังชีวิตให้เพื่อนร่วมทีม',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'TeamHealAndStrike',
+    ultimateVfx: 'GoldenKamehamehaBeam',
+    accentHex: '#FDE047',
+    secondaryHex: '#FEF9C3',
+  },
+  NightRogue: {
+    id: 'NightRogue',
+    spriteRow: 25,
+    nameThai: 'มือสังหารรัตติกาล',
+    titleThai: 'มีดคู่เงาไร้เสียงในคืนเดือนมืด',
+    rarity: 'R',
+    element: 'Dark',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · คริติคอลสูง 1.6x',
+    baseHP: 575,
+    baseATK: 64,
+    baseDEF: 18,
+    baseSPD: 126,
+    critRate: 0.21,
+    critDamage: 1.65,
+    ultimateNameThai: 'มีดคู่ลอบสังหาร',
+    ultimateDescThai: 'ลอบพุ่งแทงด้วยมีดคู่เงามืดใส่จุดตายเป้าหมาย 160% ATK',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#9333EA',
+    secondaryHex: '#C084FC',
+  },
+
+  // ==================== 5 NEW SR-RARITY ANIME HEROES (Rows 26..30) ====================
+  CrimsonBlader: {
+    id: 'CrimsonBlader',
+    spriteRow: 26,
+    nameThai: 'นักรบเพลิงคริมสัน',
+    titleThai: 'ดาบใหญ่เพลิงโลหิตผู้พิชิตสมรภูมิ',
+    rarity: 'SR',
+    element: 'Fire',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · สกิลเดี่ยว 2.1x',
+    baseHP: 1120,
+    baseATK: 102,
+    baseDEF: 42,
+    baseSPD: 116,
+    critRate: 0.2,
+    critDamage: 1.72,
+    ultimateNameThai: 'ดาบเพลิงคริมสันผ่าปฐพี',
+    ultimateDescThai: 'ปลุกเปลวเพลิงคริมสันฟาดดาบยักษ์ระเบิดความเสียหาย 210% ATK',
+    ultimateMultiplier: 2.1,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'RedHawkFlameBurst',
+    accentHex: '#F43F5E',
+    secondaryHex: '#FB923C',
+  },
+  TidalSorceress: {
+    id: 'TidalSorceress',
+    spriteRow: 27,
+    nameThai: 'จอมเวทสมุทรคราม',
+    titleThai: 'ราชินีเกลียวคลื่นและคทาไข่มุก',
+    rarity: 'SR',
+    element: 'Water',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ยิงไกล · ฟื้นฟู & โจมตี 2.1x',
+    baseHP: 1040,
+    baseATK: 100,
+    baseDEF: 38,
+    baseSPD: 118,
+    critRate: 0.19,
+    critDamage: 1.68,
+    ultimateNameThai: 'มหาคลื่นวารีคราม',
+    ultimateDescThai: 'เรียกคลื่นสมุทรครามซัดศัตรู 210% ATK พร้อมฟื้นฟู HP ให้ทีม',
+    ultimateMultiplier: 2.1,
+    ultimateTargetType: 'TeamHealAndStrike',
+    ultimateVfx: 'MegiddoWaterBeam',
+    accentHex: '#0EA5E9',
+    secondaryHex: '#67E8F9',
+  },
+  TempestSamurai: {
+    id: 'TempestSamurai',
+    spriteRow: 28,
+    nameThai: 'นักดาบวายุสีคราม',
+    titleThai: 'ซามูไรเพลงดาบพายุหมุนไร้เงา',
+    rarity: 'SR',
+    element: 'Wind',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · สปีดสูง 2.1x',
+    baseHP: 1060,
+    baseATK: 104,
+    baseDEF: 36,
+    baseSPD: 128,
+    critRate: 0.22,
+    critDamage: 1.74,
+    ultimateNameThai: 'เพลงดาบวายุสะบั้นเมฆ',
+    ultimateDescThai: 'พุ่งฟันด้วยพายุลมสีครามใส่เป้าหมายด้วยความเร็วสูง 210% ATK',
+    ultimateMultiplier: 2.1,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'EmeraldDragonTornado',
+    accentHex: '#10B981',
+    secondaryHex: '#6EE7B7',
+  },
+  RadiantValkyrie: {
+    id: 'RadiantValkyrie',
+    spriteRow: 29,
+    nameThai: 'อัศวินศักดิ์สิทธิ์วาลคิรี',
+    titleThai: 'หอกแสงเทพธิดาปีกทองคำ',
+    rarity: 'SR',
+    element: 'Light',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · ทะลวงแนว 2.1x',
+    baseHP: 1180,
+    baseATK: 98,
+    baseDEF: 48,
+    baseSPD: 118,
+    critRate: 0.19,
+    critDamage: 1.7,
+    ultimateNameThai: 'หอกแสงวาลคิรีพิพากษา',
+    ultimateDescThai: 'ทะยานแทงหอกแสงศักดิ์สิทธิ์ทะลวงศัตรูแนวหน้า 210% ATK',
+    ultimateMultiplier: 2.1,
+    ultimateTargetType: 'LinePierce',
+    ultimateVfx: 'GoldenKamehamehaBeam',
+    accentHex: '#FACC15',
+    secondaryHex: '#FEF08A',
+  },
+  EclipseReaper: {
+    id: 'EclipseReaper',
+    spriteRow: 30,
+    nameThai: 'จอมมารเคียวรัตติกาล',
+    titleThai: 'ยมทูตเคียวม่วงแห่งคืนสุริยคราส',
+    rarity: 'SR',
+    element: 'Dark',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ตีใกล้ · คริดาเมจสูง 2.1x',
+    baseHP: 1020,
+    baseATK: 108,
+    baseDEF: 35,
+    baseSPD: 125,
+    critRate: 0.23,
+    critDamage: 1.78,
+    ultimateNameThai: 'เคียวสุริยคราสกระชากวิญญาณ',
+    ultimateDescThai: 'ตวัดเคียวเงาม่วงผ่ามิติสร้างความเสียหายรุนแรง 210% ATK',
+    ultimateMultiplier: 2.1,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#A855F7',
+    secondaryHex: '#E879F9',
+  },
 };
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
+
+export function getAllUrHeroes(): HeroDefinition[] {
+  return HERO_LIST.filter((h) => h.rarity === 'UR');
+}
+
+export function getFeaturedRateUpUrHero(nowMs: number = Date.now()): {
+  hero: HeroDefinition;
+  hourIndex: number;
+  remainingSec: number;
+  allUrHeroes: HeroDefinition[];
+} {
+  const allUrHeroes = getAllUrHeroes();
+  const hourIndex = Math.floor(nowMs / 3600000);
+  const hero = allUrHeroes[hourIndex % Math.max(1, allUrHeroes.length)] ?? HEROES.CurseKingSukuna;
+  const nextHourMs = (hourIndex + 1) * 3600000;
+  const remainingSec = Math.max(0, Math.floor((nextHourMs - nowMs) / 1000));
+  return { hero, hourIndex, remainingSec, allUrHeroes };
+}
 
 // Legacy ID migration map so existing browser saves upgrade seamlessly to the 15-Hero Master Sheet
 const LEGACY_HERO_ID_MAP: Record<string, string> = {
@@ -1538,6 +1963,65 @@ const LEGACY_HERO_ID_MAP: Record<string, string> = {
 };
 
 export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
+  // ===== 0. NoviceTraveler (N — Normal) =====
+  wpn_novice_bronze: {
+    templateId: 'wpn_novice_bronze',
+    nameThai: 'ดาบสำริดนักผจญภัย',
+    descriptionThai: 'ดาบสำริดพื้นฐานสำหรับผู้เริ่มต้นไต่หอคอยไร้สิ้นสุด',
+    slot: 'Weapon',
+    rarity: 'N',
+    setId: 'NoviceTraveler',
+    iconSlice: 'r_wpn_0',
+    iconUrl: '/assets/items/wpn_novice_bronze.png',
+    baseHP: 0,
+    hpPct: 0,
+    baseATK: 26,
+    atkPct: 0.03,
+    baseDEF: 0,
+    critRateAdd: 0.02,
+    critDmgAdd: 0,
+    energyGainPct: 0,
+    spdPct: 0,
+  },
+  arm_novice_leather: {
+    templateId: 'arm_novice_leather',
+    nameThai: 'เสื้อเกราะหนังฝึกหัด',
+    descriptionThai: 'ชุดเกราะหนังน้ำหนักเบา ช่วยเพิ่ม HP และพลังป้องกันเบื้องต้น',
+    slot: 'Armor',
+    rarity: 'N',
+    setId: 'NoviceTraveler',
+    iconSlice: 'r_arm_0',
+    iconUrl: '/assets/items/arm_novice_leather.png',
+    baseHP: 135,
+    hpPct: 0.03,
+    baseATK: 0,
+    atkPct: 0,
+    baseDEF: 15,
+    critRateAdd: 0,
+    critDmgAdd: 0,
+    energyGainPct: 0,
+    spdPct: 0,
+  },
+  rel_novice_charm: {
+    templateId: 'rel_novice_charm',
+    nameThai: 'เครื่องรางไม้นักเดินทาง',
+    descriptionThai: 'เครื่องรางไม้แกะสลัก เพิ่มความเร็วโจมตีและพลังงานเล็กน้อย',
+    slot: 'Relic',
+    rarity: 'N',
+    setId: 'NoviceTraveler',
+    iconSlice: 'r_rel_0',
+    iconUrl: '/assets/items/rel_novice_charm.png',
+    baseHP: 0,
+    hpPct: 0,
+    baseATK: 0,
+    atkPct: 0,
+    baseDEF: 0,
+    critRateAdd: 0,
+    critDmgAdd: 0.06,
+    energyGainPct: 0.04,
+    spdPct: 0.03,
+  },
+
   // ===== 1. VanguardIron (R — Blue) =====
   wpn_vanguard_iron: {
     templateId: 'wpn_vanguard_iron',
@@ -1547,6 +2031,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'R',
     setId: 'VanguardIron',
     iconSlice: 'r_wpn_0',
+    iconUrl: '/assets/items/wpn_vanguard_iron.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 48,
@@ -1565,6 +2050,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'R',
     setId: 'VanguardIron',
     iconSlice: 'r_arm_0',
+    iconUrl: '/assets/items/arm_vanguard_iron.png',
     baseHP: 240,
     hpPct: 0.06,
     baseATK: 0,
@@ -1583,6 +2069,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'R',
     setId: 'VanguardIron',
     iconSlice: 'r_rel_0',
+    iconUrl: '/assets/items/rel_vanguard_iron.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 0,
@@ -1603,6 +2090,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'SR',
     setId: 'ArcaneMystic',
     iconSlice: 'sr_wpn_0',
+    iconUrl: '/assets/items/wpn_arcane_mystic.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 96,
@@ -1621,6 +2109,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'SR',
     setId: 'ArcaneMystic',
     iconSlice: 'sr_arm_0',
+    iconUrl: '/assets/items/arm_arcane_mystic.png',
     baseHP: 460,
     hpPct: 0.10,
     baseATK: 0,
@@ -1639,6 +2128,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'SR',
     setId: 'ArcaneMystic',
     iconSlice: 'sr_rel_0',
+    iconUrl: '/assets/items/rel_arcane_mystic.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 0,
@@ -1659,6 +2149,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'SSR',
     setId: 'SunfirePaladin',
     iconSlice: 'ssr_wpn_0',
+    iconUrl: '/assets/items/wpn_sunfire_paladin.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 180,
@@ -1677,6 +2168,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'SSR',
     setId: 'SunfirePaladin',
     iconSlice: 'ssr_arm_0',
+    iconUrl: '/assets/items/arm_sunfire_paladin.png',
     baseHP: 880,
     hpPct: 0.15,
     baseATK: 0,
@@ -1695,6 +2187,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'SSR',
     setId: 'SunfirePaladin',
     iconSlice: 'ssr_rel_0',
+    iconUrl: '/assets/items/rel_sunfire_paladin.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 0,
@@ -1715,6 +2208,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'UR',
     setId: 'ShadowMonarch',
     iconSlice: 'ur_wpn_0',
+    iconUrl: '/assets/items/wpn_shadow_monarch.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 320,
@@ -1733,6 +2227,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'UR',
     setId: 'ShadowMonarch',
     iconSlice: 'ur_arm_0',
+    iconUrl: '/assets/items/arm_shadow_monarch.png',
     baseHP: 1550,
     hpPct: 0.20,
     baseATK: 0,
@@ -1751,6 +2246,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'UR',
     setId: 'ShadowMonarch',
     iconSlice: 'ur_rel_0',
+    iconUrl: '/assets/items/rel_shadow_monarch.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 0,
@@ -1771,6 +2267,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'UR',
     setId: 'CelestialArchangel',
     iconSlice: 'ur_wpn_2',
+    iconUrl: '/assets/items/wpn_celestial_archangel.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 295,
@@ -1789,6 +2286,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'UR',
     setId: 'CelestialArchangel',
     iconSlice: 'ur_arm_2',
+    iconUrl: '/assets/items/arm_celestial_archangel.png',
     baseHP: 1850,
     hpPct: 0.25,
     baseATK: 0,
@@ -1807,6 +2305,7 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     rarity: 'UR',
     setId: 'CelestialArchangel',
     iconSlice: 'ur_rel_2',
+    iconUrl: '/assets/items/rel_celestial_archangel.png',
     baseHP: 0,
     hpPct: 0,
     baseATK: 0,
@@ -1983,28 +2482,51 @@ export function getHeroGearSetStatus(
   };
 }
 
-export function rollWaveGearDrop(wave: number, isBoss: boolean, mode: GameMode): string | null {
-  const baseRate = mode === 'ElementalRaid' ? 0.85 : GAME_MODES[mode].dropRate;
-  const dropChance = isBoss ? 1.0 : baseRate;
-  if (Math.random() > dropChance) return null;
-
-  const waveBonus = Math.min(25, wave * 0.8);
-  const bossBonus = isBoss ? 18 : 0;
-  const dungeonBonus = mode === 'Dungeon' || mode === 'ElementalRaid' ? 12 : 0;
-  const totalBonus = waveBonus + bossBonus + dungeonBonus;
-
-  const urRate = Math.min(18, 2 + totalBonus * 0.25);
-  const ssrRate = Math.min(34, 10 + totalBonus * 0.42);
-  const srRate = Math.min(44, 28 + totalBonus * 0.25);
-
+// Exclusive Infinite Tower (หอคอยไร้สิ้นสุด) equipment drop rarity scaling by towerFloor:
+// Floors 1-15: High N & R, small chance SR
+// Floors 16-35: Mostly R & SR, small chance SSR
+// Floors 36-60: Mostly SR & SSR, small chance UR
+// Floors 61+: High SSR & boosted UR
+export function rollTowerGearDrop(towerFloor: number, isBoss = false): string {
+  const floor = Math.max(1, Math.floor(towerFloor));
   const roll = Math.random() * 100;
-  let rarity: GearRarity = 'R';
-  if (roll <= urRate) rarity = 'UR';
-  else if (roll <= urRate + ssrRate) rarity = 'SSR';
-  else if (roll <= urRate + ssrRate + srRate) rarity = 'SR';
+  let rarity: GearRarity = 'N';
+
+  if (floor <= 15) {
+    const srChance = isBoss ? 14 : 8;
+    const rChance = isBoss ? 48 : 42;
+    if (roll <= srChance) rarity = 'SR';
+    else if (roll <= srChance + rChance) rarity = 'R';
+    else rarity = 'N';
+  } else if (floor <= 35) {
+    const ssrChance = isBoss ? 16 : 10;
+    const srChance = isBoss ? 48 : 44;
+    if (roll <= ssrChance) rarity = 'SSR';
+    else if (roll <= ssrChance + srChance) rarity = 'SR';
+    else rarity = 'R';
+  } else if (floor <= 60) {
+    const urChance = isBoss ? 16 : 10;
+    const ssrChance = isBoss ? 50 : 45;
+    if (roll <= urChance) rarity = 'UR';
+    else if (roll <= urChance + ssrChance) rarity = 'SSR';
+    else rarity = 'SR';
+  } else {
+    const deepBonus = Math.min(15, Math.floor((floor - 60) * 0.4));
+    const urChance = Math.min(55, (isBoss ? 42 : 35) + deepBonus);
+    if (roll <= urChance) rarity = 'UR';
+    else rarity = 'SSR';
+  }
 
   const pool = Object.values(GEAR_TEMPLATES).filter((t) => t.rarity === rarity);
-  return pool[Math.floor(Math.random() * pool.length)]?.templateId ?? 'wpn_vanguard_iron';
+  return pool[Math.floor(Math.random() * pool.length)]?.templateId ?? 'wpn_novice_bronze';
+}
+
+export function rollWaveGearDrop(wave: number, isBoss: boolean, mode: GameMode): string | null {
+  // Equipment drops EXCLUSIVELY in Infinite Tower ('Endless') — never in normal story, dungeon, or raid waves
+  if (mode !== 'Endless') return null;
+  const dropChance = isBoss ? 1.0 : 0.72;
+  if (Math.random() > dropChance) return null;
+  return rollTowerGearDrop(wave, isBoss);
 }
 
 export function calculateHeroStats(
@@ -2442,7 +2964,9 @@ export function createStarterProfile(): PlayerProfile {
     urPityCount: 0,
     totalPulls: 0,
     highestWave: 1,
+    towerFloor: 1,
     campaignStage: 1,
+    enhancementStones: 0,
     traitTokens: 0,
     soulShards: 0,
     starFragments: 0,
@@ -2639,7 +3163,15 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       urPityCount: Math.max(0, Math.floor(Number(parsed.urPityCount) || 0)),
       totalPulls: Math.max(0, Math.floor(Number(parsed.totalPulls ?? base.totalPulls) || 0)),
       highestWave: Math.max(1, Math.floor(Number(parsed.highestWave ?? base.highestWave) || 1)),
+      towerFloor: Math.max(
+        1,
+        Math.floor(Number(parsed.towerFloor ?? parsed.highestWave ?? base.towerFloor) || 1)
+      ),
       campaignStage: Math.max(1, Math.floor(Number(parsed.campaignStage ?? base.campaignStage) || 1)),
+      enhancementStones: Math.max(
+        0,
+        Math.floor(Number(parsed.enhancementStones ?? base.enhancementStones) || 0)
+      ),
       traitTokens: Math.max(0, Math.floor(Number(parsed.traitTokens ?? base.traitTokens) || 0)),
       soulShards: Math.max(0, Math.floor(Number(parsed.soulShards ?? base.soulShards) || 0)),
       starFragments: Math.max(0, Math.floor(Number(parsed.starFragments ?? base.starFragments) || 0)),
