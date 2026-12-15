@@ -487,6 +487,25 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             ทีม CP {totalSquadCP.toLocaleString()}
           </span>
 
+          <span
+            title="ชนะทางธาตุ: ไฟ > ลม > น้ำ > ไฟ (+30% / -20%) · แสง ↔ มืด (+25%)"
+            className="hidden items-center gap-1 rounded-full border border-white/15 bg-slate-900/85 px-2.5 py-0.5 text-[10px] font-bold text-slate-200 xl:inline-flex"
+          >
+            <span className="text-orange-300">ไฟ</span>
+            <span className="text-slate-500">&gt;</span>
+            <span className="text-emerald-300">ลม</span>
+            <span className="text-slate-500">&gt;</span>
+            <span className="text-sky-300">น้ำ</span>
+            <span className="text-slate-500">&gt;</span>
+            <span className="text-orange-300">ไฟ</span>
+            <span className="text-amber-300">(+30%)</span>
+            <span className="mx-0.5 text-slate-600">·</span>
+            <span className="text-yellow-200">แสง</span>
+            <span className="text-amber-300">↔</span>
+            <span className="text-purple-300">มืด</span>
+            <span className="text-amber-300">(+25%)</span>
+          </span>
+
           {/* Hero Evolution Tab Button */}
           <button
             type="button"
@@ -1877,10 +1896,10 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                         </div>
                         <div className="grid grid-cols-3 gap-1 font-mono text-[9.5px] tabular-nums">
                           <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-emerald-300">
-                            HP {targetHero.baseHP}
+                            HP {Math.floor(targetHero.baseHP * RARITY_INFO[targetHero.rarity].baseStatMult)}
                           </span>
                           <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-rose-300">
-                            ATK {targetHero.baseATK}
+                            ATK {Math.floor(targetHero.baseATK * RARITY_INFO[targetHero.rarity].baseStatMult)}
                           </span>
                           <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-amber-300">
                             CRIT {Math.round(targetHero.critRate * 100)}%

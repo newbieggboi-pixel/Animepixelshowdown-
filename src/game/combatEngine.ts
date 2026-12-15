@@ -24,6 +24,7 @@ import {
   getRaidBossScaledStats,
   calculateHeroStats,
   getElementMultiplier,
+  getGearDungeonTierDef,
   getStoryChapter,
   getStoryStageIndex,
   type PlayerProfile,
@@ -374,6 +375,7 @@ export interface CombatWorldState {
   ultWhiteFlashTimer: number;
   waveElapsed: number;
   battleStats: Record<string, HeroBattleStats>;
+  questDamageBuffer: number;
 }
 
 export interface UltimateCutInCallbackPayload {
@@ -831,11 +833,139 @@ export function spawnLightEvoDungeonEnemies(dungeonWave: number): CombatUnit[] {
   return enemies;
 }
 
+export function spawnGearDungeonEnemies(tier: number, dungeonWave: number): CombatUnit[] {
+  const tierDef = getGearDungeonTierDef(tier);
+  const waveNum = Math.max(1, Math.min(3, Math.floor(dungeonWave)));
+  const enemies: CombatUnit[] = [];
+
+  const tierHpScale = [1.0, 2.45, 6.2, 14.8][tierDef.tier - 1] ?? 1.0;
+  const tierAtkScale = [1.0, 1.85, 3.15, 4.9][tierDef.tier - 1] ?? 1.0;
+  const tierDefScale = [1.0, 1.65, 2.55, 3.85][tierDef.tier - 1] ?? 1.0;
+  const el = tierDef.bossElement;
+  const elemColor = ELEMENT_INFO[el].colorHex;
+
+  if (waveNum >= 3) {
+    const [bx, by] = BOSS_SLOTS[0];
+    const bossHP = Math.round(7800 * tierHpScale);
+    enemies.push({
+      unitId: `gear_boss_t${tierDef.tier}_w3`,
+      rarity: tierDef.tier >= 3 ? 'UR' : 'SSR',
+      spriteRow: tierDef.tier === 4 ? 3 : tierDef.tier === 3 ? 21 : tierDef.tier === 2 ? 14 : 13,
+      slotIndex: 0,
+      nameThai: `${tierDef.bossNameThai} (ระดับ ${tierDef.tier})`,
+      element: el,
+      attackType: tierDef.tier >= 3 ? 'Ranged' : 'Melee',
+      projectileStyle: tierDef.tier >= 3 ? 'LightningBolt' : 'None',
+      accentHex: elemColor,
+      isEnemy: true,
+      isBoss: true,
+      facing: 'left',
+      maxHP: bossHP,
+      hp: bossHP,
+      atk: Math.round(148 * tierAtkScale),
+      def: Math.round(54 * tierDefScale),
+      spd: 98 + tierDef.tier * 6,
+      critRate: 0.16 + tierDef.tier * 0.02,
+      critDamage: 1.65 + tierDef.tier * 0.05,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0,
+      ultimateMultiplier: 1.85,
+      hitboxRadius: 20,
+      spriteDrawSize: 64,
+      ...createBaseUnitState(bx, by, 0.35),
+    });
+
+    const guardNames = ['องครักษ์คลังแสง', 'ทหารเกราะโบราณ'];
+    const guardRows = [25, 29];
+    for (let i = 0; i < 2; i++) {
+      const [gx, gy] = BOSS_SLOTS[i + 1];
+      const gHp = Math.round(2400 * tierHpScale);
+      enemies.push({
+        unitId: `gear_guard_t${tierDef.tier}_w3_${i}`,
+        rarity: 'SR',
+        spriteRow: guardRows[i],
+        slotIndex: i + 1,
+        nameThai: guardNames[i],
+        element: el,
+        attackType: 'Melee',
+        projectileStyle: 'None',
+        accentHex: elemColor,
+        isEnemy: true,
+        isBoss: false,
+        facing: 'left',
+        maxHP: gHp,
+        hp: gHp,
+        atk: Math.round(98 * tierAtkScale),
+        def: Math.round(40 * tierDefScale),
+        spd: 94 + i * 4,
+        critRate: 0.12,
+        critDamage: 1.5,
+        ultDmgBonus: 0,
+        energyRegenMult: 1,
+        defIgnore: 0,
+        energy: 0,
+        attackTimer: 0.25 * (i + 1),
+        ultimateMultiplier: 1.1,
+        hitboxRadius: 15,
+        spriteDrawSize: 44,
+        ...createBaseUnitState(gx, gy, 0.9 + i * 0.7),
+      });
+    }
+    return enemies;
+  }
+
+  // Waves 1 & 2: Armory Sentinels
+  const count = waveNum === 1 ? 3 : 4;
+  const mobNames = ['ทหารศาสตราโบราณ', 'นักเวทคลังแสง', 'ผู้พิทักษ์ประตูเหล็ก', 'อัศวินเกราะศิลา'];
+  const mobRows = [25, 19, 24, 29];
+  for (let i = 0; i < count; i++) {
+    const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
+    const isFrontElite = waveNum === 2 && i === 0;
+    const baseHp = waveNum === 1 ? 1450 + i * 140 : isFrontElite ? 2750 : 2050 + i * 160;
+    const hp = Math.round(baseHp * tierHpScale);
+    enemies.push({
+      unitId: `gear_mob_t${tierDef.tier}_w${waveNum}_${i}`,
+      rarity: isFrontElite ? 'SSR' : 'SR',
+      spriteRow: mobRows[i % mobRows.length],
+      slotIndex: i,
+      nameThai: isFrontElite ? `หัวหน้าคลังแสง (ระดับ ${tierDef.tier})` : mobNames[i % mobNames.length],
+      element: el,
+      attackType: i % 2 === 1 ? 'Ranged' : 'Melee',
+      projectileStyle: i % 2 === 1 ? 'Fireball' : 'None',
+      accentHex: elemColor,
+      isEnemy: true,
+      isBoss: isFrontElite,
+      facing: 'left',
+      maxHP: hp,
+      hp,
+      atk: Math.round((waveNum === 1 ? 88 + i * 5 : isFrontElite ? 122 : 102 + i * 5) * tierAtkScale),
+      def: Math.round((waveNum === 1 ? 34 + i * 2 : isFrontElite ? 48 : 40 + i * 2) * tierDefScale),
+      spd: 90 + i * 4,
+      critRate: 0.1,
+      critDamage: 1.5,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0.2 * i,
+      ultimateMultiplier: 1.0,
+      hitboxRadius: isFrontElite ? 16 : 14,
+      spriteDrawSize: isFrontElite ? 50 : 44,
+      ...createBaseUnitState(ex, ey, 0.7 + i * 0.9),
+    });
+  }
+  return enemies;
+}
+
 export function spawnWaveEnemies(
   wave: number,
   mode: GameMode,
   raidElement: ElementType = 'Fire',
-  _raidDifficulty: RaidDifficulty = 'Normal'
+  _raidDifficulty: RaidDifficulty = 'Normal',
+  gearDungeonTier = 1
 ): CombatUnit[] {
   if (mode === 'ElementalRaid') {
     return spawnElementalRaidEnemies(raidElement, wave);
@@ -843,24 +973,49 @@ export function spawnWaveEnemies(
   if (mode === 'LightEvoDungeon') {
     return spawnLightEvoDungeonEnemies(wave);
   }
+  if (mode === 'GearDungeon') {
+    return spawnGearDungeonEnemies(gearDungeonTier, wave);
+  }
   const isBossWave = wave % 5 === 0;
-  // Balanced early curve for Waves 1-9 (solo Lv.1-10 starter Goku can clear & earn initial gold/EXP),
-  // followed by a steeper exponential scaling wall starting at Stage/Wave 10++
-  const baseAtWave9 = 0.62 + 8 * 0.14; // 1.74
-  const rawWaveScale =
-    wave < 10
-      ? 0.62 + (Math.max(1, wave) - 1) * 0.14
-      : baseAtWave9 * Math.pow(1.3, wave - 9);
-  const scale = rawWaveScale * GAME_MODES[mode].enemyScale;
-  const bossHpMult = wave >= 10 ? (wave % 10 === 0 ? 1.75 : 1.45) : 1.0;
-  const bossAtkMult = wave >= 10 ? (wave % 10 === 0 ? 1.45 : 1.3) : 1.0;
-  const bossDefMult = wave >= 10 ? 1.35 : 1.0;
+  const w = Math.max(1, wave);
+  const modeEnemyScale = GAME_MODES[mode].enemyScale;
+  // Smooth 3-tier Infinite/Wave scaling:
+  // Waves 1-20: +10% HP / +8% ATK per wave
+  // Waves 21-50: +14% HP / +10% ATK per wave
+  // Waves 51+: +18% HP / +13% ATK per wave
+  const hpBase = 0.65;
+  const atkBase = 0.65;
+  const hpAt20 = hpBase * Math.pow(1.1, 19);
+  const atkAt20 = atkBase * Math.pow(1.08, 19);
+  const hpAt50 = hpAt20 * Math.pow(1.14, 30);
+  const atkAt50 = atkAt20 * Math.pow(1.1, 30);
+
+  const rawHpScale =
+    w <= 20
+      ? hpBase * Math.pow(1.1, w - 1)
+      : w <= 50
+        ? hpAt20 * Math.pow(1.14, w - 20)
+        : hpAt50 * Math.pow(1.18, w - 50);
+
+  const rawAtkScale =
+    w <= 20
+      ? atkBase * Math.pow(1.08, w - 1)
+      : w <= 50
+        ? atkAt20 * Math.pow(1.1, w - 20)
+        : atkAt50 * Math.pow(1.13, w - 50);
+
+  const hpScale = rawHpScale * modeEnemyScale;
+  const atkScale = rawAtkScale * modeEnemyScale;
+  const defScale = atkScale;
+  const bossHpMult = wave >= 10 ? (wave % 10 === 0 ? 1.65 : 1.35) : 1.1;
+  const bossAtkMult = wave >= 10 ? (wave % 10 === 0 ? 1.4 : 1.25) : 1.08;
+  const bossDefMult = wave >= 10 ? 1.3 : 1.05;
   const enemies: CombatUnit[] = [];
 
   if (isBossWave) {
     const boss = BOSS_TEMPLATES[(Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length];
     const [bx, by] = BOSS_SLOTS[0];
-    const bossMaxHP = Math.floor(1450 * scale * bossHpMult);
+    const bossMaxHP = Math.floor(1450 * hpScale * bossHpMult);
     enemies.push({
       unitId: `boss_${wave}`,
       rarity: 'SSR',
@@ -876,8 +1031,8 @@ export function spawnWaveEnemies(
       facing: 'left',
       maxHP: bossMaxHP,
       hp: bossMaxHP,
-      atk: Math.floor(98 * scale * bossAtkMult),
-      def: Math.floor(42 * scale * bossDefMult),
+      atk: Math.floor(98 * atkScale * bossAtkMult),
+      def: Math.floor(42 * defScale * bossDefMult),
       spd: wave >= 10 ? Math.min(118, 88 + Math.floor((wave - 9) * 1.5)) : 88,
       critRate: wave >= 10 ? 0.2 : 0.15,
       critDamage: wave >= 10 ? 1.75 : 1.6,
@@ -895,7 +1050,7 @@ export function spawnWaveEnemies(
     for (let i = 0; i < 2; i++) {
       const tpl = ENEMY_TEMPLATES[(wave + i) % ENEMY_TEMPLATES.length];
       const [gx, gy] = BOSS_SLOTS[i + 1];
-      const minionMaxHP = Math.floor(380 * scale);
+      const minionMaxHP = Math.floor(380 * hpScale);
       enemies.push({
         unitId: `minion_${wave}_${i}`,
         rarity: 'R',
@@ -911,8 +1066,8 @@ export function spawnWaveEnemies(
         facing: 'left',
         maxHP: minionMaxHP,
         hp: minionMaxHP,
-        atk: Math.floor(48 * scale),
-        def: Math.floor(20 * scale),
+        atk: Math.floor(48 * atkScale),
+        def: Math.floor(20 * defScale),
         spd: 82 + i * 4,
         critRate: 0.08,
         critDamage: 1.4,
@@ -932,7 +1087,7 @@ export function spawnWaveEnemies(
     for (let i = 0; i < count; i++) {
       const tpl = ENEMY_TEMPLATES[(wave * 2 + i) % ENEMY_TEMPLATES.length];
       const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
-      const mobMaxHP = Math.floor(340 * scale);
+      const mobMaxHP = Math.floor(340 * hpScale);
       enemies.push({
         unitId: `enemy_${wave}_${i}`,
         rarity: 'R',
@@ -948,8 +1103,8 @@ export function spawnWaveEnemies(
         facing: 'left',
         maxHP: mobMaxHP,
         hp: mobMaxHP,
-        atk: Math.floor(44 * scale),
-        def: Math.floor(18 * scale),
+        atk: Math.floor(44 * atkScale),
+        def: Math.floor(18 * defScale),
         spd: 78 + ((i * 5) % 14),
         critRate: wave >= 10 ? 0.12 : 0.08,
         critDamage: 1.45,
@@ -974,13 +1129,29 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
   const isChapterBoss = stage === STORY_STAGES_PER_CHAPTER;
   const isMiniBoss = !isChapterBoss && (stage === 3 || stage === 5);
 
-  // Smooth early story scaling for Ch.1 (1-1..1-6) then steeper tactical challenge in Ch.2-6
-  const baseAtStage9 = 0.58 + 8 * 0.145; // 1.74
-  const rawScale =
+  // Smooth early story scaling for Ch.1-4 (-25% stats), tactical Ch.5-6, and endgame Ch.7-10 (37..60)
+  const earlyChapterRelief = chapter <= 4 ? 0.75 : 1.0;
+  const hpAt9 = 0.58 + 8 * 0.14; // 1.70
+  const hpAt36 = hpAt9 * Math.pow(1.16, 27);
+  const rawHpScale =
     stageIdx < 10
-      ? 0.58 + (Math.max(1, stageIdx) - 1) * 0.145
-      : baseAtStage9 * Math.pow(1.24, stageIdx - 9);
-  const scale = rawScale * GAME_MODES.Campaign.enemyScale;
+      ? 0.58 + (Math.max(1, stageIdx) - 1) * 0.14
+      : stageIdx <= 36
+        ? hpAt9 * Math.pow(1.16, stageIdx - 9)
+        : hpAt36 * Math.pow(1.1, stageIdx - 36);
+
+  const atkAt9 = 0.58 + 8 * 0.11; // 1.46
+  const atkAt36 = atkAt9 * Math.pow(1.105, 27);
+  const rawAtkScale =
+    stageIdx < 10
+      ? 0.58 + (Math.max(1, stageIdx) - 1) * 0.11
+      : stageIdx <= 36
+        ? atkAt9 * Math.pow(1.105, stageIdx - 9)
+        : atkAt36 * Math.pow(1.07, stageIdx - 36);
+
+  const hpScale = rawHpScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief;
+  const atkScale = rawAtkScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief;
+  const defScale = atkScale;
   const enemies: CombatUnit[] = [];
 
   // Prefer chapter-themed elemental enemies for strong visual identity
@@ -995,7 +1166,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
     const bossHpMult = 1.45 + (chapter - 1) * 0.14;
     const bossAtkMult = 1.25 + (chapter - 1) * 0.08;
     const bossDefMult = 1.15 + (chapter - 1) * 0.08;
-    const bossMaxHP = Math.floor(1520 * scale * bossHpMult);
+    const bossMaxHP = Math.floor(1520 * hpScale * bossHpMult);
     enemies.push({
       unitId: `story_boss_${chapter}_${stage}`,
       rarity: chapter >= 4 ? 'UR' : 'SSR',
@@ -1011,8 +1182,8 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
       facing: 'left',
       maxHP: bossMaxHP,
       hp: bossMaxHP,
-      atk: Math.floor(96 * scale * bossAtkMult),
-      def: Math.floor(40 * scale * bossDefMult),
+      atk: Math.floor(96 * atkScale * bossAtkMult),
+      def: Math.floor(40 * defScale * bossDefMult),
       spd: Math.min(122, 86 + chapter * 5),
       critRate: 0.14 + chapter * 0.02,
       critDamage: 1.65 + chapter * 0.05,
@@ -1030,7 +1201,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
     for (let i = 0; i < 2; i++) {
       const tpl = pickMobTemplate(i);
       const [gx, gy] = BOSS_SLOTS[i + 1];
-      const guardMaxHP = Math.floor(420 * scale);
+      const guardMaxHP = Math.floor(420 * hpScale);
       enemies.push({
         unitId: `story_guard_${chapter}_${stage}_${i}`,
         rarity: 'SR',
@@ -1046,8 +1217,8 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
         facing: 'left',
         maxHP: guardMaxHP,
         hp: guardMaxHP,
-        atk: Math.floor(48 * scale),
-        def: Math.floor(20 * scale),
+        atk: Math.floor(48 * atkScale),
+        def: Math.floor(20 * defScale),
         spd: 82 + i * 5,
         critRate: 0.1,
         critDamage: 1.45,
@@ -1070,7 +1241,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
     const isEliteSlot = isMiniBoss && i === 0;
     const tpl = pickMobTemplate(i);
     const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
-    const mobMaxHP = Math.floor((isEliteSlot ? 640 : 330) * scale);
+    const mobMaxHP = Math.floor((isEliteSlot ? 640 : 330) * hpScale);
     enemies.push({
       unitId: `story_mob_${chapter}_${stage}_${i}`,
       rarity: isEliteSlot ? 'SR' : 'R',
@@ -1086,8 +1257,8 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
       facing: 'left',
       maxHP: mobMaxHP,
       hp: mobMaxHP,
-      atk: Math.floor((isEliteSlot ? 62 : 43) * scale),
-      def: Math.floor((isEliteSlot ? 26 : 17) * scale),
+      atk: Math.floor((isEliteSlot ? 62 : 43) * atkScale),
+      def: Math.floor((isEliteSlot ? 26 : 17) * defScale),
       spd: 78 + ((i * 5) % 14) + (isEliteSlot ? 6 : 0),
       critRate: isEliteSlot ? 0.14 : 0.08,
       critDamage: isEliteSlot ? 1.55 : 1.4,
@@ -1113,7 +1284,8 @@ export function createCombatWorld(
   raidElement: ElementType,
   raidDifficulty: RaidDifficulty = 'Normal',
   storyChapter = 1,
-  storyStage = 1
+  storyStage = 1,
+  gearDungeonTier = 1
 ): CombatWorldState {
   const heroes = buildHeroCombatUnits(profile);
   const initialStats: Record<string, HeroBattleStats> = {};
@@ -1132,7 +1304,7 @@ export function createCombatWorld(
     enemies:
       mode === 'Campaign'
         ? spawnStoryStageEnemies(storyChapter, storyStage)
-        : spawnWaveEnemies(wave, mode, raidElement, raidDifficulty),
+        : spawnWaveEnemies(wave, mode, raidElement, raidDifficulty, gearDungeonTier),
     afterimages: [],
     projectiles: [],
     massiveUlts: [],
@@ -1153,6 +1325,7 @@ export function createCombatWorld(
     ultWhiteFlashTimer: 0,
     waveElapsed: 0,
     battleStats: initialStats,
+    questDamageBuffer: 0,
   };
 }
 
@@ -1223,7 +1396,9 @@ function computeDamage(
   const defBreakMult =
     defender.defBreakTimer > 0 ? Math.max(0.4, 1 - (defender.defBreakPct || 0.3)) : 1.0;
   const effectiveDef = Math.max(0, defender.def * astraeaDefMult * defBreakMult * (1 - totalDefIgnore));
-  const mitigation = 100 / (100 + effectiveDef);
+  // Percentage-based armor mitigation: rawAtk * (1000 / (1000 + effectiveDef)) with a 15% minimum floor
+  const rawAtk = effectiveAtk * skillMult;
+  const mitigatedDamage = Math.max(rawAtk * (1000 / (1000 + effectiveDef)), rawAtk * 0.15);
   const variance = 0.94 + Math.random() * 0.12;
 
   // VanguardIron 2-Piece Set Passive: -10% damage taken during first 10s of each wave
@@ -1240,9 +1415,7 @@ function computeDamage(
   const damage = Math.max(
     1,
     Math.floor(
-      effectiveAtk *
-        skillMult *
-        mitigation *
+      mitigatedDamage *
         elemMult *
         critMult *
         vanguardDmgMult *
@@ -1521,6 +1694,7 @@ function applyImpactDamage(
 
   if (!attacker.isEnemy && attacker.heroId && damage > 0) {
     ensureHeroBattleStats(world, attacker.heroId).damageDealt += damage;
+    world.questDamageBuffer += damage;
   }
 
   // SunfirePaladin 3-Piece Set Passive: Crits deal extra burn damage equal to 25% of hero's ATK
@@ -1530,6 +1704,7 @@ function applyImpactDamage(
     if (attacker.heroId) {
       ensureHeroBattleStats(world, attacker.heroId).damageDealt += sunfireBurn;
     }
+    world.questDamageBuffer += sunfireBurn;
     spawnDamagePopup(world, target.x + 8, target.y - 12, sunfireBurn, false, 'เผาคริ!', false, null);
   }
 
@@ -1980,12 +2155,26 @@ function executeBossSpecialRelease(
 export function triggerHeroUltimate(
   world: CombatWorldState,
   slotIndex: number,
-  onCutIn?: (payload: UltimateCutInCallbackPayload) => void
+  onCutIn?: (payload: UltimateCutInCallbackPayload) => void,
+  forceInterruptNormal = false
 ): boolean {
   const hero = world.heroes.find((h) => h.slotIndex === slotIndex);
   if (!hero || hero.hp <= 0 || hero.energy < 100) return false;
   if (hero.silenceTimer > 0) return false; // Blocked by Light Boss Silence!
-  if (hero.state !== 'IDLE') return false;
+  if (hero.state !== 'IDLE') {
+    if (forceInterruptNormal && hero.castKind === 'NORMAL' && hero.stunTimer <= 0) {
+      hero.x = hero.homeX;
+      hero.y = hero.homeY;
+      hero.state = 'IDLE';
+      hero.stateTimer = 0;
+      hero.stateDuration = 0;
+      hero.pendingAction = null;
+      hero.isUltimateStrike = false;
+      hero.rangedRecoilX = 0;
+    } else {
+      return false;
+    }
+  }
 
   const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
   if (aliveEnemies.length === 0) return false;
@@ -2538,6 +2727,9 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
         const burnDmg = Math.max(5, Math.floor(unit.burnDps * 0.75));
         const { invulnBlocked } = applyRawHpLossWithShieldAndArchangel(world, unit, burnDmg, 'เผาไหม้');
         if (!invulnBlocked) {
+          if (unit.isEnemy) {
+            world.questDamageBuffer += burnDmg;
+          }
           unit.hitFlashTimer = Math.max(unit.hitFlashTimer, 0.08);
           spawnDamagePopup(world, unit.x, unit.y - 6, burnDmg, false, 'เผาไหม้', false, null);
         }

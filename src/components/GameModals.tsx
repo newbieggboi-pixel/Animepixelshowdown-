@@ -46,10 +46,16 @@ import {
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
   DAILY_QUESTS,
-  WEEKLY_QUESTS,
+  ONLINE_DAILY_QUESTS,
+  REPEATABLE_LOOP_QUESTS,
+  STORY_MILESTONE_QUESTS,
   SEVEN_DAY_LOGIN_REWARDS,
   canClaimDailyLogin,
   refreshQuestResets,
+  getQuestTabClaimableCounts,
+  getRepeatableQuestMetrics,
+  isStoryMilestoneUnlockedByClear,
+  claimAllReadyQuests,
   calculateHeroStats,
   getFeaturedRateUpUrHero,
   getGachaPoolByRarity,
@@ -178,6 +184,10 @@ interface GameModalsProps {
   onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onStartLightEvoDungeon: () => boolean;
+  onStartGearDungeon: (tier: number) => boolean;
+  onSweepStoryStage: (chapter: number, stage: number) => boolean;
+  onSweepLightEvoDungeon: () => boolean;
+  onSweepGearDungeon: (tier: number) => boolean;
   onBuyEvoKey: () => boolean;
   onEvolveHero: (recipeId: string) => {
     ok: boolean;
@@ -187,6 +197,7 @@ interface GameModalsProps {
   };
   onResetSave: () => void;
   onClaimQuest: (category: QuestCategory, questId: string) => void;
+  onClaimAllQuests: () => void;
   onRedeemCode: (rawCode: string) => RedeemCodeResult;
   onClaimLoginDay: () => LoginClaimResult | null;
   onClaimEventLelouch: () => { ok: boolean; isDuplicate: boolean };
@@ -235,10 +246,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onStartStoryStage,
   onStartElementalRaid,
   onStartLightEvoDungeon,
+  onStartGearDungeon,
+  onSweepStoryStage,
+  onSweepLightEvoDungeon,
+  onSweepGearDungeon,
   onBuyEvoKey,
   onEvolveHero,
   onResetSave,
   onClaimQuest,
+  onClaimAllQuests,
   onRedeemCode,
   onClaimLoginDay,
   onClaimEventLelouch,
@@ -275,7 +291,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
     ok: boolean;
     msg: string;
   } | null>(null);
-  const [questTab, setQuestTab] = useState<QuestCategory>('daily');
+  const [questTab, setQuestTab] = useState<QuestCategory>('repeatable');
   const [redeemInput, setRedeemInput] = useState('');
   const [redeemFeedback, setRedeemFeedback] = useState<RedeemCodeResult | null>(null);
   const [ssrCelebration, setSsrCelebration] = useState<{
@@ -591,17 +607,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   },
                   {
                     id: 'mat_evo_key',
-                    nameThai: 'กุญแจอีโว',
+                    nameThai: 'กุญแจดันเจี้ยน',
                     qty: syncedBagEvo.evoKeys,
                     qtyLabel: `${syncedBagEvo.evoKeys}/${EVO_KEY_MAX}`,
                     rarity: 'SSR',
                     subtitle:
                       syncedBagEvo.evoKeys >= EVO_KEY_MAX
-                        ? 'เต็มแล้ว · เข้าดันอีโวแสง'
+                        ? 'เต็มแล้ว · ใช้ลงดันอีโว & ฟาร์มอุปกรณ์'
                         : `รีในอีก ${formatCountdownHHMMSS(bagKeyCountdown)}`,
                     iconUrl: ITEM_ICON_URLS.evoKey,
                     targetTab: 'Modes',
-                    actionLabel: 'ไปดันอีโว',
+                    actionLabel: 'ไปดันเจี้ยน',
                   },
                   {
                     id: 'mat_enhance',
@@ -1570,41 +1586,98 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   onStartStoryStage={onStartStoryStage}
                   onStartElementalRaid={onStartElementalRaid}
                   onStartLightEvoDungeon={onStartLightEvoDungeon}
+                  onStartGearDungeon={onStartGearDungeon}
+                  onSweepStoryStage={onSweepStoryStage}
+                  onSweepLightEvoDungeon={onSweepLightEvoDungeon}
+                  onSweepGearDungeon={onSweepGearDungeon}
                   onBuyEvoKey={onBuyEvoKey}
                   onResetSave={onResetSave}
                   onClose={onClose}
                 />
               )}
 
-              {/* ================= DAILY & WEEKLY QUESTS TAB ================= */}
+              {/* ================= OVERHAULED QUESTS TAB (REPEATABLE / MILESTONES / DAILY) ================= */}
               {activeTab === 'Quests' && (() => {
                 const freshProfile = refreshQuestResets(profile);
-                const dailyClaimable = DAILY_QUESTS.filter(
-                  (q) =>
-                    (freshProfile.quests.dailyProgress[q.metric] ?? 0) >= q.target &&
-                    !freshProfile.quests.dailyClaimedIds.includes(q.id)
-                ).length;
-                const weeklyClaimable = WEEKLY_QUESTS.filter(
-                  (q) =>
-                    (freshProfile.quests.weeklyProgress[q.metric] ?? 0) >= q.target &&
-                    !freshProfile.quests.weeklyClaimedIds.includes(q.id)
-                ).length;
+                const tabCounts = getQuestTabClaimableCounts(freshProfile);
+                const rep = getRepeatableQuestMetrics(freshProfile);
+                const claimAllPreview = claimAllReadyQuests(freshProfile);
+                const onlineSecs = Math.max(0, Math.floor(freshProfile.onlineSecondsToday ?? 0));
 
-                const activeList = questTab === 'daily' ? DAILY_QUESTS : WEEKLY_QUESTS;
-                const progressMap =
-                  questTab === 'daily'
-                    ? freshProfile.quests.dailyProgress
-                    : freshProfile.quests.weeklyProgress;
-                const claimedIds =
-                  questTab === 'daily'
-                    ? freshProfile.quests.dailyClaimedIds
-                    : freshProfile.quests.weeklyClaimedIds;
+                const formatCompactDmg = (val: number): string => {
+                  if (val >= 1_000_000_000) return `${(val / 1_000_000_000).toFixed(2).replace(/\.00$/, '')}B`;
+                  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2).replace(/\.00$/, '')}M`;
+                  if (val >= 1_000) return `${(val / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+                  return val.toLocaleString();
+                };
+
+                const formatMMSS = (sec: number): string => {
+                  const s = Math.max(0, Math.floor(sec));
+                  const hh = Math.floor(s / 3600);
+                  const mm = Math.floor((s % 3600) / 60);
+                  const ss = s % 60;
+                  if (hh > 0) {
+                    return `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+                  }
+                  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+                };
+
+                const claimedMilestones = freshProfile.quests.milestoneClaimedIds ?? [];
+                const claimedOnline = freshProfile.quests.onlineDailyClaimedIds ?? [];
+
+                const dmgProgressClamped = Math.min(rep.damageTierSpec.target, rep.totalDamage);
+                const dmgPct = Math.min(
+                  100,
+                  Math.round((dmgProgressClamped / Math.max(1, rep.damageTierSpec.target)) * 100)
+                );
 
                 return (
-                  <div className="space-y-2.5">
-                    {/* Sub-tabs: Daily / Weekly (Clean Hairline Tabs) */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-                      <div className="flex items-center gap-4">
+                  <div className="space-y-3">
+                    {/* Header: 3 Quest Category Tabs + Prominent Claim All CTA */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setQuestTab('repeatable');
+                          }}
+                          className={`gui-float-btn relative flex items-center gap-1.5 border-b-2 bg-transparent pb-1 text-xs font-bold whitespace-nowrap shadow-none ${
+                            questTab === 'repeatable'
+                              ? 'border-amber-400 text-amber-200'
+                              : 'border-transparent text-slate-400 hover:text-slate-100'
+                          }`}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-amber-300" />
+                          <span>เควสต่อเนื่อง</span>
+                          {tabCounts.repeatable > 0 && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                              {tabCounts.repeatable}
+                            </span>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setQuestTab('milestones');
+                          }}
+                          className={`gui-float-btn relative flex items-center gap-1.5 border-b-2 bg-transparent pb-1 text-xs font-bold whitespace-nowrap shadow-none ${
+                            questTab === 'milestones'
+                              ? 'border-amber-400 text-amber-200'
+                              : 'border-transparent text-slate-400 hover:text-slate-100'
+                          }`}
+                        >
+                          <Award className="h-3.5 w-3.5 text-sky-300" />
+                          <span>เควสความสำเร็จ</span>
+                          {tabCounts.milestones > 0 && (
+                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
+                              {tabCounts.milestones}
+                            </span>
+                          )}
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -1619,133 +1692,542 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         >
                           <PixelUiIcon src={UI_ICON_URLS.quest} alt="เควสรายวัน" size={16} />
                           <span>เควสรายวัน</span>
-                          {dailyClaimable > 0 && (
+                          {tabCounts.daily > 0 && (
                             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
-                              {dailyClaimable}
+                              {tabCounts.daily}
                             </span>
                           )}
                         </button>
+                      </div>
 
-                        <button
-                          type="button"
+                      <div className="flex items-center gap-2">
+                        <ChamferButton
+                          variant="confirm"
+                          shimmer={claimAllPreview.claimedCount > 0}
+                          disabled={claimAllPreview.claimedCount <= 0}
+                          innerClassName="px-3 py-1 text-[11px] whitespace-nowrap"
                           onClick={() => {
-                            soundFX.playUiClick();
-                            setQuestTab('weekly');
+                            soundFX.playConfirmChime();
+                            onClaimAllQuests();
                           }}
-                          className={`gui-float-btn relative flex items-center gap-1.5 border-b-2 bg-transparent pb-1 text-xs font-bold whitespace-nowrap shadow-none ${
-                            questTab === 'weekly'
-                              ? 'border-amber-400 text-amber-200'
-                              : 'border-transparent text-slate-400 hover:text-slate-100'
-                          }`}
                         >
-                          <Crown className="h-3.5 w-3.5 text-amber-300" />
-                          <span>เควสสัปดาห์</span>
-                          {weeklyClaimable > 0 && (
-                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
-                              {weeklyClaimable}
-                            </span>
-                          )}
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                        <Clock className="h-3 w-3 text-[#E6C786]" />
-                        <span>
-                          {questTab === 'daily'
-                            ? 'รีเซ็ตอัตโนมัติทุกวันเวลา 00:00 น.'
-                            : 'รีเซ็ตอัตโนมัติทุกวันจันทร์เวลา 00:00 น.'}
-                        </span>
+                          <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                          <span>
+                            {claimAllPreview.gemsGained > 0
+                              ? `รับทั้งหมด (+${claimAllPreview.gemsGained.toLocaleString()} เพชร)`
+                              : 'รับทั้งหมด'}
+                          </span>
+                        </ChamferButton>
                       </div>
                     </div>
 
-                    {/* Compact 2-column Quest Cards */}
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {activeList.map((q) => {
-                        const rawVal = progressMap[q.metric] ?? 0;
-                        const clamped = Math.min(q.target, rawVal);
-                        const pct = Math.min(100, Math.round((clamped / Math.max(1, q.target)) * 100));
-                        const isClaimed = claimedIds.includes(q.id);
-                        const canClaim = rawVal >= q.target && !isClaimed;
+                    {/* ==================== TAB 1: REPEATABLE QUESTS (เควสต่อเนื่อง) ==================== */}
+                    {questTab === 'repeatable' && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-[#0D1120] px-2.5 py-1.5 text-[11px] text-slate-300">
+                          <span className="flex items-center gap-1.5 font-bold text-amber-200">
+                            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+                            ทำซ้ำได้เรื่อยๆ รับเพชรได้ตลอดไม่มีขีดจำกัด (ขั้นต่ำ 50 เพชร/รอบ)
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                            ดาเมจรวม {formatCompactDmg(rep.totalDamage)} · ดันเจี้ยน {rep.dungeonClears.toLocaleString()} · สังหาร {rep.totalKills.toLocaleString()}
+                          </span>
+                        </div>
 
-                        return (
-                          <div
-                            key={q.id}
-                            className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
-                              canClaim
-                                ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.22)]'
-                                : isClaimed
-                                  ? 'border-emerald-500/30 bg-[#0E1524]/80 opacity-80'
-                                  : 'border-slate-800 bg-[#12182C]'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
-                                  {q.titleThai}
-                                </div>
-                                <div className="mt-1 flex items-center gap-2">
-                                  <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
-                                    <div
-                                      className={`h-full transition-all duration-200 ${
-                                        isClaimed
-                                          ? 'bg-emerald-500'
-                                          : canClaim
-                                            ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
-                                            : 'bg-gradient-to-r from-sky-600 to-sky-400'
-                                      }`}
-                                      style={{ width: `${pct}%` }}
-                                    />
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {/* Card 1: นักรบผู้บ้าคลั่ง (Cumulative Damage Scaling Loop) */}
+                          {(() => {
+                            const canClaim = rep.readyDamageTiers > 0;
+                            const tierNum = (freshProfile.quests.damageTierClaimed ?? 0) + 1;
+                            return (
+                              <div
+                                className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                                  canClaim
+                                    ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.25)]'
+                                    : 'border-slate-800 bg-[#12182C]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                                        นักรบผู้บ้าคลั่ง
+                                      </span>
+                                      <span className="rounded border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
+                                        ขั้น {tierNum}
+                                      </span>
+                                      {rep.readyDamageTiers > 1 && (
+                                        <span className="rounded bg-rose-600/80 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                                          +{rep.readyDamageTiers} ขั้นพร้อมรับ!
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 text-[10px] text-slate-400">
+                                      ทำดาเมจรวมทุกการต่อสู้ถึง {formatCompactDmg(rep.damageTierSpec.target)} (ปรับเป้าอัตโนมัติ)
+                                    </div>
+                                    <div className="mt-1.5 flex items-center gap-2">
+                                      <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                                        <div
+                                          className={`h-full transition-all duration-200 ${
+                                            canClaim
+                                              ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
+                                              : 'bg-gradient-to-r from-rose-500 to-orange-400'
+                                          }`}
+                                          style={{ width: `${dmgPct}%` }}
+                                        />
+                                      </div>
+                                      <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
+                                        {formatCompactDmg(dmgProgressClamped)}/{formatCompactDmg(rep.damageTierSpec.target)}
+                                      </span>
+                                    </div>
                                   </div>
-                                  <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
-                                    {clamped}/{q.target}
-                                  </span>
+
+                                  <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
+                                    <span className="inline-flex items-center gap-1 text-sky-200">
+                                      <CurrencyKitIcon kind="gem" size={14} />+{rep.damageTierSpec.rewardGems}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-end">
+                                  {canClaim ? (
+                                    <ChamferButton
+                                      variant="confirm"
+                                      shimmer
+                                      innerClassName="px-3 py-1 text-xs"
+                                      onClick={() => {
+                                        soundFX.playConfirmChime();
+                                        onClaimQuest('repeatable', 'repeatable_damage');
+                                      }}
+                                    >
+                                      <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                                      <span>รับรางวัล (+{rep.damageTierSpec.rewardGems})</span>
+                                    </ChamferButton>
+                                  ) : (
+                                    <span className="rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                                      กำลังสะสมดาเมจ ({dmgPct}%)
+                                    </span>
+                                  )}
                                 </div>
                               </div>
+                            );
+                          })()}
 
-                              {/* Reward Pill */}
-                              <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
-                                {q.rewardGems ? (
-                                  <span className="inline-flex items-center gap-1 text-sky-200">
-                                    <CurrencyKitIcon kind="gem" size={14} />+{q.rewardGems.toLocaleString()}
+                          {/* Cards 2–4: นักล่าดันเจี้ยน / ผู้พิชิตศัตรู / นักสุ่มผู้มั่งคั่ง */}
+                          {REPEATABLE_LOOP_QUESTS.map((rq) => {
+                            const totalVal =
+                              rq.id === 'repeatable_dungeon'
+                                ? rep.dungeonClears
+                                : rq.id === 'repeatable_kills'
+                                  ? rep.totalKills
+                                  : rep.totalPulls;
+                            const claimedLoops =
+                              rq.id === 'repeatable_dungeon'
+                                ? (freshProfile.quests.dungeonLoopClaimed ?? 0)
+                                : rq.id === 'repeatable_kills'
+                                  ? (freshProfile.quests.killsLoopClaimed ?? 0)
+                                  : (freshProfile.quests.summonsLoopClaimed ?? 0);
+                            const readyLoops =
+                              rq.id === 'repeatable_dungeon'
+                                ? rep.readyDungeonLoops
+                                : rq.id === 'repeatable_kills'
+                                  ? rep.readyKillLoops
+                                  : rep.readySummonLoops;
+
+                            const currentInCycle = Math.max(0, totalVal - claimedLoops * rq.stepTarget);
+                            const clamped = Math.min(rq.stepTarget, currentInCycle);
+                            const pct = Math.min(
+                              100,
+                              Math.round((clamped / Math.max(1, rq.stepTarget)) * 100)
+                            );
+                            const canClaim = readyLoops > 0;
+                            const totalClaimGems = Math.max(1, readyLoops) * rq.rewardGems;
+
+                            return (
+                              <div
+                                key={rq.id}
+                                className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                                  canClaim
+                                    ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.25)]'
+                                    : 'border-slate-800 bg-[#12182C]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                                        {rq.titleThai}
+                                      </span>
+                                      <span className="rounded border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-200">
+                                        รับแล้ว {claimedLoops} รอบ
+                                      </span>
+                                      {readyLoops > 1 && (
+                                        <span className="rounded bg-rose-600/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                                          พร้อมรับ ×{readyLoops} รอบ!
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 text-[10px] text-slate-400">
+                                      {rq.subtitleThai}
+                                    </div>
+                                    <div className="mt-1.5 flex items-center gap-2">
+                                      <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                                        <div
+                                          className={`h-full transition-all duration-200 ${
+                                            canClaim
+                                              ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
+                                              : 'bg-gradient-to-r from-sky-600 to-cyan-400'
+                                          }`}
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                      </div>
+                                      <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
+                                        {clamped.toLocaleString()}/{rq.stepTarget.toLocaleString()}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
+                                    <span className="inline-flex items-center gap-1 text-sky-200">
+                                      <CurrencyKitIcon kind="gem" size={14} />+{rq.rewardGems}/รอบ
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                                    สะสมทั้งหมด {totalVal.toLocaleString()}
                                   </span>
-                                ) : null}
-                                {q.rewardGold ? (
-                                  <span className="inline-flex items-center gap-1 text-[#FFF2CC]">
-                                    <CurrencyKitIcon kind="gold" size={14} />+{q.rewardGold.toLocaleString()}
-                                  </span>
-                                ) : null}
+                                  {canClaim ? (
+                                    <ChamferButton
+                                      variant="confirm"
+                                      shimmer
+                                      innerClassName="px-3 py-1 text-xs"
+                                      onClick={() => {
+                                        soundFX.playConfirmChime();
+                                        onClaimQuest('repeatable', rq.id);
+                                      }}
+                                    >
+                                      <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                                      <span>
+                                        รับรางวัล (+{totalClaimGems.toLocaleString()})
+                                      </span>
+                                    </ChamferButton>
+                                  ) : (
+                                    <span className="rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                                      กำลังดำเนินการ ({pct}%)
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                            </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
 
-                            <div className="flex items-center justify-end">
-                              {isClaimed ? (
-                                <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                  รับรางวัลแล้ว
-                                </span>
-                              ) : canClaim ? (
-                                <ChamferButton
-                                  variant="confirm"
-                                  shimmer
-                                  innerClassName="px-3 py-1 text-xs"
-                                  onClick={() => {
-                                    soundFX.playConfirmChime();
-                                    onClaimQuest(q.category, q.id);
-                                  }}
-                                >
-                                  <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
-                                  <span>รับรางวัล</span>
-                                </ChamferButton>
-                              ) : (
-                                <span className="rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
-                                  กำลังดำเนินการ ({pct}%)
-                                </span>
-                              )}
-                            </div>
+                    {/* ==================== TAB 2: STORY MILESTONES (เควสความสำเร็จ) ==================== */}
+                    {questTab === 'milestones' && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-400/25 bg-[#0D1120] px-2.5 py-1.5 text-[11px] text-slate-300">
+                          <span className="flex items-center gap-1.5 font-bold text-sky-200">
+                            <Crown className="h-3.5 w-3.5 text-amber-300" />
+                            ภารกิจความสำเร็จ: พิชิตบอสด่านสตอรี่บทที่ 1 ถึง 10 ครั้งแรก
+                          </span>
+                          <span className="font-mono text-[10px] text-emerald-300 tabular-nums">
+                            รับแล้ว {claimedMilestones.length}/{STORY_MILESTONE_QUESTS.length} บท
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {STORY_MILESTONE_QUESTS.map((ms) => {
+                            const unlocked = isStoryMilestoneUnlockedByClear(freshProfile, ms.chapter);
+                            const isClaimed = claimedMilestones.includes(ms.id);
+                            const canClaim = unlocked && !isClaimed;
+                            const pct = unlocked ? 100 : 0;
+
+                            return (
+                              <div
+                                key={ms.id}
+                                className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                                  canClaim
+                                    ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.22)]'
+                                    : isClaimed
+                                      ? 'border-emerald-500/30 bg-[#0E1524]/80 opacity-80'
+                                      : 'border-slate-800 bg-[#12182C]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
+                                        {ms.stageId}
+                                      </span>
+                                      <span className="truncate font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                                        {ms.titleThai}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                                      {ms.subtitleThai}
+                                    </div>
+                                    <div className="mt-1.5 flex items-center gap-2">
+                                      <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                                        <div
+                                          className={`h-full transition-all duration-200 ${
+                                            isClaimed
+                                              ? 'bg-emerald-500'
+                                              : canClaim
+                                                ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
+                                                : 'bg-slate-700'
+                                          }`}
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                      </div>
+                                      <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
+                                        {unlocked ? '1/1' : '0/1'}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
+                                    <span className="inline-flex items-center gap-1 text-sky-200">
+                                      <CurrencyKitIcon kind="gem" size={14} />+{ms.rewardGems}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-end">
+                                  {isClaimed ? (
+                                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                                      <CheckCircle2 className="h-3.5 w-3.5" />
+                                      รับรางวัลแล้ว
+                                    </span>
+                                  ) : canClaim ? (
+                                    <ChamferButton
+                                      variant="confirm"
+                                      shimmer
+                                      innerClassName="px-3 py-1 text-xs"
+                                      onClick={() => {
+                                        soundFX.playConfirmChime();
+                                        onClaimQuest('milestones', ms.id);
+                                      }}
+                                    >
+                                      <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                                      <span>รับรางวัล</span>
+                                    </ChamferButton>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                                      <Lock className="h-3 w-3" />
+                                      ยังไม่ผ่านด่าน {ms.stageId}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* ==================== TAB 3: DAILY QUESTS & ONLINE TIMER (เควสรายวัน) ==================== */}
+                    {questTab === 'daily' && (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-[#0D1120] px-2.5 py-1.5 text-[11px]">
+                          <span className="flex items-center gap-1.5 font-bold text-emerald-300">
+                            <Clock className="h-3.5 w-3.5 text-amber-300" />
+                            <span>เวลาออนไลน์วันนี้:</span>
+                            <span className="font-mono text-xs text-white tabular-nums">
+                              {formatMMSS(onlineSecs)}
+                            </span>
+                          </span>
+                          <span className="text-[10.5px] text-slate-400">
+                            รีเซ็ตอัตโนมัติทุกวันเวลา 00:00 น. · ทุกภารกิจแจกขั้นต่ำ 50 เพชร!
+                          </span>
+                        </div>
+
+                        {/* Section A: Online Daily Tiered Quests (5 / 15 / 30 / 60 min) */}
+                        <div className="space-y-1.5">
+                          <div className="font-display text-[11px] font-bold text-amber-200">
+                            ออนไลน์ต่อเนื่องประจำวัน (5 / 15 / 30 / 60 นาที)
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {ONLINE_DAILY_QUESTS.map((oq) => {
+                              const clampedSec = Math.min(oq.targetSeconds, onlineSecs);
+                              const pct = Math.min(
+                                100,
+                                Math.round((clampedSec / Math.max(1, oq.targetSeconds)) * 100)
+                              );
+                              const isClaimed = claimedOnline.includes(oq.id);
+                              const canClaim = onlineSecs >= oq.targetSeconds && !isClaimed;
+
+                              return (
+                                <div
+                                  key={oq.id}
+                                  className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                                    canClaim
+                                      ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.22)]'
+                                      : isClaimed
+                                        ? 'border-emerald-500/30 bg-[#0E1524]/80 opacity-80'
+                                        : 'border-slate-800 bg-[#12182C]'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                                        {oq.titleThai}
+                                      </div>
+                                      <div className="mt-1 flex items-center gap-2">
+                                        <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                                          <div
+                                            className={`h-full transition-all duration-200 ${
+                                              isClaimed
+                                                ? 'bg-emerald-500'
+                                                : canClaim
+                                                  ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
+                                                  : 'bg-gradient-to-r from-emerald-500 to-teal-400'
+                                            }`}
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                        <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
+                                          {formatMMSS(clampedSec)}/{formatMMSS(oq.targetSeconds)}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
+                                      <span className="inline-flex items-center gap-1 text-sky-200">
+                                        <CurrencyKitIcon kind="gem" size={14} />+{oq.rewardGems}
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center justify-end">
+                                    {isClaimed ? (
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        รับรางวัลแล้ว
+                                      </span>
+                                    ) : canClaim ? (
+                                      <ChamferButton
+                                        variant="confirm"
+                                        shimmer
+                                        innerClassName="px-3 py-1 text-xs"
+                                        onClick={() => {
+                                          soundFX.playConfirmChime();
+                                          onClaimQuest('daily', oq.id);
+                                        }}
+                                      >
+                                        <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                                        <span>รับรางวัล</span>
+                                      </ChamferButton>
+                                    ) : (
+                                      <span className="rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                                        กำลังออนไลน์ ({pct}%)
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Section B: Daily Action Quests (ALL >= 50 Gems) */}
+                        <div className="space-y-1.5">
+                          <div className="font-display text-[11px] font-bold text-sky-200">
+                            ภารกิจประจำวัน
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {DAILY_QUESTS.map((q) => {
+                              const rawVal = freshProfile.quests.dailyProgress[q.metric] ?? 0;
+                              const clamped = Math.min(q.target, rawVal);
+                              const pct = Math.min(
+                                100,
+                                Math.round((clamped / Math.max(1, q.target)) * 100)
+                              );
+                              const isClaimed = freshProfile.quests.dailyClaimedIds.includes(q.id);
+                              const canClaim = rawVal >= q.target && !isClaimed;
+
+                              return (
+                                <div
+                                  key={q.id}
+                                  className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 transition-colors ${
+                                    canClaim
+                                      ? 'border-[#E6C786] bg-gradient-to-br from-[#231D3A] via-[#171C34] to-[#111528] shadow-[0_0_14px_rgba(230,199,134,0.22)]'
+                                      : isClaimed
+                                        ? 'border-emerald-500/30 bg-[#0E1524]/80 opacity-80'
+                                        : 'border-slate-800 bg-[#12182C]'
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="truncate font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                                        {q.titleThai}
+                                      </div>
+                                      <div className="mt-1 flex items-center gap-2">
+                                        <div className="h-2 flex-1 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+                                          <div
+                                            className={`h-full transition-all duration-200 ${
+                                              isClaimed
+                                                ? 'bg-emerald-500'
+                                                : canClaim
+                                                  ? 'bg-gradient-to-r from-amber-500 to-[#FFF2CC]'
+                                                  : 'bg-gradient-to-r from-sky-600 to-sky-400'
+                                            }`}
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                        <span className="shrink-0 font-mono text-[11px] font-bold text-slate-200 tabular-nums">
+                                          {clamped}/{q.target}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex shrink-0 flex-col items-end gap-0.5 rounded-lg border border-[#E6C786]/30 bg-[#0A0E1B] px-2 py-1 font-mono text-[11px] font-bold tabular-nums">
+                                      <span className="inline-flex items-center gap-1 text-sky-200">
+                                        <CurrencyKitIcon kind="gem" size={14} />+{q.rewardGems.toLocaleString()}
+                                      </span>
+                                      {q.rewardGold ? (
+                                        <span className="inline-flex items-center gap-1 text-[#FFF2CC]">
+                                          <CurrencyKitIcon kind="gold" size={14} />+{q.rewardGold.toLocaleString()}
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center justify-end">
+                                    {isClaimed ? (
+                                      <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/50 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                        รับรางวัลแล้ว
+                                      </span>
+                                    ) : canClaim ? (
+                                      <ChamferButton
+                                        variant="confirm"
+                                        shimmer
+                                        innerClassName="px-3 py-1 text-xs"
+                                        onClick={() => {
+                                          soundFX.playConfirmChime();
+                                          onClaimQuest('daily', q.id);
+                                        }}
+                                      >
+                                        <Gift className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                                        <span>รับรางวัล</span>
+                                      </ChamferButton>
+                                    ) : (
+                                      <span className="rounded-md border border-slate-700/80 bg-[#0D1120] px-2.5 py-1 text-[11px] font-semibold text-slate-400">
+                                        กำลังดำเนินการ ({pct}%)
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -2847,19 +3329,19 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                   <div className="rounded-lg border border-white/10 bg-slate-900/75 px-2 py-1.5 text-center">
                                     <div className="text-[9px] font-bold text-slate-400">HP พื้นฐาน</div>
                                     <div className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
-                                      {lelouch.baseHP.toLocaleString()}
+                                      {Math.floor(lelouch.baseHP * RARITY_INFO.SECRET.baseStatMult).toLocaleString()}
                                     </div>
                                   </div>
                                   <div className="rounded-lg border border-rose-500/35 bg-rose-950/30 px-2 py-1.5 text-center">
                                     <div className="text-[9px] font-bold text-rose-200/80">ATK พื้นฐาน</div>
                                     <div className="font-mono text-xs font-extrabold text-rose-300 tabular-nums">
-                                      {lelouch.baseATK.toLocaleString()}
+                                      {Math.floor(lelouch.baseATK * RARITY_INFO.SECRET.baseStatMult).toLocaleString()}
                                     </div>
                                   </div>
                                   <div className="rounded-lg border border-white/10 bg-slate-900/75 px-2 py-1.5 text-center">
                                     <div className="text-[9px] font-bold text-slate-400">DEF / SPD</div>
                                     <div className="font-mono text-xs font-extrabold text-sky-300 tabular-nums">
-                                      {lelouch.baseDEF}/{lelouch.baseSPD}
+                                      {Math.floor(lelouch.baseDEF * RARITY_INFO.SECRET.baseStatMult)}/{lelouch.baseSPD}
                                     </div>
                                   </div>
                                   <div className="rounded-lg border border-amber-400/30 bg-amber-950/25 px-2 py-1.5 text-center">

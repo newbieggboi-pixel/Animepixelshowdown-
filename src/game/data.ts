@@ -43,7 +43,14 @@ export type GearSetId =
   | 'SunfirePaladin'
   | 'ShadowMonarch'
   | 'CelestialArchangel';
-export type GameMode = 'Endless' | 'InfiniteTower' | 'Campaign' | 'Dungeon' | 'ElementalRaid' | 'LightEvoDungeon';
+export type GameMode =
+  | 'Endless'
+  | 'InfiniteTower'
+  | 'Campaign'
+  | 'Dungeon'
+  | 'ElementalRaid'
+  | 'LightEvoDungeon'
+  | 'GearDungeon';
 export type RaidDifficulty = 'Normal' | 'Hard' | 'Hell';
 export type TraitRarity = 'Rare' | 'Epic' | 'Legendary' | 'Mythic';
 export type HeroRole = 'tank' | 'fighter' | 'caster' | 'support' | 'marksman' | 'assassin';
@@ -275,6 +282,12 @@ export const STAGE_BACKGROUNDS = {
     Dark: '/assets/backgrounds/bg_boss_dark.jpg',
     Wind: '/assets/backgrounds/bg_boss_wind.jpg',
   } as Record<ElementType, string>,
+  storyChapters: {
+    7: '/assets/bg/bg_chapter7.png',
+    8: '/assets/bg/bg_chapter8.png',
+    9: '/assets/bg/bg_chapter9.png',
+    10: '/assets/bg/bg_chapter10.png',
+  } as Record<number, string>,
   defaultFallback: '/assets/backgrounds/bg_infinite_tower.jpg',
 } as const;
 
@@ -286,10 +299,14 @@ export const ALL_STAGE_BACKGROUND_URLS: readonly string[] = [
   STAGE_BACKGROUNDS.bossByElement.Light,
   STAGE_BACKGROUNDS.bossByElement.Dark,
   STAGE_BACKGROUNDS.bossByElement.Wind,
+  STAGE_BACKGROUNDS.storyChapters[7],
+  STAGE_BACKGROUNDS.storyChapters[8],
+  STAGE_BACKGROUNDS.storyChapters[9],
+  STAGE_BACKGROUNDS.storyChapters[10],
 ];
 
 export interface StoryChapterDefinition {
-  chapter: number; // 1..6
+  chapter: number; // 1..10
   titleThai: string;
   subtitleThai: string;
   element: ElementType;
@@ -304,7 +321,7 @@ export interface StoryChapterDefinition {
   bossFirstClearGems: number;
 }
 
-export const STORY_CHAPTER_COUNT = 6;
+export const STORY_CHAPTER_COUNT = 10;
 export const STORY_STAGES_PER_CHAPTER = 6;
 
 export const STORY_CHAPTERS: StoryChapterDefinition[] = [
@@ -320,7 +337,7 @@ export const STORY_CHAPTERS: StoryChapterDefinition[] = [
     bossAttackType: 'Melee',
     bossProjectileStyle: 'None',
     bossAccentHex: '#34D399',
-    stageFirstClearGems: 40,
+    stageFirstClearGems: 50,
     bossFirstClearGems: 150,
   },
   {
@@ -335,7 +352,7 @@ export const STORY_CHAPTERS: StoryChapterDefinition[] = [
     bossAttackType: 'Melee',
     bossProjectileStyle: 'None',
     bossAccentHex: '#F97316',
-    stageFirstClearGems: 50,
+    stageFirstClearGems: 55,
     bossFirstClearGems: 200,
   },
   {
@@ -350,7 +367,7 @@ export const STORY_CHAPTERS: StoryChapterDefinition[] = [
     bossAttackType: 'Ranged',
     bossProjectileStyle: 'EnergyOrb',
     bossAccentHex: '#38BDF8',
-    stageFirstClearGems: 60,
+    stageFirstClearGems: 65,
     bossFirstClearGems: 250,
   },
   {
@@ -365,7 +382,7 @@ export const STORY_CHAPTERS: StoryChapterDefinition[] = [
     bossAttackType: 'Melee',
     bossProjectileStyle: 'None',
     bossAccentHex: '#2DD4BF',
-    stageFirstClearGems: 70,
+    stageFirstClearGems: 75,
     bossFirstClearGems: 300,
   },
   {
@@ -380,7 +397,7 @@ export const STORY_CHAPTERS: StoryChapterDefinition[] = [
     bossAttackType: 'Ranged',
     bossProjectileStyle: 'LightningBolt',
     bossAccentHex: '#FACC15',
-    stageFirstClearGems: 80,
+    stageFirstClearGems: 85,
     bossFirstClearGems: 350,
   },
   {
@@ -398,6 +415,66 @@ export const STORY_CHAPTERS: StoryChapterDefinition[] = [
     stageFirstClearGems: 100,
     bossFirstClearGems: 500,
   },
+  {
+    chapter: 7,
+    titleThai: 'บทที่ 7: นครลอยฟ้าแห่งสายฟ้า',
+    subtitleThai: 'เกาะศิลาขาวลอยฟ้าและเสาสายฟ้าสีทองกลางพายุเมฆ',
+    element: 'Wind',
+    backdropUrl: STAGE_BACKGROUNDS.storyChapters[7],
+    isBrightBackdrop: true,
+    bossNameThai: 'จักรพรรดิอัสนีบาตผู้ครองเวหา',
+    bossSpriteRow: 10,
+    bossAttackType: 'Ranged',
+    bossProjectileStyle: 'LightningBolt',
+    bossAccentHex: '#FACC15',
+    stageFirstClearGems: 120,
+    bossFirstClearGems: 600,
+  },
+  {
+    chapter: 8,
+    titleThai: 'บทที่ 8: แดนเหมันต์นิรันดร์',
+    subtitleThai: 'ธารน้ำแข็งคริสตัลและซากวิหารใต้แสงออโรรา',
+    element: 'Water',
+    backdropUrl: STAGE_BACKGROUNDS.storyChapters[8],
+    isBrightBackdrop: false,
+    bossNameThai: 'ราชินีเหมันต์นิรันดร์กาล',
+    bossSpriteRow: 7,
+    bossAttackType: 'Ranged',
+    bossProjectileStyle: 'EnergyOrb',
+    bossAccentHex: '#38BDF8',
+    stageFirstClearGems: 145,
+    bossFirstClearGems: 700,
+  },
+  {
+    chapter: 9,
+    titleThai: 'บทที่ 9: ห้วงลึกนรกอเวจี',
+    subtitleThai: 'สะพานหินออบซิเดียนเหนือลาวาเดือดและประตูนรก',
+    element: 'Fire',
+    backdropUrl: STAGE_BACKGROUNDS.storyChapters[9],
+    isBrightBackdrop: false,
+    bossNameThai: 'จอมมารออบซิเดียนแห่งอเวจี',
+    bossSpriteRow: 14,
+    bossAttackType: 'Melee',
+    bossProjectileStyle: 'None',
+    bossAccentHex: '#F97316',
+    stageFirstClearGems: 170,
+    bossFirstClearGems: 850,
+  },
+  {
+    chapter: 10,
+    titleThai: 'บทที่ 10: บัลลังก์แห่งพระเจ้า',
+    subtitleThai: 'มหาวิหารดาราสวรรค์และบัลลังก์แห่งแสงนิรันดร์',
+    element: 'Light',
+    backdropUrl: STAGE_BACKGROUNDS.storyChapters[10],
+    isBrightBackdrop: true,
+    bossNameThai: 'มหาเทพผู้สร้างแห่งดาราจักร',
+    bossSpriteRow: 11,
+    bossAttackType: 'Ranged',
+    bossProjectileStyle: 'LightningBolt',
+    bossAccentHex: '#FDE047',
+    stageFirstClearGems: 200,
+    bossFirstClearGems: 1000,
+  },
 ];
 
 export function getStoryChapter(chapter: number): StoryChapterDefinition {
@@ -414,7 +491,7 @@ export function getStoryStageId(chapter: number, stage: number): string {
 export function getStoryStageIndex(chapter: number, stage: number): number {
   const c = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
   const s = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
-  return (c - 1) * STORY_STAGES_PER_CHAPTER + s; // 1..36
+  return (c - 1) * STORY_STAGES_PER_CHAPTER + s; // 1..60
 }
 
 export function formatStoryChapterStageLabel(rawIndex: number): string {
@@ -480,6 +557,11 @@ export function resolveStageBackground(params: {
     return { url: STAGE_BACKGROUNDS.bossByElement.Light, isBrightBackdrop: true };
   }
 
+  // 2.6 Equipment Farming Dungeon (Ancient Armory) uses the Fire/Forge Citadel backdrop or Dark Moonlit Castle
+  if (mode === 'GearDungeon') {
+    return { url: STAGE_BACKGROUNDS.infiniteTower, isBrightBackdrop: false };
+  }
+
   // 3. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
   if ((mode === 'ElementalRaid' || isBossWave) && bossElement) {
     const url = STAGE_BACKGROUNDS.bossByElement[bossElement] ?? STAGE_BACKGROUNDS.defaultFallback;
@@ -527,7 +609,7 @@ export interface EffectiveHeroStats {
 
 export type ElementalStoneBag = Record<ElementType, number>;
 
-export type QuestCategory = 'daily' | 'weekly';
+export type QuestCategory = 'repeatable' | 'milestones' | 'daily';
 export type QuestMetricKey =
   | 'enemiesKilled'
   | 'wavesCleared'
@@ -538,12 +620,37 @@ export type QuestMetricKey =
 
 export interface QuestDefinition {
   id: string;
-  category: QuestCategory;
+  category: 'daily' | 'weekly';
   titleThai: string;
   metric: QuestMetricKey;
   target: number;
-  rewardGems?: number;
+  rewardGems: number;
   rewardGold?: number;
+}
+
+export interface OnlineDailyQuestDefinition {
+  id: string;
+  minutes: number;
+  targetSeconds: number;
+  titleThai: string;
+  rewardGems: number;
+}
+
+export interface StoryMilestoneQuestDefinition {
+  id: string;
+  chapter: number;
+  stageId: string;
+  titleThai: string;
+  subtitleThai: string;
+  rewardGems: number;
+}
+
+export interface RepeatableLoopQuestDefinition {
+  id: 'repeatable_dungeon' | 'repeatable_kills' | 'repeatable_summons';
+  titleThai: string;
+  subtitleThai: string;
+  stepTarget: number;
+  rewardGems: number;
 }
 
 export interface QuestProgressState {
@@ -553,6 +660,12 @@ export interface QuestProgressState {
   weeklyProgress: Partial<Record<QuestMetricKey, number>>;
   dailyClaimedIds: string[];
   weeklyClaimedIds: string[];
+  damageTierClaimed: number; // Cumulative damage quest tier claimed (0, 1, 2...)
+  dungeonLoopClaimed: number; // Repeatable every 10 dungeon clears claimed count
+  killsLoopClaimed: number; // Repeatable every 100 enemy kills claimed count
+  summonsLoopClaimed: number; // Repeatable every 10 Gacha summons claimed count
+  onlineDailyClaimedIds: string[]; // Daily online minute milestone IDs claimed today
+  milestoneClaimedIds: string[]; // Story chapter completion milestone IDs claimed
 }
 
 export interface RedeemCodeDefinition {
@@ -587,16 +700,21 @@ export interface PlayerProfile {
   highestInfiniteRewardedWave: number; // Highest Endless wave that has granted Gems (default 0)
   towerFloor: number; // Infinite Tower (หอคอยไร้สิ้นสุด) current/highest floor
   campaignStage: number;
-  maxStoryChapter: number; // 1..6 highest unlocked Story chapter
+  maxStoryChapter: number; // 1..10 highest unlocked Story chapter
   maxStoryStage: number; // 1..6 highest unlocked sub-stage in maxStoryChapter
-  clearedStoryStages: string[]; // e.g. ["1-1", "1-2", ..., "6-6"] for first-clear Gem tracking
+  clearedStoryStages: string[]; // e.g. ["1-1", "1-2", ..., "10-6"] for first-clear Gem tracking
+  clearedLightEvoDungeon: boolean; // True once player has cleared Light Evolution Dungeon Wave 3
+  clearedGearDungeonTiers: number[]; // Tiers (1..4) cleared at Wave 3 for Sweep access
   enhancementStones: number; // หินตีบวกพื้นฐาน
   traitTokens: number; // หินสุ่มนิสัย
   soulShards: number; // เศษวิญญาณ
   starFragments: number; // เศษดาว
   gokuEvoStones: number; // หินอีโวโกคู (สำหรับวิวัฒนาการ โกคู SSR -> โกคู God UR)
   awakeStones: number; // หินปลุกพลัง Awake Stone (สำหรับวิวัฒนาการ โกคู God UR -> GOKU UI SECRET)
-  totalEnemiesKilled: number; // จำนวนศัตรูที่กำจัดสะสมทั้งหมด (ปลดล็อกเงื่อนไข GOKU UI: 500 ตัว)
+  totalEnemiesKilled: number; // จำนวนศัตรูที่กำจัดสะสมทั้งหมด
+  totalDamageDealt: number; // ดาเมจรวมสะสมทั้งหมดจากฮีโร่ในทีม
+  dungeonClearsCount: number; // จำนวนครั้งที่เคลียร์หรือกวาดล้างดันเจี้ยนสะสม
+  onlineSecondsToday: number; // เวลาออนไลน์สะสมของวันนี้ (วินาที · รีเซ็ต 00:00 น.)
   evoKeys: number; // กุญแจอีโว (สูงสุด 10/10, รีเจน +1 ทุก 2 ชม.)
   lastEvoKeyTimestamp: number | null; // Timestamp เริ่มนับคูลดาวน์กุญแจอีโว (null เมื่อเต็ม 10/10)
   elementalStones: ElementalStoneBag; // หินธาตุ 5 ธาตุ
@@ -748,6 +866,7 @@ export const RARITY_INFO: Record<
     borderClass: string;
     textClass: string;
     baseStars: number;
+    baseStatMult: number;
     levelGrowth: number;
     gachaRate: number;
     skillMultiplier: number;
@@ -767,7 +886,8 @@ export const RARITY_INFO: Record<
     borderClass: 'border-slate-400/65',
     textClass: 'text-slate-300',
     baseStars: 1,
-    levelGrowth: 0.07,
+    baseStatMult: 1.0,
+    levelGrowth: 0.09,
     gachaRate: 64,
     skillMultiplier: 1.6,
     defIgnore: 0,
@@ -785,7 +905,8 @@ export const RARITY_INFO: Record<
     borderClass: 'border-emerald-400/70',
     textClass: 'text-emerald-300',
     baseStars: 1,
-    levelGrowth: 0.085,
+    baseStatMult: 1.0,
+    levelGrowth: 0.11,
     gachaRate: 25,
     skillMultiplier: 2.1,
     defIgnore: 0,
@@ -803,7 +924,8 @@ export const RARITY_INFO: Record<
     borderClass: 'border-amber-400/80',
     textClass: 'text-amber-300',
     baseStars: 1,
-    levelGrowth: 0.105,
+    baseStatMult: 1.0,
+    levelGrowth: 0.14,
     gachaRate: 10,
     skillMultiplier: 2.8,
     defIgnore: 0,
@@ -821,7 +943,8 @@ export const RARITY_INFO: Record<
     borderClass: 'border-fuchsia-400/90',
     textClass: 'text-fuchsia-300',
     baseStars: 1,
-    levelGrowth: 0.14,
+    baseStatMult: 1.35,
+    levelGrowth: 0.19,
     gachaRate: 1,
     skillMultiplier: 5.5,
     defIgnore: 0.25,
@@ -839,7 +962,8 @@ export const RARITY_INFO: Record<
     borderClass: 'border-rose-500 shadow-[0_0_16px_rgba(244,63,94,0.48)]',
     textClass: 'text-rose-300',
     baseStars: 1,
-    levelGrowth: 0.16,
+    baseStatMult: 1.6,
+    levelGrowth: 0.23,
     gachaRate: 0,
     skillMultiplier: 6.5,
     defIgnore: 0.35,
@@ -1867,7 +1991,109 @@ export const GAME_MODES: Record<
     gemBonus: 0,
     dropRate: 0,
   },
+  GearDungeon: {
+    id: 'GearDungeon',
+    nameThai: 'ดันเจี้ยนฟาร์มอุปกรณ์ (คลังแสงโบราณ)',
+    subtitleThai: 'เลือก 4 ระดับความยาก ล่าอุปกรณ์ระดับ R–UR ครบทุกช่อง (ใช้กุญแจดันเจี้ยนร่วมกัน · แพ้ไม่เสียกุญแจ)',
+    enemyScale: 1.0,
+    goldMult: 1.5,
+    gemBonus: 0,
+    dropRate: 1.0,
+  },
 };
+
+export interface GearDungeonTierDef {
+  tier: 1 | 2 | 3 | 4;
+  titleThai: string;
+  subtitleThai: string;
+  recommendedCP: number;
+  rarityLabel: string;
+  goldReward: number;
+  expReward: number;
+  enhanceStonesReward: number;
+  bonusSecondDropChance: number;
+  rarityWeights: { rarity: GearRarity; weight: number }[];
+  bossElement: ElementType;
+  bossNameThai: string;
+}
+
+export const GEAR_DUNGEON_WAVES = 3;
+
+export const GEAR_DUNGEON_TIERS: GearDungeonTierDef[] = [
+  {
+    tier: 1,
+    titleThai: 'ระดับ 1 · คลังแสงชั้นนอก',
+    subtitleThai: 'ดรอปอุปกรณ์ R–SR การันตี 1 ชิ้นต่อรอบ',
+    recommendedCP: 1800,
+    rarityLabel: 'R – SR',
+    goldReward: 700,
+    expReward: 150,
+    enhanceStonesReward: 2,
+    bonusSecondDropChance: 0.15,
+    rarityWeights: [
+      { rarity: 'R', weight: 65 },
+      { rarity: 'SR', weight: 35 },
+    ],
+    bossElement: 'Wind',
+    bossNameThai: 'โกเลมศิลาเฝ้าคลังแสง',
+  },
+  {
+    tier: 2,
+    titleThai: 'ระดับ 2 · โถงศาสตราโบราณ',
+    subtitleThai: 'ดรอปอุปกรณ์ SR–SSR การันตี 1 ชิ้นต่อรอบ',
+    recommendedCP: 5500,
+    rarityLabel: 'SR – SSR',
+    goldReward: 1250,
+    expReward: 260,
+    enhanceStonesReward: 4,
+    bonusSecondDropChance: 0.25,
+    rarityWeights: [
+      { rarity: 'SR', weight: 60 },
+      { rarity: 'SSR', weight: 40 },
+    ],
+    bossElement: 'Fire',
+    bossNameThai: 'อัศวินเตาหลอมอัคคี',
+  },
+  {
+    tier: 3,
+    titleThai: 'ระดับ 3 · วิหารราชันย์เหล็กไหล',
+    subtitleThai: 'ดรอปอุปกรณ์ SSR–UR การันตี 1 ชิ้นต่อรอบ',
+    recommendedCP: 14000,
+    rarityLabel: 'SSR – UR',
+    goldReward: 2100,
+    expReward: 420,
+    enhanceStonesReward: 6,
+    bonusSecondDropChance: 0.35,
+    rarityWeights: [
+      { rarity: 'SSR', weight: 72 },
+      { rarity: 'UR', weight: 28 },
+    ],
+    bossElement: 'Water',
+    bossNameThai: 'จอมทัพเหล็กไหลเหมันต์',
+  },
+  {
+    tier: 4,
+    titleThai: 'ระดับ 4 · มหาวิหารเทพศาสตรา',
+    subtitleThai: 'อัตรา UR สูง 55%! ดรอป SSR–UR (มีโอกาสได้ 2 ชิ้น)',
+    recommendedCP: 32000,
+    rarityLabel: 'SSR – UR+',
+    goldReward: 3500,
+    expReward: 650,
+    enhanceStonesReward: 10,
+    bonusSecondDropChance: 0.45,
+    rarityWeights: [
+      { rarity: 'SSR', weight: 45 },
+      { rarity: 'UR', weight: 55 },
+    ],
+    bossElement: 'Dark',
+    bossNameThai: 'เทพเจ้าแห่งคลังแสงนิรันดร์',
+  },
+];
+
+export function getGearDungeonTierDef(tier: number): GearDungeonTierDef {
+  const clamped = Math.max(1, Math.min(4, Math.floor(tier) || 1));
+  return GEAR_DUNGEON_TIERS[clamped - 1] ?? GEAR_DUNGEON_TIERS[0];
+}
 
 export function getElementMultiplier(
   attacker: ElementType,
@@ -1878,17 +2104,17 @@ export function getElementMultiplier(
     (attacker === 'Wind' && defender === 'Water') ||
     (attacker === 'Water' && defender === 'Fire')
   ) {
-    return { multiplier: 1.3, note: 'ได้เปรียบธาตุ!' };
+    return { multiplier: 1.3, note: 'แพ้ทาง!' };
   }
   if (
     (attacker === 'Fire' && defender === 'Water') ||
     (attacker === 'Water' && defender === 'Wind') ||
     (attacker === 'Wind' && defender === 'Fire')
   ) {
-    return { multiplier: 0.85, note: 'เสียเปรียบธาตุ' };
+    return { multiplier: 0.8, note: 'ต้านทาน' };
   }
   if ((attacker === 'Light' && defender === 'Dark') || (attacker === 'Dark' && defender === 'Light')) {
-    return { multiplier: 1.25, note: 'ธาตุขั้วตรงข้าม!' };
+    return { multiplier: 1.25, note: 'แพ้ทาง!' };
   }
   return { multiplier: 1.0, note: null };
 }
@@ -4295,11 +4521,58 @@ export function rollTowerGearDrop(towerFloor: number, isBoss = false): string {
 }
 
 export function rollWaveGearDrop(wave: number, isBoss: boolean, mode: GameMode): string | null {
-  // Equipment drops EXCLUSIVELY in Infinite Tower ('InfiniteTower') — never in Endless, story, dungeon, or raid waves
+  // Equipment drops in Infinite Tower ('InfiniteTower') and Ancient Armory ('GearDungeon')
   if (mode !== 'InfiniteTower') return null;
   const dropChance = isBoss ? 1.0 : 0.72;
   if (Math.random() > dropChance) return null;
   return rollTowerGearDrop(wave, isBoss);
+}
+
+export function rollGearDungeonDrops(tier: number): string[] {
+  const def = getGearDungeonTierDef(tier);
+  const pickOne = (weights: { rarity: GearRarity; weight: number }[]): string => {
+    const totalW = weights.reduce((s, w) => s + w.weight, 0);
+    let r = Math.random() * totalW;
+    let chosen: GearRarity = weights[0]?.rarity ?? 'R';
+    for (const w of weights) {
+      r -= w.weight;
+      if (r <= 0) {
+        chosen = w.rarity;
+        break;
+      }
+    }
+    const pool = Object.values(GEAR_TEMPLATES).filter((t) => t.rarity === chosen);
+    return pool[Math.floor(Math.random() * pool.length)]?.templateId ?? 'wpn_vanguard_steel';
+  };
+
+  const drops: string[] = [pickOne(def.rarityWeights)];
+  if (Math.random() < def.bonusSecondDropChance) {
+    // Bonus second drop uses tier weights (capped to one rarity lower or same tier for excitement)
+    drops.push(pickOne(def.rarityWeights));
+  }
+  return drops;
+}
+
+export function computeStoryStageSweepRewards(
+  chapter: number,
+  stage: number
+): {
+  gold: number;
+  exp: number;
+  enhanceStones: number;
+  elementalStones: number;
+  element: ElementType;
+} {
+  const stageIdx = getStoryStageIndex(chapter, stage);
+  const chDef = getStoryChapter(chapter);
+  const isChapterBoss = stage === STORY_STAGES_PER_CHAPTER;
+  return {
+    gold: Math.floor((110 + stageIdx * 42) * (isChapterBoss ? 2.6 : 1)),
+    exp: Math.floor((42 + stageIdx * 16) * (isChapterBoss ? 2.2 : 1)),
+    enhanceStones: isChapterBoss ? 4 : 1,
+    elementalStones: isChapterBoss ? 2 : 0,
+    element: chDef.element,
+  };
 }
 
 export function calculateHeroStats(
@@ -4330,12 +4603,14 @@ export function calculateHeroStats(
   const clampedLevel = Math.min(owned.levelCap, Math.max(1, owned.level));
   const clampedStars = Math.max(0, Math.min(MAX_HERO_STARS, Math.floor(owned.stars || 0)));
   const breakthroughTier = owned.levelCap === 80 ? 3 : owned.levelCap === 60 ? 2 : owned.levelCap === 40 ? 1 : 0;
-  const rarityGrowth = RARITY_INFO[def.rarity].levelGrowth; // R: 7%, SR: 8.5%, SSR: 10.5%, UR: 14%
-  const levelMult = 1 + (clampedLevel - 1) * rarityGrowth + breakthroughTier * 0.14;
+  const rarityInfo = RARITY_INFO[def.rarity];
+  const rarityGrowth = rarityInfo.levelGrowth; // R: 9%, SR: 11%, SSR: 14%, UR: 19%, SECRET: 23%
+  const baseStatMult = rarityInfo.baseStatMult; // UR: +35%, SECRET: +60%
+  const levelMult = 1 + (clampedLevel - 1) * rarityGrowth + breakthroughTier * 0.2;
   // Each Star permanently boosts HP, ATK, DEF and Ultimate Skill multiplier by +15%
   const starMult = 1 + clampedStars * HERO_STAR_BOOST_PER_LEVEL;
   const ultStarMultiplier = 1 + clampedStars * HERO_STAR_BOOST_PER_LEVEL;
-  const totalMult = levelMult * starMult;
+  const totalMult = baseStatMult * levelMult * starMult;
 
   let hp = Math.floor(def.baseHP * totalMult);
   let atk = Math.floor(def.baseATK * totalMult);
@@ -4626,7 +4901,7 @@ export function getExpNeeded(level: number): number {
   return Math.floor(100 * Math.pow(level, 1.35));
 }
 
-// ==================== DAILY / WEEKLY QUESTS, REDEEM CODES & 7-DAY LOGIN ====================
+// ==================== CONTINUOUS / MILESTONE / DAILY QUESTS (MIN 50 GEMS) ====================
 
 export const DAILY_QUESTS: QuestDefinition[] = [
   {
@@ -4640,9 +4915,10 @@ export const DAILY_QUESTS: QuestDefinition[] = [
   {
     id: 'daily_waves_5',
     category: 'daily',
-    titleThai: 'ผ่านเวฟ 5 ครั้ง',
+    titleThai: 'ผ่านเวฟหรือด่าน 5 ครั้ง',
     metric: 'wavesCleared',
     target: 5,
+    rewardGems: 50,
     rewardGold: 500,
   },
   {
@@ -4651,7 +4927,7 @@ export const DAILY_QUESTS: QuestDefinition[] = [
     titleThai: 'อัปเกรดฮีโร่หรืออุปกรณ์ 1 ครั้ง',
     metric: 'anyUpgrades',
     target: 1,
-    rewardGems: 30,
+    rewardGems: 50,
   },
   {
     id: 'daily_summon_1',
@@ -4662,6 +4938,97 @@ export const DAILY_QUESTS: QuestDefinition[] = [
     rewardGems: 50,
   },
 ];
+
+export const ONLINE_DAILY_QUESTS: OnlineDailyQuestDefinition[] = [
+  {
+    id: 'online_5m',
+    minutes: 5,
+    targetSeconds: 5 * 60,
+    titleThai: 'ออนไลน์ต่อเนื่อง 5 นาที',
+    rewardGems: 50,
+  },
+  {
+    id: 'online_15m',
+    minutes: 15,
+    targetSeconds: 15 * 60,
+    titleThai: 'ออนไลน์ต่อเนื่อง 15 นาที',
+    rewardGems: 80,
+  },
+  {
+    id: 'online_30m',
+    minutes: 30,
+    targetSeconds: 30 * 60,
+    titleThai: 'ออนไลน์ต่อเนื่อง 30 นาที',
+    rewardGems: 120,
+  },
+  {
+    id: 'online_60m',
+    minutes: 60,
+    targetSeconds: 60 * 60,
+    titleThai: 'ออนไลน์ต่อเนื่อง 60 นาที',
+    rewardGems: 200,
+  },
+];
+
+export const REPEATABLE_LOOP_QUESTS: RepeatableLoopQuestDefinition[] = [
+  {
+    id: 'repeatable_dungeon',
+    titleThai: 'นักล่าดันเจี้ยน',
+    subtitleThai: 'ผ่านดันเจี้ยนใดก็ได้ครบทุกๆ 10 ครั้ง (รวมกวาดล้าง)',
+    stepTarget: 10,
+    rewardGems: 100,
+  },
+  {
+    id: 'repeatable_kills',
+    titleThai: 'ผู้พิชิตศัตรู',
+    subtitleThai: 'กำจัดศัตรูสะสมครบทุกๆ 100 ตัว',
+    stepTarget: 100,
+    rewardGems: 50,
+  },
+  {
+    id: 'repeatable_summons',
+    titleThai: 'นักสุ่มผู้มั่งคั่ง',
+    subtitleThai: 'สุ่มกาชาอัญเชิญฮีโร่ครบทุกๆ 10 ครั้ง',
+    stepTarget: 10,
+    rewardGems: 60,
+  },
+];
+
+const STORY_MILESTONE_GEMS_BY_CHAPTER: number[] = [100, 120, 140, 160, 180, 200, 220, 250, 275, 300];
+
+export const STORY_MILESTONE_QUESTS: StoryMilestoneQuestDefinition[] = STORY_CHAPTERS.map((ch, idx) => ({
+  id: `story_ch_${ch.chapter}`,
+  chapter: ch.chapter,
+  stageId: `${ch.chapter}-${STORY_STAGES_PER_CHAPTER}`,
+  titleThai: `พิชิตด่านสตอรี่ ${ch.chapter}-${STORY_STAGES_PER_CHAPTER}`,
+  subtitleThai: `ผ่านบอส ${ch.titleThai} (${ch.bossNameThai}) ครั้งแรก`,
+  rewardGems: STORY_MILESTONE_GEMS_BY_CHAPTER[idx] ?? 100 + idx * 20,
+}));
+
+export function getDamageQuestTierSpec(tierIndex: number): {
+  tier: number;
+  target: number;
+  rewardGems: number;
+} {
+  const safeTier = Math.max(0, Math.floor(tierIndex) || 0);
+  if (safeTier === 0) return { tier: 0, target: 100_000, rewardGems: 50 };
+  if (safeTier === 1) return { tier: 1, target: 1_000_000, rewardGems: 75 };
+  if (safeTier === 2) return { tier: 2, target: 10_000_000, rewardGems: 100 };
+  if (safeTier === 3) return { tier: 3, target: 50_000_000, rewardGems: 125 };
+  if (safeTier === 4) return { tier: 4, target: 100_000_000, rewardGems: 150 };
+  return {
+    tier: safeTier,
+    target: 100_000_000 + (safeTier - 4) * 150_000_000,
+    rewardGems: 150,
+  };
+}
+
+export function isStoryMilestoneUnlockedByClear(profile: PlayerProfile, chapter: number): boolean {
+  const stageId = `${chapter}-${STORY_STAGES_PER_CHAPTER}`;
+  if ((profile.clearedStoryStages ?? []).includes(stageId)) return true;
+  const maxIdx = getStoryStageIndex(profile.maxStoryChapter || 1, profile.maxStoryStage || 1);
+  return maxIdx > getStoryStageIndex(chapter, STORY_STAGES_PER_CHAPTER);
+}
 
 export const WEEKLY_QUESTS: QuestDefinition[] = [
   {
@@ -4678,6 +5045,7 @@ export const WEEKLY_QUESTS: QuestDefinition[] = [
     titleThai: 'ผ่านเวฟ 40 ครั้ง',
     metric: 'wavesCleared',
     target: 40,
+    rewardGems: 100,
     rewardGold: 3000,
   },
   {
@@ -4773,6 +5141,12 @@ export function createInitialQuestProgress(now: Date = new Date()): QuestProgres
     weeklyProgress: {},
     dailyClaimedIds: [],
     weeklyClaimedIds: [],
+    damageTierClaimed: 0,
+    dungeonLoopClaimed: 0,
+    killsLoopClaimed: 0,
+    summonsLoopClaimed: 0,
+    onlineDailyClaimedIds: [],
+    milestoneClaimedIds: [],
   };
 }
 
@@ -4787,13 +5161,16 @@ export function refreshQuestResets(profile: PlayerProfile, now: Date = new Date(
   }
   return {
     ...profile,
+    onlineSecondsToday: needDailyReset ? 0 : (profile.onlineSecondsToday ?? 0),
     quests: {
+      ...cur,
       dailyDateKey: todayKey,
       weeklyWeekKey: weekKey,
       dailyProgress: needDailyReset ? {} : cur.dailyProgress,
       weeklyProgress: needWeeklyReset ? {} : cur.weeklyProgress,
       dailyClaimedIds: needDailyReset ? [] : cur.dailyClaimedIds,
       weeklyClaimedIds: needWeeklyReset ? [] : cur.weeklyClaimedIds,
+      onlineDailyClaimedIds: needDailyReset ? [] : (cur.onlineDailyClaimedIds ?? []),
     },
   };
 }
@@ -4833,22 +5210,324 @@ export function incrementQuestMetrics(
   };
 }
 
-export function getClaimableQuestCount(profile: PlayerProfile, now: Date = new Date()): number {
+export function getRepeatableQuestMetrics(profile: PlayerProfile) {
+  const q = profile.quests;
+  const damageTierSpec = getDamageQuestTierSpec(q.damageTierClaimed ?? 0);
+  const totalDamage = profile.totalDamageDealt ?? 0;
+  let readyDamageTiers = 0;
+  while (totalDamage >= getDamageQuestTierSpec((q.damageTierClaimed ?? 0) + readyDamageTiers).target) {
+    readyDamageTiers += 1;
+    if (readyDamageTiers > 50) break;
+  }
+
+  const dungeonClears = profile.dungeonClearsCount ?? 0;
+  const readyDungeonLoops = Math.max(
+    0,
+    Math.floor(dungeonClears / 10) - (q.dungeonLoopClaimed ?? 0)
+  );
+
+  const totalKills = profile.totalEnemiesKilled ?? 0;
+  const readyKillLoops = Math.max(0, Math.floor(totalKills / 100) - (q.killsLoopClaimed ?? 0));
+
+  const totalPulls = profile.totalPulls ?? 0;
+  const readySummonLoops = Math.max(0, Math.floor(totalPulls / 10) - (q.summonsLoopClaimed ?? 0));
+
+  return {
+    damageTierSpec,
+    totalDamage,
+    readyDamageTiers,
+    dungeonClears,
+    readyDungeonLoops,
+    totalKills,
+    readyKillLoops,
+    totalPulls,
+    readySummonLoops,
+  };
+}
+
+export function getQuestTabClaimableCounts(
+  profile: PlayerProfile,
+  extraOnlineSeconds = 0,
+  now: Date = new Date()
+): {
+  repeatable: number;
+  milestones: number;
+  daily: number;
+  total: number;
+} {
   const fresh = refreshQuestResets(profile, now);
-  let count = 0;
-  for (const q of DAILY_QUESTS) {
-    const progress = fresh.quests.dailyProgress[q.metric] ?? 0;
-    if (progress >= q.target && !fresh.quests.dailyClaimedIds.includes(q.id)) {
-      count += 1;
+  const rep = getRepeatableQuestMetrics(fresh);
+
+  const repeatable =
+    (rep.readyDamageTiers > 0 ? 1 : 0) +
+    (rep.readyDungeonLoops > 0 ? 1 : 0) +
+    (rep.readyKillLoops > 0 ? 1 : 0) +
+    (rep.readySummonLoops > 0 ? 1 : 0);
+
+  const claimedMilestones = fresh.quests.milestoneClaimedIds ?? [];
+  const milestones = STORY_MILESTONE_QUESTS.filter(
+    (m) => isStoryMilestoneUnlockedByClear(fresh, m.chapter) && !claimedMilestones.includes(m.id)
+  ).length;
+
+  const dailyActionCount = DAILY_QUESTS.filter(
+    (q) =>
+      (fresh.quests.dailyProgress[q.metric] ?? 0) >= q.target &&
+      !fresh.quests.dailyClaimedIds.includes(q.id)
+  ).length;
+
+  const totalOnlineSec = (fresh.onlineSecondsToday ?? 0) + Math.max(0, extraOnlineSeconds);
+  const claimedOnline = fresh.quests.onlineDailyClaimedIds ?? [];
+  const dailyOnlineCount = ONLINE_DAILY_QUESTS.filter(
+    (q) => totalOnlineSec >= q.targetSeconds && !claimedOnline.includes(q.id)
+  ).length;
+
+  const daily = dailyActionCount + dailyOnlineCount;
+  return {
+    repeatable,
+    milestones,
+    daily,
+    total: repeatable + milestones + daily,
+  };
+}
+
+export function getClaimableQuestCount(profile: PlayerProfile, now: Date = new Date()): number {
+  return getQuestTabClaimableCounts(profile, 0, now).total;
+}
+
+export function claimQuestById(
+  profile: PlayerProfile,
+  category: QuestCategory,
+  questId: string,
+  now: Date = new Date()
+): { updated: PlayerProfile; gemsGained: number; goldGained: number; summaryLabel: string } | null {
+  const cur = refreshQuestResets(profile, now);
+
+  if (category === 'daily') {
+    const onlineQuest = ONLINE_DAILY_QUESTS.find((q) => q.id === questId);
+    if (onlineQuest) {
+      const claimedOnline = cur.quests.onlineDailyClaimedIds ?? [];
+      if (
+        (cur.onlineSecondsToday ?? 0) < onlineQuest.targetSeconds ||
+        claimedOnline.includes(onlineQuest.id)
+      ) {
+        return null;
+      }
+      const updated: PlayerProfile = {
+        ...cur,
+        gems: cur.gems + onlineQuest.rewardGems,
+        quests: {
+          ...cur.quests,
+          onlineDailyClaimedIds: [...claimedOnline, onlineQuest.id],
+        },
+      };
+      return {
+        updated,
+        gemsGained: onlineQuest.rewardGems,
+        goldGained: 0,
+        summaryLabel: onlineQuest.titleThai,
+      };
+    }
+
+    const dailyQuest = DAILY_QUESTS.find((q) => q.id === questId);
+    if (!dailyQuest) return null;
+    if (
+      (cur.quests.dailyProgress[dailyQuest.metric] ?? 0) < dailyQuest.target ||
+      cur.quests.dailyClaimedIds.includes(dailyQuest.id)
+    ) {
+      return null;
+    }
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + dailyQuest.rewardGems,
+      gold: cur.gold + (dailyQuest.rewardGold ?? 0),
+      quests: {
+        ...cur.quests,
+        dailyClaimedIds: [...cur.quests.dailyClaimedIds, dailyQuest.id],
+      },
+    };
+    return {
+      updated,
+      gemsGained: dailyQuest.rewardGems,
+      goldGained: dailyQuest.rewardGold ?? 0,
+      summaryLabel: dailyQuest.titleThai,
+    };
+  }
+
+  if (category === 'milestones') {
+    const ms = STORY_MILESTONE_QUESTS.find((m) => m.id === questId);
+    const claimedMs = cur.quests.milestoneClaimedIds ?? [];
+    if (!ms || !isStoryMilestoneUnlockedByClear(cur, ms.chapter) || claimedMs.includes(ms.id)) {
+      return null;
+    }
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + ms.rewardGems,
+      quests: {
+        ...cur.quests,
+        milestoneClaimedIds: [...claimedMs, ms.id],
+      },
+    };
+    return {
+      updated,
+      gemsGained: ms.rewardGems,
+      goldGained: 0,
+      summaryLabel: ms.titleThai,
+    };
+  }
+
+  // Repeatable quests
+  if (questId === 'repeatable_damage') {
+    const curTier = cur.quests.damageTierClaimed ?? 0;
+    const spec = getDamageQuestTierSpec(curTier);
+    if ((cur.totalDamageDealt ?? 0) < spec.target) {
+      return null;
+    }
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + spec.rewardGems,
+      quests: {
+        ...cur.quests,
+        damageTierClaimed: curTier + 1,
+      },
+    };
+    return {
+      updated,
+      gemsGained: spec.rewardGems,
+      goldGained: 0,
+      summaryLabel: `นักรบผู้บ้าคลั่ง (ขั้น ${curTier + 1})`,
+    };
+  }
+
+  if (questId === 'repeatable_dungeon') {
+    const claimedLoops = cur.quests.dungeonLoopClaimed ?? 0;
+    const ready = Math.max(0, Math.floor((cur.dungeonClearsCount ?? 0) / 10) - claimedLoops);
+    if (ready <= 0) return null;
+    const gemsGained = ready * 100;
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + gemsGained,
+      quests: {
+        ...cur.quests,
+        dungeonLoopClaimed: claimedLoops + ready,
+      },
+    };
+    return {
+      updated,
+      gemsGained,
+      goldGained: 0,
+      summaryLabel: `นักล่าดันเจี้ยน ×${ready} รอบ`,
+    };
+  }
+
+  if (questId === 'repeatable_kills') {
+    const claimedLoops = cur.quests.killsLoopClaimed ?? 0;
+    const ready = Math.max(0, Math.floor((cur.totalEnemiesKilled ?? 0) / 100) - claimedLoops);
+    if (ready <= 0) return null;
+    const gemsGained = ready * 50;
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + gemsGained,
+      quests: {
+        ...cur.quests,
+        killsLoopClaimed: claimedLoops + ready,
+      },
+    };
+    return {
+      updated,
+      gemsGained,
+      goldGained: 0,
+      summaryLabel: `ผู้พิชิตศัตรู ×${ready} รอบ`,
+    };
+  }
+
+  if (questId === 'repeatable_summons') {
+    const claimedLoops = cur.quests.summonsLoopClaimed ?? 0;
+    const ready = Math.max(0, Math.floor((cur.totalPulls ?? 0) / 10) - claimedLoops);
+    if (ready <= 0) return null;
+    const gemsGained = ready * 60;
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + gemsGained,
+      quests: {
+        ...cur.quests,
+        summonsLoopClaimed: claimedLoops + ready,
+      },
+    };
+    return {
+      updated,
+      gemsGained,
+      goldGained: 0,
+      summaryLabel: `นักสุ่มผู้มั่งคั่ง ×${ready} รอบ`,
+    };
+  }
+
+  return null;
+}
+
+export function claimAllReadyQuests(
+  profile: PlayerProfile,
+  now: Date = new Date()
+): { updated: PlayerProfile; gemsGained: number; goldGained: number; claimedCount: number } {
+  let cur = refreshQuestResets(profile, now);
+  let gemsGained = 0;
+  let goldGained = 0;
+  let claimedCount = 0;
+
+  // 1. Repeatable Damage tiers (claim all reached tiers in sequence)
+  let guard = 0;
+  while (guard < 50) {
+    guard += 1;
+    const res = claimQuestById(cur, 'repeatable', 'repeatable_damage', now);
+    if (!res) break;
+    cur = res.updated;
+    gemsGained += res.gemsGained;
+    goldGained += res.goldGained;
+    claimedCount += 1;
+  }
+
+  // 2. Repeatable loop quests
+  for (const id of ['repeatable_dungeon', 'repeatable_kills', 'repeatable_summons'] as const) {
+    const res = claimQuestById(cur, 'repeatable', id, now);
+    if (res) {
+      cur = res.updated;
+      gemsGained += res.gemsGained;
+      goldGained += res.goldGained;
+      claimedCount += 1;
     }
   }
-  for (const q of WEEKLY_QUESTS) {
-    const progress = fresh.quests.weeklyProgress[q.metric] ?? 0;
-    if (progress >= q.target && !fresh.quests.weeklyClaimedIds.includes(q.id)) {
-      count += 1;
+
+  // 3. Story Milestones
+  for (const ms of STORY_MILESTONE_QUESTS) {
+    const res = claimQuestById(cur, 'milestones', ms.id, now);
+    if (res) {
+      cur = res.updated;
+      gemsGained += res.gemsGained;
+      goldGained += res.goldGained;
+      claimedCount += 1;
     }
   }
-  return count;
+
+  // 4. Daily Action & Daily Online quests
+  for (const dq of DAILY_QUESTS) {
+    const res = claimQuestById(cur, 'daily', dq.id, now);
+    if (res) {
+      cur = res.updated;
+      gemsGained += res.gemsGained;
+      goldGained += res.goldGained;
+      claimedCount += 1;
+    }
+  }
+  for (const oq of ONLINE_DAILY_QUESTS) {
+    const res = claimQuestById(cur, 'daily', oq.id, now);
+    if (res) {
+      cur = res.updated;
+      gemsGained += res.gemsGained;
+      goldGained += res.goldGained;
+      claimedCount += 1;
+    }
+  }
+
+  return { updated: cur, gemsGained, goldGained, claimedCount };
 }
 
 export function canClaimDailyLogin(profile: PlayerProfile, now: Date = new Date()): boolean {
@@ -4875,6 +5554,8 @@ export function createStarterProfile(): PlayerProfile {
     maxStoryChapter: 1,
     maxStoryStage: 1,
     clearedStoryStages: [],
+    clearedLightEvoDungeon: false,
+    clearedGearDungeonTiers: [],
     enhancementStones: 0,
     traitTokens: 0,
     soulShards: 0,
@@ -4882,6 +5563,9 @@ export function createStarterProfile(): PlayerProfile {
     gokuEvoStones: 0,
     awakeStones: 0,
     totalEnemiesKilled: 0,
+    totalDamageDealt: 0,
+    dungeonClearsCount: 0,
+    onlineSecondsToday: 0,
     evoKeys: EVO_KEY_MAX,
     lastEvoKeyTimestamp: null,
     elementalStones: {
@@ -5082,6 +5766,16 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       weeklyClaimedIds: Array.isArray(rawQuests?.weeklyClaimedIds)
         ? rawQuests.weeklyClaimedIds.filter((x): x is string => typeof x === 'string')
         : [],
+      damageTierClaimed: Math.max(0, Math.floor(Number(rawQuests?.damageTierClaimed ?? 0) || 0)),
+      dungeonLoopClaimed: Math.max(0, Math.floor(Number(rawQuests?.dungeonLoopClaimed ?? 0) || 0)),
+      killsLoopClaimed: Math.max(0, Math.floor(Number(rawQuests?.killsLoopClaimed ?? 0) || 0)),
+      summonsLoopClaimed: Math.max(0, Math.floor(Number(rawQuests?.summonsLoopClaimed ?? 0) || 0)),
+      onlineDailyClaimedIds: Array.isArray(rawQuests?.onlineDailyClaimedIds)
+        ? rawQuests.onlineDailyClaimedIds.filter((x): x is string => typeof x === 'string')
+        : [],
+      milestoneClaimedIds: Array.isArray(rawQuests?.milestoneClaimedIds)
+        ? rawQuests.milestoneClaimedIds.filter((x): x is string => typeof x === 'string')
+        : [],
     };
 
     const normalizedRedeemed = Array.isArray(parsed.redeemedCodes)
@@ -5151,10 +5845,20 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         ? Array.from(
             new Set(
               parsed.clearedStoryStages.filter(
-                (id): id is string => typeof id === 'string' && /^[1-6]-[1-6]$/.test(id)
+                (id): id is string => typeof id === 'string' && /^([1-9]|10)-[1-6]$/.test(id)
               )
             )
           )
+        : [],
+      clearedLightEvoDungeon: Boolean(parsed.clearedLightEvoDungeon),
+      clearedGearDungeonTiers: Array.isArray(parsed.clearedGearDungeonTiers)
+        ? Array.from(
+            new Set(
+              parsed.clearedGearDungeonTiers
+                .map((n) => Math.floor(Number(n)))
+                .filter((n) => n >= 1 && n <= 4)
+            )
+          ).sort((a, b) => a - b)
         : [],
       enhancementStones: Math.max(
         0,
@@ -5174,6 +5878,18 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
               base.totalEnemiesKilled
           ) || 0
         )
+      ),
+      totalDamageDealt: Math.max(
+        0,
+        Math.floor(Number(parsed.totalDamageDealt ?? base.totalDamageDealt) || 0)
+      ),
+      dungeonClearsCount: Math.max(
+        0,
+        Math.floor(Number(parsed.dungeonClearsCount ?? base.dungeonClearsCount) || 0)
+      ),
+      onlineSecondsToday: Math.max(
+        0,
+        Math.floor(Number(parsed.onlineSecondsToday ?? base.onlineSecondsToday) || 0)
       ),
       evoKeys:
         parsed.evoKeys === undefined || parsed.evoKeys === null

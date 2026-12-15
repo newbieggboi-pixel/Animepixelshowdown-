@@ -2513,11 +2513,24 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
             dCtx.fillText(mainText, sx, sy);
 
             if (pop.elementNote) {
-              const noteSize = Math.max(9, Math.round(4.0 * scale));
-              dCtx.font = `700 ${noteSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
+              const isAdvantage = pop.elementNote.includes('แพ้ทาง');
+              const isResist = pop.elementNote.includes('ต้านทาน');
+              const noteSize = Math.max(9, Math.round((isAdvantage ? 4.8 : 4.0) * scale));
+              dCtx.font = `${isAdvantage ? 800 : 700} ${noteSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
+              dCtx.lineWidth = Math.max(2.2, Math.round(2.2 * dpr));
+              dCtx.strokeStyle = '#090C14';
+              if (isAdvantage) {
+                dCtx.shadowColor = 'rgba(249, 115, 22, 0.85)';
+                dCtx.shadowBlur = Math.max(4, Math.round(4 * dpr));
+              }
               dCtx.strokeText(pop.elementNote, sx, sy + noteSize + 2);
-              dCtx.fillStyle = '#E9D5FF';
+              dCtx.fillStyle = isAdvantage
+                ? '#FB923C'
+                : isResist
+                  ? '#94A3B8'
+                  : '#E9D5FF';
               dCtx.fillText(pop.elementNote, sx, sy + noteSize + 2);
+              dCtx.shadowBlur = 0;
             }
             dCtx.restore();
           }

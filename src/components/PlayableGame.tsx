@@ -64,8 +64,7 @@ import {
   getNextStoryStage,
   getStoryFirstClearGems,
   resolveStageBackground,
-  DAILY_QUESTS,
-  WEEKLY_QUESTS,
+  ONLINE_DAILY_QUESTS,
   REDEEM_CODES,
   SEVEN_DAY_LOGIN_REWARDS,
   getLocalDateKey,
@@ -73,6 +72,8 @@ import {
   refreshQuestResets,
   incrementQuestMetrics,
   getClaimableQuestCount,
+  claimQuestById,
+  claimAllReadyQuests,
   canClaimDailyLogin,
   rollInitialRareTrait,
   rollRandomTrait,
@@ -85,6 +86,10 @@ import {
   getGearEnhanceSuccessRate,
   getGearLimitBreakReq,
   rollWaveGearDrop,
+  rollGearDungeonDrops,
+  computeStoryStageSweepRewards,
+  getGearDungeonTierDef,
+  GEAR_DUNGEON_WAVES,
   getRaidBossWaveLoot,
   autoEquipBestTeam,
   autoEquipBestGearForHero,
@@ -139,6 +144,7 @@ import {
   spawnStoryStageEnemies,
   spawnElementalRaidEnemies,
   spawnLightEvoDungeonEnemies,
+  spawnGearDungeonEnemies,
   createCombatWorld,
   resetBattleStats,
   stepCombatWorld,
@@ -222,6 +228,33 @@ interface EvoDungeonVictoryState {
   totalStones: number;
 }
 
+interface GearDungeonVictoryState {
+  tier: number;
+  titleThai: string;
+  gold: number;
+  exp: number;
+  enhanceStones: number;
+  droppedGearTemplateIds: string[];
+  keysLeft: number;
+}
+
+interface SweepRewardSummaryState {
+  kind: 'story' | 'lightEvo' | 'gearDungeon';
+  titleThai: string;
+  subtitleThai: string;
+  gold: number;
+  exp: number;
+  enhanceStones: number;
+  gokuEvoStones?: number;
+  elementalStones?: number;
+  elementalType?: ElementType;
+  droppedGearTemplateIds?: string[];
+  keysLeft?: number;
+  chapter?: number;
+  stage?: number;
+  tier?: number;
+}
+
 const BOSS_ELEMENTS_ORDER: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
 
 export interface PlayableGameProps {
@@ -241,6 +274,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [mode, setMode] = useState<GameMode>('Campaign');
   const [storyChapter, setStoryChapter] = useState<number>(() => profile.maxStoryChapter || 1);
   const [storyStage, setStoryStage] = useState<number>(() => profile.maxStoryStage || 1);
+  const [gearDungeonTier, setGearDungeonTier] = useState<number>(1);
   const [currentInfiniteWave, setCurrentInfiniteWave] = useState<number>(() =>
     Math.max(1, profile.currentInfiniteWave || 1)
   );
@@ -322,6 +356,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   } | null>(null);
   const [raidVictoryLoot, setRaidVictoryLoot] = useState<RaidVictoryLootState | null>(null);
   const [evoDungeonVictory, setEvoDungeonVictory] = useState<EvoDungeonVictoryState | null>(null);
+  const [gearDungeonVictory, setGearDungeonVictory] = useState<GearDungeonVictoryState | null>(null);
+  const [sweepSummary, setSweepSummary] = useState<SweepRewardSummaryState | null>(null);
   const [battleLogOpen, setBattleLogOpen] = useState(false);
   const [battleStatsSnap, setBattleStatsSnap] = useState<HeroBattleStats[]>([]);
 
@@ -357,25 +393,31 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const modeRef = useRef(mode);
   const storyChapterRef = useRef(storyChapter);
   const storyStageRef = useRef(storyStage);
+  const gearDungeonTierRef = useRef(gearDungeonTier);
   const currentInfiniteWaveRef = useRef(currentInfiniteWave);
   const raidElementRef = useRef(raidElement);
   const pausedRef = useRef(isPaused);
   const raidVictoryOpenRef = useRef(false);
   const evoDungeonVictoryOpenRef = useRef(false);
+  const gearDungeonVictoryOpenRef = useRef(false);
   const fxIdRef = useRef(10);
   const authSessionRef = useRef<CloudPlayerSession | null>(null);
   const cloudDebounceRef = useRef<number | null>(null);
   const skipNextCloudDebounceRef = useRef(false);
+  const activeTabRef = useRef<GameTab>(activeTab);
 
   profileRef.current = profile;
   waveRef.current = wave;
   modeRef.current = mode;
+  gearDungeonTierRef.current = gearDungeonTier;
   currentInfiniteWaveRef.current = currentInfiniteWave;
   raidElementRef.current = raidElement;
   pausedRef.current = isPaused;
   raidVictoryOpenRef.current = raidVictoryLoot !== null;
   evoDungeonVictoryOpenRef.current = evoDungeonVictory !== null;
+  gearDungeonVictoryOpenRef.current = gearDungeonVictory !== null;
   authSessionRef.current = authSession;
+  activeTabRef.current = activeTab;
 
   const saveToCloudNow = useCallback(
     async (profileToSave: PlayerProfile, silent = true) => {
@@ -533,7 +575,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   }, []);
 
-  // Always save locally + debounced 5-second cloud auto-save when signed in
+  // Always save locally + 5-second throttled cloud auto-save (never starved by 1s quest ticks)
   useEffect(() => {
     saveProfile(profile);
 
@@ -543,21 +585,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
-    if (cloudDebounceRef.current !== null) {
-      window.clearTimeout(cloudDebounceRef.current);
+    if (cloudDebounceRef.current === null) {
+      cloudDebounceRef.current = window.setTimeout(() => {
+        cloudDebounceRef.current = null;
+        void saveToCloudNow(profileRef.current, true);
+      }, 5000);
     }
-    cloudDebounceRef.current = window.setTimeout(() => {
-      cloudDebounceRef.current = null;
-      void saveToCloudNow(profileRef.current, true);
-    }, 5000);
+  }, [profile, authSession, saveToCloudNow]);
 
+  useEffect(() => {
     return () => {
       if (cloudDebounceRef.current !== null) {
         window.clearTimeout(cloudDebounceRef.current);
         cloudDebounceRef.current = null;
       }
     };
-  }, [profile, authSession, saveToCloudNow]);
+  }, [authSession]);
 
   // Restore existing Supabase session on load & hydrate cloud save if available
   useEffect(() => {
@@ -679,6 +722,40 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       window.removeEventListener('focus', checkPeriodResets);
       document.removeEventListener('visibilitychange', checkPeriodResets);
     };
+  }, []);
+
+  // Track live daily online seconds for ออนไลน์ต่อเนื่อง (5 / 15 / 30 / 60 min) quests
+  useEffect(() => {
+    let pendingSecs = 0;
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      pendingSecs += 1;
+      const cur = refreshQuestResets(profileRef.current);
+      const nextSecs = (cur.onlineSecondsToday ?? 0) + 1;
+      const crossedMilestone = ONLINE_DAILY_QUESTS.some(
+        (oq) => (cur.onlineSecondsToday ?? 0) < oq.targetSeconds && nextSecs >= oq.targetSeconds
+      );
+      const nextProfile: PlayerProfile = {
+        ...cur,
+        onlineSecondsToday: nextSecs,
+      };
+      profileRef.current = nextProfile;
+
+      if (activeTabRef.current === 'Quests' || crossedMilestone || pendingSecs >= 10) {
+        pendingSecs = 0;
+        setProfile((prev) => {
+          const freshPrev = refreshQuestResets(prev);
+          const mergedSecs = Math.max(nextSecs, (freshPrev.onlineSecondsToday ?? 0) + 1);
+          const merged: PlayerProfile = {
+            ...freshPrev,
+            onlineSecondsToday: mergedSecs,
+          };
+          profileRef.current = merged;
+          return merged;
+        });
+      }
+    }, 1000);
+    return () => window.clearInterval(intervalId);
   }, []);
 
   // Track mobile/desktop landscape orientation, short-height landscape (<=550px), and fullscreen status
@@ -842,12 +919,48 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     (slotIndex: number) => {
       const world = worldRef.current;
       if (!world) return;
-      if (triggerHeroUltimate(world, slotIndex, showCutInBanner)) {
+      if (triggerHeroUltimate(world, slotIndex, showCutInBanner, true)) {
+        soundFX.playConfirmChime();
         syncSquadHudNow();
       }
     },
     [showCutInBanner, syncSquadHudNow]
   );
+
+  // Keyboard hotkeys 1-5 for manual Ultimate Skill activation
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (activeTab !== 'Play' || isPaused || authModalOpen || devDrawerOpen) return;
+      if (raidVictoryLoot || evoDungeonVictory || gearDungeonVictory || sweepSummary) return;
+      const tgt = e.target as HTMLElement | null;
+      if (
+        tgt &&
+        (tgt.tagName === 'INPUT' ||
+          tgt.tagName === 'TEXTAREA' ||
+          tgt.tagName === 'SELECT' ||
+          tgt.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key >= '1' && e.key <= '5') {
+        const slotIdx = Number(e.key) - 1;
+        castUltimate(slotIdx);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    isPaused,
+    authModalOpen,
+    devDrawerOpen,
+    raidVictoryLoot,
+    evoDungeonVictory,
+    gearDungeonVictory,
+    sweepSummary,
+    castUltimate,
+  ]);
 
   // Wave / Elemental Raid Cleared Handler
   const handleWaveWin = useCallback(() => {
@@ -865,6 +978,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     world.ultDimTimer = 0;
     world.waveElapsed = 0;
 
+    // Flush any remaining combat damage into quest metric before calculating wave rewards
+    const pendingWinDmg = Math.max(0, Math.floor(world.questDamageBuffer || 0));
+    if (pendingWinDmg > 0) {
+      world.questDamageBuffer -= pendingWinDmg;
+    }
+
     if (curMode === 'ElementalRaid') {
       const rElem = raidElementRef.current;
       const raidBoss = ELEMENTAL_RAID_BOSSES[rElem];
@@ -880,6 +999,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           enhancementStones: (prevProfile.enhancementStones ?? 0) + bonusEnhanceStones,
           traitTokens: prevProfile.traitTokens + loot.traitTokens,
           starFragments: prevProfile.starFragments + loot.starFragments,
+          totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
+          dungeonClearsCount: (prevProfile.dungeonClearsCount ?? 0) + 1,
           elementalStones: {
             ...prevProfile.elementalStones,
             [rElem]: (prevProfile.elementalStones[rElem] ?? 0) + loot.stones,
@@ -1012,6 +1133,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           exp: nextExp,
           ownedHeroes: nextOwned,
           gokuEvoStones: nextTotalStones,
+          totalDamageDealt: (refreshed.totalDamageDealt ?? 0) + pendingWinDmg,
+          dungeonClearsCount: (refreshed.dungeonClearsCount ?? 0) + 1,
+          clearedLightEvoDungeon: true,
           evoKeys: nextKeys,
           lastEvoKeyTimestamp: nextKeyTs,
         },
@@ -1051,6 +1175,155 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
       showToast(
         `พิชิตดันอีโวธาตุแสง! +${stonesReward} หินอีโวโกคู · +${goldReward} ทอง (กุญแจคงเหลือ ${nextKeys}/${EVO_KEY_MAX})`
+      );
+      syncSquadHudNow();
+      return;
+    }
+
+    // ==================== EQUIPMENT FARMING DUNGEON (3 WAVES · KEY DEDUCTED ONLY ON WAVE 3 VICTORY) ====================
+    if (curMode === 'GearDungeon') {
+      const curTier = gearDungeonTierRef.current;
+      const tierDef = getGearDungeonTierDef(curTier);
+      if (clearedWave < GEAR_DUNGEON_WAVES) {
+        const nextWave = clearedWave + 1;
+        const isBossNext = nextWave === GEAR_DUNGEON_WAVES;
+        waveRef.current = nextWave;
+        setWave(nextWave);
+        triggerWaveBanner(nextWave, {
+          isBoss: isBossNext,
+          titleOverride: `คลังแสงโบราณ ระดับ ${tierDef.tier} · เวฟ ${nextWave}/${GEAR_DUNGEON_WAVES}`,
+          subtitleOverride: isBossNext
+            ? `BOSS · ${tierDef.bossNameThai}`
+            : `ดรอปอุปกรณ์ ${tierDef.rarityLabel} · แพ้ไม่เสียกุญแจ`,
+        });
+
+        world.afterimages = [];
+        for (const h of world.heroes) {
+          h.hp =
+            h.hp > 0
+              ? Math.min(h.maxHP, h.hp + Math.floor(h.maxHP * 0.25))
+              : Math.floor(h.maxHP * 0.45);
+          h.x = h.homeX;
+          h.y = h.homeY;
+          h.state = 'IDLE';
+          h.stateTimer = 0;
+          h.stateDuration = 0;
+          h.isUltimateStrike = false;
+          h.rangedRecoilX = 0;
+          h.pendingAction = null;
+          h.archangelReviveUsed = false;
+          h.invulnTimer = 0;
+          h.shieldHp = 0;
+          h.maxShieldHp = 0;
+          h.aspdStacks = 0;
+        }
+        world.enemies = spawnGearDungeonEnemies(curTier, nextWave);
+        syncSquadHudNow();
+        return;
+      }
+
+      // Wave 3 Victory! Deduct 1 Shared Dungeon Key ONLY upon clearing the full dungeon
+      const nowMs = Date.now();
+      const refreshed = syncEvoKeyRegen(profileRef.current, nowMs);
+      const wasFullKeys = refreshed.evoKeys >= EVO_KEY_MAX;
+      const nextKeys = Math.max(0, refreshed.evoKeys - 1);
+      const nextKeyTs =
+        nextKeys >= EVO_KEY_MAX
+          ? null
+          : wasFullKeys
+            ? nowMs
+            : (refreshed.lastEvoKeyTimestamp ?? nowMs);
+
+      const droppedTplIds = rollGearDungeonDrops(curTier);
+      const newGearItems = droppedTplIds.map((tplId, idx) => {
+        const uid = `gd-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+        return {
+          uid,
+          instanceId: uid,
+          templateId: tplId,
+          level: 0,
+          limitBroken: false,
+          equippedHeroId: null,
+        };
+      });
+
+      let nextExp = refreshed.exp + tierDef.expReward;
+      let nextLevel = refreshed.level;
+      let bonusGems = 0;
+      const nextOwned = { ...refreshed.ownedHeroes };
+      while (nextExp >= getExpNeeded(nextLevel)) {
+        nextExp -= getExpNeeded(nextLevel);
+        nextLevel += 1;
+        bonusGems += 50;
+        for (const key of Object.keys(nextOwned)) {
+          const curH = nextOwned[key];
+          nextOwned[key] = {
+            ...curH,
+            level: Math.min(curH.levelCap, Math.max(curH.level, nextLevel)),
+          };
+        }
+      }
+
+      const prevClearedTiers = refreshed.clearedGearDungeonTiers ?? [];
+      const nextClearedTiers = prevClearedTiers.includes(tierDef.tier)
+        ? prevClearedTiers
+        : [...prevClearedTiers, tierDef.tier].sort((a, b) => a - b);
+
+      const updatedGearProfile = incrementQuestMetrics(
+        {
+          ...refreshed,
+          gold: refreshed.gold + tierDef.goldReward,
+          gems: refreshed.gems + bonusGems,
+          level: nextLevel,
+          exp: nextExp,
+          enhancementStones: (refreshed.enhancementStones ?? 0) + tierDef.enhanceStonesReward,
+          totalDamageDealt: (refreshed.totalDamageDealt ?? 0) + pendingWinDmg,
+          dungeonClearsCount: (refreshed.dungeonClearsCount ?? 0) + 1,
+          ownedHeroes: nextOwned,
+          gearInventory: [...refreshed.gearInventory, ...newGearItems],
+          clearedGearDungeonTiers: nextClearedTiers,
+          evoKeys: nextKeys,
+          lastEvoKeyTimestamp: nextKeyTs,
+        },
+        { wavesCleared: 1 }
+      );
+
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedGearProfile;
+      setProfile(updatedGearProfile);
+      saveProfile(updatedGearProfile);
+      void saveToCloudNow(updatedGearProfile, true);
+
+      world.afterimages = [];
+      world.bossSkillVfx = [];
+      for (const h of world.heroes) {
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.state = 'VICTORY';
+        h.stateTimer = 0;
+        h.stateDuration = 0;
+        h.isUltimateStrike = false;
+        h.rangedRecoilX = 0;
+        h.pendingAction = null;
+        h.archangelReviveUsed = false;
+        h.invulnTimer = 0;
+        h.shieldHp = 0;
+        h.maxShieldHp = 0;
+      }
+
+      setGearDungeonVictory({
+        tier: tierDef.tier,
+        titleThai: tierDef.titleThai,
+        gold: tierDef.goldReward,
+        exp: tierDef.expReward,
+        enhanceStones: tierDef.enhanceStonesReward,
+        droppedGearTemplateIds: droppedTplIds,
+        keysLeft: nextKeys,
+      });
+
+      const firstItemName = GEAR_TEMPLATES[droppedTplIds[0]]?.nameThai ?? 'อุปกรณ์';
+      showToast(
+        `พิชิตคลังแสง ระดับ ${tierDef.tier}! ได้รับ ${firstItemName}${droppedTplIds.length > 1 ? ` (+อีก ${droppedTplIds.length - 1})` : ''} · กุญแจ ${nextKeys}/${EVO_KEY_MAX}`
       );
       syncSquadHudNow();
       return;
@@ -1120,6 +1393,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           exp: nextExp,
           enhancementStones: (prevProfile.enhancementStones ?? 0) + enhanceStonesGained,
           traitTokens: prevProfile.traitTokens + bonusTraitTokens,
+          totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
           elementalStones:
             bonusStones > 0
               ? {
@@ -1286,6 +1560,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         exp: nextExp,
         enhancementStones: (prevProfile.enhancementStones ?? 0) + enhanceStonesGained,
         traitTokens: prevProfile.traitTokens + bonusTraitTokens,
+        totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
+        dungeonClearsCount:
+          (prevProfile.dungeonClearsCount ?? 0) + (curMode === 'Dungeon' ? 1 : 0),
         elementalStones:
           bonusStones > 0
             ? {
@@ -1397,7 +1674,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
     if (curMode === 'LightEvoDungeon') {
       // NEVER deduct Evolution Keys on defeat!
-      showToast('พ่ายแพ้ในดันอีโวธาตุแสง — ไม่เสียกุญแจอีโว! รีเซ็ตเวฟ 1/3');
+      showToast('พ่ายแพ้ในดันอีโวธาตุแสง — ไม่เสียกุญแจดันเจี้ยน! รีเซ็ตเวฟ 1/3');
       waveRef.current = 1;
       setWave(1);
       triggerWaveBanner(1, {
@@ -1407,6 +1684,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       });
       world.heroes = buildHeroCombatUnits(curProfile);
       world.enemies = spawnLightEvoDungeonEnemies(1);
+      resetBattleStats(world);
+      syncSquadHudNow();
+      return;
+    }
+
+    if (curMode === 'GearDungeon') {
+      // NEVER deduct Dungeon Keys on defeat!
+      const curTier = gearDungeonTierRef.current;
+      showToast(`พ่ายแพ้ในคลังแสงโบราณ ระดับ ${curTier} — ไม่เสียกุญแจดันเจี้ยน! รีเซ็ตเวฟ 1/3`);
+      waveRef.current = 1;
+      setWave(1);
+      triggerWaveBanner(1, {
+        isBoss: false,
+        titleOverride: `คลังแสงโบราณ ระดับ ${curTier} · เวฟ 1/${GEAR_DUNGEON_WAVES}`,
+        subtitleOverride: 'แพ้ไม่เสียกุญแจ · ฟื้นฟูทีมเต็มพลัง!',
+      });
+      world.heroes = buildHeroCombatUnits(curProfile);
+      world.enemies = spawnGearDungeonEnemies(curTier, 1);
       resetBattleStats(world);
       syncSquadHudNow();
       return;
@@ -1464,6 +1759,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     let rafId = 0;
     let lastTime = performance.now();
     let hudSyncAccum = 0;
+    let questDamageFlushAccum = 0;
 
     const tick = (now: number) => {
       const rawDt = Math.min(0.05, (now - lastTime) / 1000);
@@ -1473,6 +1769,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         !pausedRef.current &&
         !raidVictoryOpenRef.current &&
         !evoDungeonVictoryOpenRef.current &&
+        !gearDungeonVictoryOpenRef.current &&
         worldRef.current
       ) {
         const curProfile = profileRef.current;
@@ -1495,6 +1792,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         if (hudSyncAccum >= 0.065) {
           hudSyncAccum = 0;
           syncSquadHudNow();
+        }
+
+        questDamageFlushAccum += rawDt;
+        if (questDamageFlushAccum >= 1.0 && worldRef.current.questDamageBuffer >= 1) {
+          questDamageFlushAccum = 0;
+          const dmgDelta = Math.floor(worldRef.current.questDamageBuffer);
+          if (dmgDelta > 0) {
+            worldRef.current.questDamageBuffer -= dmgDelta;
+            setProfile((prev) => {
+              const next: PlayerProfile = {
+                ...prev,
+                totalDamageDealt: (prev.totalDamageDealt ?? 0) + dmgDelta,
+              };
+              profileRef.current = next;
+              return next;
+            });
+          }
         }
       }
 
@@ -2241,6 +2555,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
     setBossWarning(null);
     setIsPaused(false);
     pausedRef.current = false;
@@ -2256,6 +2571,293 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     worldRef.current = createCombatWorld(cur, 1, 'LightEvoDungeon', raidElement, 'Normal');
     syncSquadHudNow();
     showToast('เข้าสู่ดันอีโวธาตุแสง! (หักกุญแจเฉพาะตอนชนะเวฟ 3 เท่านั้น)');
+    return true;
+  };
+
+  const handleStartGearDungeon = (tier: number): boolean => {
+    const safeTier = Math.max(1, Math.min(4, Math.floor(tier) || 1));
+    const tierDef = getGearDungeonTierDef(safeTier);
+    const nowMs = Date.now();
+    const cur = syncEvoKeyRegen(profileRef.current, nowMs);
+    if (
+      cur.evoKeys !== profileRef.current.evoKeys ||
+      cur.lastEvoKeyTimestamp !== profileRef.current.lastEvoKeyTimestamp
+    ) {
+      profileRef.current = cur;
+      setProfile(cur);
+      saveProfile(cur);
+    }
+    if (cur.evoKeys <= 0) {
+      showToast('กุญแจดันเจี้ยนไม่พอ (0/10) — ซื้อเพิ่ม 150 เพชร หรือรอรีเจนทุก 2 ชั่วโมง');
+      return false;
+    }
+
+    setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setBossWarning(null);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setGearDungeonTier(safeTier);
+    gearDungeonTierRef.current = safeTier;
+    setMode('GearDungeon');
+    modeRef.current = 'GearDungeon';
+    setWave(1);
+    waveRef.current = 1;
+    triggerWaveBanner(1, {
+      isBoss: false,
+      titleOverride: `คลังแสงโบราณ ระดับ ${tierDef.tier} · เวฟ 1/${GEAR_DUNGEON_WAVES}`,
+      subtitleOverride: `ชนะครบ 3 เวฟ ดรอปอุปกรณ์ ${tierDef.rarityLabel} (แพ้ไม่เสียกุญแจ)`,
+    });
+    worldRef.current = createCombatWorld(
+      cur,
+      1,
+      'GearDungeon',
+      raidElement,
+      'Normal',
+      1,
+      1,
+      safeTier
+    );
+    syncSquadHudNow();
+    showToast(`เข้าสู่ ${tierDef.titleThai}! (หักกุญแจเฉพาะตอนชนะเวฟ 3 เท่านั้น)`);
+    return true;
+  };
+
+  const handleSweepStoryStage = (chapter: number, stage: number): boolean => {
+    const cur = profileRef.current;
+    const stageId = getStoryStageId(chapter, stage);
+    if (!(cur.clearedStoryStages ?? []).includes(stageId)) {
+      showToast(`ต้องผ่านด่าน ${stageId} อย่างน้อย 1 ครั้งก่อนจึงจะกวาดล้างได้`);
+      return false;
+    }
+
+    const r = computeStoryStageSweepRewards(chapter, stage);
+    let nextExp = cur.exp + r.exp;
+    let nextLevel = cur.level;
+    let bonusGems = 0;
+    const nextOwned = { ...cur.ownedHeroes };
+    while (nextExp >= getExpNeeded(nextLevel)) {
+      nextExp -= getExpNeeded(nextLevel);
+      nextLevel += 1;
+      bonusGems += 50;
+      for (const key of Object.keys(nextOwned)) {
+        const curH = nextOwned[key];
+        nextOwned[key] = {
+          ...curH,
+          level: Math.min(curH.levelCap, Math.max(curH.level, nextLevel)),
+        };
+      }
+    }
+
+    const updated = incrementQuestMetrics(
+      {
+        ...cur,
+        gold: cur.gold + r.gold,
+        gems: cur.gems + bonusGems,
+        level: nextLevel,
+        exp: nextExp,
+        enhancementStones: (cur.enhancementStones ?? 0) + r.enhanceStones,
+        elementalStones:
+          r.elementalStones > 0
+            ? {
+                ...cur.elementalStones,
+                [r.element]: (cur.elementalStones[r.element] ?? 0) + r.elementalStones,
+              }
+            : cur.elementalStones,
+        ownedHeroes: nextOwned,
+      },
+      { wavesCleared: 1 }
+    );
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playConfirmChime();
+
+    setSweepSummary({
+      kind: 'story',
+      titleThai: `กวาดล้างด่าน ${stageId} สำเร็จ!`,
+      subtitleThai: getStoryChapter(chapter).titleThai,
+      gold: r.gold,
+      exp: r.exp,
+      enhanceStones: r.enhanceStones,
+      elementalStones: r.elementalStones,
+      elementalType: r.element,
+      chapter,
+      stage,
+    });
+    return true;
+  };
+
+  const handleSweepLightEvoDungeon = (): boolean => {
+    const nowMs = Date.now();
+    const cur = syncEvoKeyRegen(profileRef.current, nowMs);
+    if (!cur.clearedLightEvoDungeon) {
+      showToast('ต้องผ่านดันอีโวธาตุแสง เวฟ 3/3 อย่างน้อย 1 ครั้งก่อนจึงจะกวาดล้างได้');
+      return false;
+    }
+    if (cur.evoKeys <= 0) {
+      showToast('กุญแจดันเจี้ยนไม่พอ (0/10) — ซื้อเพิ่ม 150 เพชร หรือรอรีเจนทุก 2 ชั่วโมง');
+      return false;
+    }
+
+    const wasFullKeys = cur.evoKeys >= EVO_KEY_MAX;
+    const nextKeys = Math.max(0, cur.evoKeys - 1);
+    const nextKeyTs =
+      nextKeys >= EVO_KEY_MAX
+        ? null
+        : wasFullKeys
+          ? nowMs
+          : (cur.lastEvoKeyTimestamp ?? nowMs);
+
+    const goldReward = 650;
+    const expReward = 180;
+    const stonesReward = EVO_DUNGEON_STONE_REWARD;
+
+    let nextExp = cur.exp + expReward;
+    let nextLevel = cur.level;
+    let bonusGems = 0;
+    const nextOwned = { ...cur.ownedHeroes };
+    while (nextExp >= getExpNeeded(nextLevel)) {
+      nextExp -= getExpNeeded(nextLevel);
+      nextLevel += 1;
+      bonusGems += 50;
+      for (const key of Object.keys(nextOwned)) {
+        const curH = nextOwned[key];
+        nextOwned[key] = {
+          ...curH,
+          level: Math.min(curH.levelCap, Math.max(curH.level, nextLevel)),
+        };
+      }
+    }
+
+    const updated = incrementQuestMetrics(
+      {
+        ...cur,
+        gold: cur.gold + goldReward,
+        gems: cur.gems + bonusGems,
+        level: nextLevel,
+        exp: nextExp,
+        ownedHeroes: nextOwned,
+        gokuEvoStones: (cur.gokuEvoStones ?? 0) + stonesReward,
+        dungeonClearsCount: (cur.dungeonClearsCount ?? 0) + 1,
+        evoKeys: nextKeys,
+        lastEvoKeyTimestamp: nextKeyTs,
+      },
+      { wavesCleared: 1 }
+    );
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playConfirmChime();
+
+    setSweepSummary({
+      kind: 'lightEvo',
+      titleThai: 'กวาดล้างดันอีโวธาตุแสงสำเร็จ!',
+      subtitleThai: `ใช้กุญแจดันเจี้ยน 1 ดอก · คงเหลือ ${nextKeys}/${EVO_KEY_MAX}`,
+      gold: goldReward,
+      exp: expReward,
+      enhanceStones: 0,
+      gokuEvoStones: stonesReward,
+      keysLeft: nextKeys,
+    });
+    return true;
+  };
+
+  const handleSweepGearDungeon = (tier: number): boolean => {
+    const safeTier = Math.max(1, Math.min(4, Math.floor(tier) || 1));
+    const tierDef = getGearDungeonTierDef(safeTier);
+    const nowMs = Date.now();
+    const cur = syncEvoKeyRegen(profileRef.current, nowMs);
+    if (!(cur.clearedGearDungeonTiers ?? []).includes(safeTier)) {
+      showToast(`ต้องผ่าน ${tierDef.titleThai} อย่างน้อย 1 ครั้งก่อนจึงจะกวาดล้างได้`);
+      return false;
+    }
+    if (cur.evoKeys <= 0) {
+      showToast('กุญแจดันเจี้ยนไม่พอ (0/10) — ซื้อเพิ่ม 150 เพชร หรือรอรีเจนทุก 2 ชั่วโมง');
+      return false;
+    }
+
+    const wasFullKeys = cur.evoKeys >= EVO_KEY_MAX;
+    const nextKeys = Math.max(0, cur.evoKeys - 1);
+    const nextKeyTs =
+      nextKeys >= EVO_KEY_MAX
+        ? null
+        : wasFullKeys
+          ? nowMs
+          : (cur.lastEvoKeyTimestamp ?? nowMs);
+
+    const droppedTplIds = rollGearDungeonDrops(safeTier);
+    const newGearItems = droppedTplIds.map((tplId, idx) => {
+      const uid = `gds-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+      return {
+        uid,
+        instanceId: uid,
+        templateId: tplId,
+        level: 0,
+        limitBroken: false,
+        equippedHeroId: null,
+      };
+    });
+
+    let nextExp = cur.exp + tierDef.expReward;
+    let nextLevel = cur.level;
+    let bonusGems = 0;
+    const nextOwned = { ...cur.ownedHeroes };
+    while (nextExp >= getExpNeeded(nextLevel)) {
+      nextExp -= getExpNeeded(nextLevel);
+      nextLevel += 1;
+      bonusGems += 50;
+      for (const key of Object.keys(nextOwned)) {
+        const curH = nextOwned[key];
+        nextOwned[key] = {
+          ...curH,
+          level: Math.min(curH.levelCap, Math.max(curH.level, nextLevel)),
+        };
+      }
+    }
+
+    const updated = incrementQuestMetrics(
+      {
+        ...cur,
+        gold: cur.gold + tierDef.goldReward,
+        gems: cur.gems + bonusGems,
+        level: nextLevel,
+        exp: nextExp,
+        enhancementStones: (cur.enhancementStones ?? 0) + tierDef.enhanceStonesReward,
+        dungeonClearsCount: (cur.dungeonClearsCount ?? 0) + 1,
+        ownedHeroes: nextOwned,
+        gearInventory: [...cur.gearInventory, ...newGearItems],
+        evoKeys: nextKeys,
+        lastEvoKeyTimestamp: nextKeyTs,
+      },
+      { wavesCleared: 1 }
+    );
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playConfirmChime();
+
+    setSweepSummary({
+      kind: 'gearDungeon',
+      titleThai: `กวาดล้าง ${tierDef.titleThai} สำเร็จ!`,
+      subtitleThai: `ใช้กุญแจดันเจี้ยน 1 ดอก · คงเหลือ ${nextKeys}/${EVO_KEY_MAX}`,
+      gold: tierDef.goldReward,
+      exp: tierDef.expReward,
+      enhanceStones: tierDef.enhanceStonesReward,
+      droppedGearTemplateIds: droppedTplIds,
+      keysLeft: nextKeys,
+      tier: safeTier,
+    });
     return true;
   };
 
@@ -2360,8 +2962,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       handleStartLightEvoDungeon();
       return;
     }
+    if (nextMode === 'GearDungeon') {
+      handleStartGearDungeon(gearDungeonTierRef.current || 1);
+      return;
+    }
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
     setBossWarning(null);
     setMode(nextMode);
     modeRef.current = nextMode;
@@ -2448,46 +3055,38 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleClaimQuest = (category: QuestCategory, questId: string) => {
-    const cur = refreshQuestResets(profileRef.current);
-    const list = category === 'daily' ? DAILY_QUESTS : WEEKLY_QUESTS;
-    const quest = list.find((q) => q.id === questId);
-    if (!quest) return;
+    const res = claimQuestById(profileRef.current, category, questId);
+    if (!res) return;
 
-    const progressMap =
-      category === 'daily' ? cur.quests.dailyProgress : cur.quests.weeklyProgress;
-    const claimedIds =
-      category === 'daily' ? cur.quests.dailyClaimedIds : cur.quests.weeklyClaimedIds;
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = res.updated;
+    setProfile(res.updated);
+    saveProfile(res.updated);
+    void saveToCloudNow(res.updated, true);
 
-    if ((progressMap[quest.metric] ?? 0) < quest.target || claimedIds.includes(quest.id)) {
+    const rewardParts: string[] = [];
+    if (res.gemsGained) rewardParts.push(`+${res.gemsGained.toLocaleString()} เพชร`);
+    if (res.goldGained) rewardParts.push(`+${res.goldGained.toLocaleString()} ทอง`);
+    showToast(`รับรางวัล ${res.summaryLabel} สำเร็จ! ${rewardParts.join(' · ')}`);
+  };
+
+  const handleClaimAllQuests = () => {
+    const res = claimAllReadyQuests(profileRef.current);
+    if (res.claimedCount <= 0) {
+      showToast('ยังไม่มีภารกิจที่พร้อมรับรางวัลในขณะนี้');
       return;
     }
 
-    const updated: PlayerProfile = {
-      ...cur,
-      gems: cur.gems + (quest.rewardGems ?? 0),
-      gold: cur.gold + (quest.rewardGold ?? 0),
-      quests: {
-        ...cur.quests,
-        dailyClaimedIds:
-          category === 'daily'
-            ? [...cur.quests.dailyClaimedIds, quest.id]
-            : cur.quests.dailyClaimedIds,
-        weeklyClaimedIds:
-          category === 'weekly'
-            ? [...cur.quests.weeklyClaimedIds, quest.id]
-            : cur.quests.weeklyClaimedIds,
-      },
-    };
-
     skipNextCloudDebounceRef.current = true;
-    profileRef.current = updated;
-    setProfile(updated);
-    void saveToCloudNow(updated, true);
+    profileRef.current = res.updated;
+    setProfile(res.updated);
+    saveProfile(res.updated);
+    void saveToCloudNow(res.updated, true);
 
     const rewardParts: string[] = [];
-    if (quest.rewardGems) rewardParts.push(`+${quest.rewardGems.toLocaleString()} เพชร`);
-    if (quest.rewardGold) rewardParts.push(`+${quest.rewardGold.toLocaleString()} ทอง`);
-    showToast(`รับรางวัลเควสสำเร็จ! ${rewardParts.join(' · ')}`);
+    if (res.gemsGained) rewardParts.push(`+${res.gemsGained.toLocaleString()} เพชร`);
+    if (res.goldGained) rewardParts.push(`+${res.goldGained.toLocaleString()} ทอง`);
+    showToast(`รับรางวัลทั้งหมด (${res.claimedCount} รายการ) สำเร็จ! ${rewardParts.join(' · ')}`);
   };
 
   const handleRedeemCode = (rawCode: string): RedeemCodeResult => {
@@ -2936,26 +3535,32 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const isRaidMode = mode === 'ElementalRaid';
   const isStoryMode = mode === 'Campaign';
   const isEvoDungeonMode = mode === 'LightEvoDungeon';
+  const isGearDungeonMode = mode === 'GearDungeon';
   const activeStoryChapterDef = getStoryChapter(storyChapter);
+  const activeGearDungeonTierDef = getGearDungeonTierDef(gearDungeonTier);
   const isBossWave =
     isRaidMode ||
     (isEvoDungeonMode
       ? wave >= EVO_DUNGEON_WAVES
-      : isStoryMode
-        ? storyStage === STORY_STAGES_PER_CHAPTER
-        : wave % 5 === 0);
+      : isGearDungeonMode
+        ? wave >= GEAR_DUNGEON_WAVES
+        : isStoryMode
+          ? storyStage === STORY_STAGES_PER_CHAPTER
+          : wave % 5 === 0);
   const activeBossElement: ElementType | null = isRaidMode
     ? raidElement
     : isEvoDungeonMode
       ? 'Light'
-      : isStoryMode
-        ? activeStoryChapterDef.element
-        : bossHud?.element ??
-          (isBossWave
-            ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
-              BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
-              'Dark'
-            : null);
+      : isGearDungeonMode
+        ? activeGearDungeonTierDef.bossElement
+        : isStoryMode
+          ? activeStoryChapterDef.element
+          : bossHud?.element ??
+            (isBossWave
+              ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
+                BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
+                'Dark'
+              : null);
   const stageBg = resolveStageBackground({
     mode,
     isBossWave,
@@ -3329,6 +3934,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             {isEvoDungeonMode && (
               <GlowingElementOrb element="Light" size={isShortLandscape ? 16 : 19} />
             )}
+            {isGearDungeonMode && (
+              <GlowingElementOrb element={activeGearDungeonTierDef.bossElement} size={isShortLandscape ? 16 : 19} />
+            )}
             <span
               className={`gui-float-text font-pixel-retro text-[11px] font-bold tracking-wide tabular-nums sm:text-xs ${
                 isBossWave ? 'text-rose-300' : 'text-[#FFF2CC]'
@@ -3340,9 +3948,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   ? `RAID W.${wave}`
                   : isEvoDungeonMode
                     ? `ดันอีโวแสง ${wave}/${EVO_DUNGEON_WAVES}`
-                    : mode === 'InfiniteTower'
-                      ? `หอคอย ชั้น ${wave}`
-                      : `WAVE ${wave}`}
+                    : isGearDungeonMode
+                      ? `คลังแสง Lv.${gearDungeonTier} · ${wave}/${GEAR_DUNGEON_WAVES}`
+                      : mode === 'InfiniteTower'
+                        ? `หอคอย ชั้น ${wave}`
+                        : `WAVE ${wave}`}
             </span>
             <span
               className={`gui-float-text flex items-center gap-1 text-[11px] font-bold tabular-nums ${
@@ -3362,9 +3972,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     ? isBossWave
                       ? 'BOSS แสงสวรรค์ · +40 หินอีโว'
                       : `แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`
-                    : isBossWave
-                      ? 'คลื่นบอส!'
-                      : `บอสอีก ${bossIn}`}
+                    : isGearDungeonMode
+                      ? isBossWave
+                        ? `BOSS · ดรอป ${activeGearDungeonTierDef.rarityLabel}`
+                        : `แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`
+                      : isBossWave
+                        ? 'คลื่นบอส!'
+                        : `บอสอีก ${bossIn}`}
             </span>
             {mode === 'Endless' && wave > 1 && (
               <button
@@ -4380,9 +4994,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 ? `ด่าน ${storyChapter}-${storyStage}`
                 : mode === 'LightEvoDungeon'
                   ? `ดันอีโวฯ ${wave}/${EVO_DUNGEON_WAVES}`
-                  : mode === 'ElementalRaid'
-                    ? `เรดบอส W${wave}`
-                    : `คลื่น ${wave}`;
+                  : mode === 'GearDungeon'
+                    ? `คลังแสง ระดับ ${gearDungeonTier} (${wave}/${GEAR_DUNGEON_WAVES})`
+                    : mode === 'ElementalRaid'
+                      ? `เรดบอส W${wave}`
+                      : `คลื่น ${wave}`;
 
             return (
               <aside
@@ -4596,6 +5212,128 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
           {/* 60 FPS Pixel-Art Combat & Collision-Synced VFX Canvas */}
           <BattlefieldCanvas worldRef={worldRef as React.MutableRefObject<CombatWorldState>} />
+
+          {/* Bottom-Center Interactive Hero Ultimate Portrait Bar + Auto Skill Switch */}
+          {activeTab === 'Play' && profile.equippedSquad.length > 0 && (
+            <div className="pointer-events-none absolute right-14 bottom-2 left-14 z-25 flex justify-center sm:right-16 sm:left-16">
+              <div className="pointer-events-auto flex flex-col items-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/78 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.72)] backdrop-blur-md">
+                {/* Auto Skill Toggle Switch + Hotkey Hint */}
+                <div className="flex w-full items-center justify-between gap-2 border-b border-white/10 pb-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setProfile((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
+                      }));
+                    }}
+                    className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                      profile.settings.autoBattle
+                        ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.28)]'
+                        : 'border-amber-400/65 bg-amber-500/15 text-amber-200'
+                    }`}
+                  >
+                    <Bot className="h-3 w-3 shrink-0" />
+                    <span>
+                      สกิลอัตโนมัติ: {profile.settings.autoBattle ? 'เปิด' : 'ปิด'}
+                    </span>
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        profile.settings.autoBattle ? 'bg-emerald-400' : 'bg-amber-300'
+                      }`}
+                    />
+                  </button>
+                  <span className="hidden font-mono text-[9.5px] font-semibold text-slate-400 sm:inline">
+                    {profile.settings.autoBattle
+                      ? 'กดปุ่มฮีโร่หรือ 1–4 เพื่อชิงกดก่อนได้'
+                      : 'โหมดกดเอง · แตะฮีโร่หรือกด 1–4 เมื่อเกจเต็ม 100%'}
+                  </span>
+                </div>
+
+                {/* Interactive Hero Ultimate Portrait Buttons */}
+                <div className="flex items-center justify-center gap-1.5 sm:gap-2">
+                  {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
+                    const def = HEROES[heroId];
+                    const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
+                    if (!def || !liveUnit) return null;
+                    const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
+                    const isDead = liveUnit.hp <= 0;
+                    const isReady = energyPct >= 100 && !isDead;
+                    const elHex = ELEMENT_INFO[def.element].colorHex;
+
+                    return (
+                      <button
+                        key={`${heroId}-${slotIdx}`}
+                        type="button"
+                        disabled={!isReady}
+                        onClick={() => castUltimate(slotIdx)}
+                        title={`${def.nameThai} · ท่าไม้ตาย: ${def.ultimateNameThai} (${energyPct}%) [ปุ่ม ${slotIdx + 1}]`}
+                        className={`ui-spring-btn group relative flex w-[56px] flex-col items-center gap-0.5 rounded-xl border p-1 transition-all sm:w-[66px] ${
+                          isDead
+                            ? 'cursor-not-allowed border-slate-700/60 bg-slate-950/75 opacity-45 grayscale'
+                            : isReady
+                              ? 'cursor-pointer border-amber-300 bg-gradient-to-b from-amber-500/30 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
+                              : 'cursor-default border-white/15 bg-slate-900/85 hover:border-white/25'
+                        }`}
+                      >
+                        {/* Hotkey Badge */}
+                        <span className="pointer-events-none absolute top-0.5 left-1 z-20 rounded bg-slate-950/90 px-1 font-mono text-[8.5px] font-black text-slate-300">
+                          {slotIdx + 1}
+                        </span>
+
+                        {/* Element Orb */}
+                        <span className="pointer-events-none absolute top-0.5 right-0.5 z-20">
+                          <GlowingElementOrb element={def.element} size={13} />
+                        </span>
+
+                        {/* Pixel Sprite Preview */}
+                        <div className="relative flex h-9 w-10 items-center justify-center sm:h-10 sm:w-11">
+                          {isReady && (
+                            <span
+                              className="pointer-events-none absolute inset-0 animate-pulse rounded-lg opacity-50"
+                              style={{ boxShadow: `inset 0 0 12px ${elHex}` }}
+                            />
+                          )}
+                          <PixelHeroSprite
+                            heroId={def.id}
+                            size={isShortLandscape ? 32 : 36}
+                            frameCol={SPRITE_COL.IDLE}
+                            facing="right"
+                          />
+                        </div>
+
+                        {/* Linear Energy Gauge + Percentage / Ready Label */}
+                        <div className="w-full space-y-0.5">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                            <div
+                              className={`h-full transition-all duration-150 ${
+                                isReady
+                                  ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
+                                  : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+                              }`}
+                              style={{ width: `${energyPct}%` }}
+                            />
+                          </div>
+                          <div
+                            className={`text-center font-mono text-[8.5px] font-extrabold leading-none tabular-nums ${
+                              isDead
+                                ? 'text-slate-500'
+                                : isReady
+                                  ? 'animate-pulse text-amber-200'
+                                  : 'text-sky-200'
+                            }`}
+                          >
+                            {isDead ? 'ล้ม' : isReady ? 'ULT พร้อม!' : `${energyPct}%`}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Top-Center Direct-Sliced Dragon-Crest BOSS Lv.X HP Bar + Shield + Rage Gauge HUD (UI Kit Section 4) */}
           {bossHud && activeTab === 'Play' && (
@@ -4969,6 +5707,267 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
+          {/* Equipment Farming Dungeon Victory Loot Modal */}
+          {gearDungeonVictory && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080F]/82 p-3 backdrop-blur-xs">
+              <ChamferedModalFrame className="relative w-full max-w-md p-3.5 shadow-[0_0_44px_rgba(56,189,248,0.4)]">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PixelUiIcon src={UI_ICON_URLS.bag} alt="คลังแสงโบราณ" size={32} />
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] font-bold text-sky-300 uppercase">
+                        ANCIENT ARMORY · CLEARED 3/3
+                      </div>
+                      <h3 className="truncate font-display text-sm font-black text-[#FFF2CC]">
+                        พิชิต {gearDungeonVictory.titleThai} สำเร็จ!
+                      </h3>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/50 bg-amber-950/70 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200 tabular-nums">
+                    <PixelUiIcon src={UI_ICON_URLS.evoKey} alt="กุญแจดันเจี้ยน" size={14} />
+                    {gearDungeonVictory.keysLeft}/{EVO_KEY_MAX}
+                  </span>
+                </div>
+
+                {/* Dropped Equipment List */}
+                <div className="space-y-1.5 rounded-xl border border-sky-400/45 bg-slate-900/85 p-2.5">
+                  <div className="text-[10.5px] font-bold text-sky-200">อุปกรณ์ที่ได้รับเข้ากระเป๋า:</div>
+                  {gearDungeonVictory.droppedGearTemplateIds.map((tplId, idx) => {
+                    const tpl = GEAR_TEMPLATES[tplId];
+                    if (!tpl) return null;
+                    const gRarity = GEAR_RARITY_INFO[tpl.rarity];
+                    return (
+                      <div
+                        key={`${tplId}-${idx}`}
+                        className={`flex items-center gap-2.5 rounded-lg border bg-slate-950/85 px-2.5 py-1.5 ${gRarity.borderClass}`}
+                      >
+                        <ItemSheetIcon
+                          slice={tpl.iconSlice}
+                          iconUrl={tpl.iconUrl}
+                          rarity={tpl.rarity}
+                          size={38}
+                          alt={tpl.nameThai}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className={`truncate font-display text-xs font-extrabold ${gRarity.textClass}`}>
+                            [{tpl.rarity}] {tpl.nameThai}
+                          </div>
+                          <div className="truncate text-[10px] text-slate-400">{tpl.descriptionThai}</div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <CurrencyKitIcon kind="gold" size={13} />
+                      <span>ทอง</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-[#FFF2CC] tabular-nums">
+                      +{gearDungeonVictory.gold.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
+                    <div className="text-[10px] text-slate-300">EXP ทีม</div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                      +{gearDungeonVictory.exp.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
+                    <div className="text-[10px] text-slate-300">หินตีบวก</div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-amber-300 tabular-nums">
+                      +{gearDungeonVictory.enhanceStones}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      const ok = handleStartGearDungeon(gearDungeonVictory.tier);
+                      if (!ok) {
+                        setGearDungeonVictory(null);
+                        setActiveTab('Modes');
+                      }
+                    }}
+                  >
+                    <RefreshCw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">
+                      {gearDungeonVictory.keysLeft > 0 ? 'ลงดันอีกรอบ' : 'ซื้อกุญแจ'}
+                    </span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px] text-sky-200"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      const tier = gearDungeonVictory.tier;
+                      setGearDungeonVictory(null);
+                      handleSweepGearDungeon(tier);
+                    }}
+                  >
+                    <span className="truncate">กวาดล้างทันที</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setGearDungeonVictory(null);
+                      setActiveTab('Modes');
+                    }}
+                  >
+                    <Flag className="h-3 w-3 shrink-0 text-[#E6C786]" />
+                    <span className="truncate">เลือกโหมด</span>
+                  </ChamferButton>
+                </div>
+              </ChamferedModalFrame>
+            </div>
+          )}
+
+          {/* Clean Sweep Reward Summary Popup (Story / Light Evo / Gear Dungeon) */}
+          {sweepSummary && (
+            <div className="fixed inset-0 z-[85] flex items-center justify-center bg-[#06080F]/82 p-3 backdrop-blur-xs">
+              <ChamferedModalFrame className="relative w-full max-w-md p-3.5 shadow-[0_0_44px_rgba(251,191,36,0.38)]">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-[10px] font-bold text-amber-300 uppercase">
+                      SWEEP COMPLETE · กวาดล้างด่าน
+                    </div>
+                    <h3 className="truncate font-display text-sm font-black text-[#FFF2CC]">
+                      {sweepSummary.titleThai}
+                    </h3>
+                    <p className="truncate text-[10.5px] text-slate-300">{sweepSummary.subtitleThai}</p>
+                  </div>
+                  {sweepSummary.keysLeft !== undefined && (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/50 bg-amber-950/70 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200 tabular-nums">
+                      <PixelUiIcon src={UI_ICON_URLS.evoKey} alt="กุญแจดันเจี้ยน" size={14} />
+                      {sweepSummary.keysLeft}/{EVO_KEY_MAX}
+                    </span>
+                  )}
+                </div>
+
+                {/* Featured Special Loot (Goku Evo Stones or Equipment Drops) */}
+                {sweepSummary.gokuEvoStones && sweepSummary.gokuEvoStones > 0 && (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-950/35 px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <PixelUiIcon src={UI_ICON_URLS.evoStoneGoku} alt="หินอีโวโกคู" size={28} />
+                      <span className="font-display text-xs font-bold text-amber-200">
+                        หินอีโวโกคู (Goku Evo Stone)
+                      </span>
+                    </div>
+                    <span className="font-mono text-base font-black text-amber-300 tabular-nums">
+                      +{sweepSummary.gokuEvoStones}
+                    </span>
+                  </div>
+                )}
+
+                {sweepSummary.droppedGearTemplateIds && sweepSummary.droppedGearTemplateIds.length > 0 && (
+                  <div className="mb-2 space-y-1.5 rounded-xl border border-sky-400/40 bg-slate-900/85 p-2">
+                    {sweepSummary.droppedGearTemplateIds.map((tplId, idx) => {
+                      const tpl = GEAR_TEMPLATES[tplId];
+                      if (!tpl) return null;
+                      const gRarity = GEAR_RARITY_INFO[tpl.rarity];
+                      return (
+                        <div
+                          key={`${tplId}-${idx}`}
+                          className={`flex items-center gap-2 rounded-lg border bg-slate-950/85 px-2 py-1.5 ${gRarity.borderClass}`}
+                        >
+                          <ItemSheetIcon
+                            slice={tpl.iconSlice}
+                            iconUrl={tpl.iconUrl}
+                            rarity={tpl.rarity}
+                            size={34}
+                            alt={tpl.nameThai}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className={`truncate font-display text-xs font-bold ${gRarity.textClass}`}>
+                              [{tpl.rarity}] {tpl.nameThai}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <CurrencyKitIcon kind="gold" size={13} />
+                      <span>ทอง</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-[#FFF2CC] tabular-nums">
+                      +{sweepSummary.gold.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
+                    <div className="text-[10px] text-slate-300">EXP ทีม</div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-emerald-300 tabular-nums">
+                      +{sweepSummary.exp.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
+                    <div className="text-[10px] text-slate-300">
+                      {sweepSummary.elementalStones && sweepSummary.elementalStones > 0
+                        ? 'หินธาตุ/ตีบวก'
+                        : 'หินตีบวก'}
+                    </div>
+                    <div className="mt-0.5 font-mono text-xs font-bold text-amber-300 tabular-nums">
+                      +{sweepSummary.enhanceStones}
+                      {sweepSummary.elementalStones && sweepSummary.elementalStones > 0
+                        ? ` (+${sweepSummary.elementalStones})`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full py-1.5 text-xs"
+                    onClick={() => {
+                      if (sweepSummary.kind === 'story' && sweepSummary.chapter && sweepSummary.stage) {
+                        handleSweepStoryStage(sweepSummary.chapter, sweepSummary.stage);
+                      } else if (sweepSummary.kind === 'lightEvo') {
+                        const ok = handleSweepLightEvoDungeon();
+                        if (!ok) setSweepSummary(null);
+                      } else if (sweepSummary.kind === 'gearDungeon' && sweepSummary.tier) {
+                        const ok = handleSweepGearDungeon(sweepSummary.tier);
+                        if (!ok) setSweepSummary(null);
+                      }
+                    }}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>กวาดล้างอีกครั้ง</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 text-xs"
+                    onClick={() => {
+                      soundFX.playModalClose();
+                      setSweepSummary(null);
+                    }}
+                  >
+                    <span>ปิดหน้าต่าง</span>
+                  </ChamferButton>
+                </div>
+              </ChamferedModalFrame>
+            </div>
+          )}
+
           {/* Large Center "WAVE X" Arcade Banner */}
           {waveBanner && (
             <div
@@ -5080,10 +6079,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onStartStoryStage={handleStartStoryStage}
             onStartElementalRaid={handleStartElementalRaid}
             onStartLightEvoDungeon={handleStartLightEvoDungeon}
+            onStartGearDungeon={handleStartGearDungeon}
+            onSweepStoryStage={handleSweepStoryStage}
+            onSweepLightEvoDungeon={handleSweepLightEvoDungeon}
+            onSweepGearDungeon={handleSweepGearDungeon}
             onBuyEvoKey={handleBuyEvoKey}
             onEvolveHero={handleEvolveHero}
             onResetSave={handleResetSave}
             onClaimQuest={handleClaimQuest}
+            onClaimAllQuests={handleClaimAllQuests}
             onRedeemCode={handleRedeemCode}
             onClaimLoginDay={handleClaimLoginDay}
             onClaimEventLelouch={handleClaimEventLelouch}
