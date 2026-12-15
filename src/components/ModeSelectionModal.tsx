@@ -1,544 +1,744 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
-  ChevronRight,
-  Flame,
-  Minus,
-  Plus,
-  RotateCcw,
-  ShieldAlert,
-  Swords,
-  Zap,
-} from 'lucide-react';
-import {
   ELEMENTAL_RAID_BOSSES,
   ELEMENT_INFO,
-  RAID_WAVE_TIERS,
+  GAME_MODES,
+  STORY_CHAPTERS,
+  STORY_STAGES_PER_CHAPTER,
+  UI_ICON_URLS,
   getRaidBossScaledStats,
   getRaidBossWaveLoot,
+  getStoryChapter,
+  getStoryFirstClearGems,
+  getStoryStageId,
+  isStoryStageUnlocked,
   type ElementType,
   type GameMode,
   type PlayerProfile,
 } from '../game/data';
 import { BossIdlePreview } from '../game/pixelSprites';
-import { soundFX } from '../game/sound';
 import {
   ChamferButton,
   CurrencyKitIcon,
   GlowingElementOrb,
-  ItemKitIcon,
   ModeKitArtwork,
+  PixelUiIcon,
   StarFlare,
 } from './ModernUiKit';
-
-const ALL_ELEMENTS: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
+import { soundFX } from '../game/sound';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  CheckCircle2,
+  ChevronRight,
+  Crown,
+  Flame,
+  Infinity as InfinityIcon,
+  Lock,
+  RotateCcw,
+  ShieldAlert,
+  Sparkles,
+  Swords,
+} from 'lucide-react';
 
 interface ModeSelectionModalProps {
   profile: PlayerProfile;
   currentMode: GameMode;
   currentRaidElement: ElementType;
   currentRaidWave: number;
+  currentStoryChapter: number;
+  currentStoryStage: number;
   totalSquadCP: number;
   onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid'>) => void;
+  onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onResetSave: () => void;
   onClose: () => void;
 }
+
+const ALL_ELEMENTS: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
+const RAID_WAVE_PRESETS = [1, 5, 10, 15, 25, 40];
 
 export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   profile,
   currentMode,
   currentRaidElement,
   currentRaidWave,
+  currentStoryChapter,
+  currentStoryStage,
   totalSquadCP,
   onSwitchMode,
+  onStartStoryStage,
   onStartElementalRaid,
   onResetSave,
   onClose,
 }) => {
-  const [view, setView] = useState<'overview' | 'raid-select'>(
-    currentMode === 'ElementalRaid' ? 'raid-select' : 'overview'
+  const [view, setView] = useState<'overview' | 'story-select' | 'raid-select'>(() =>
+    currentMode === 'ElementalRaid'
+      ? 'raid-select'
+      : currentMode === 'Campaign'
+        ? 'story-select'
+        : 'overview'
   );
-  const [selectedRaidWave, setSelectedRaidWave] = useState<number>(Math.max(1, currentRaidWave));
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [selectedChapter, setSelectedChapter] = useState<number>(
+    Math.max(1, Math.min(6, currentStoryChapter || profile.maxStoryChapter || 1))
+  );
+  const [selectedRaidWave, setSelectedRaidWave] = useState<number>(
+    currentMode === 'ElementalRaid' ? Math.max(1, currentRaidWave) : 1
+  );
 
-  const selectedEnrageTier = Math.floor(selectedRaidWave / 5);
+  const clearedSet = new Set(profile.clearedStoryStages ?? []);
+  const totalClearedStages = clearedSet.size;
+  const maxCh = profile.maxStoryChapter || 1;
+  const maxSt = profile.maxStoryStage || 1;
+  const activeChapterDef = getStoryChapter(selectedChapter);
 
-  return (
-    <div className="space-y-3">
-      {/* ==================== VIEW 1: COMPACT MULTI-COLUMN MODE SELECT ==================== */}
-      {view === 'overview' && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <div className="min-w-0">
-              <h3 className="font-display text-sm font-bold text-[#FFF2CC] sm:text-base">
-                เลือกสมรภูมิการผจญภัย
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                เลือกโหมดเพื่อฟาร์มเพชร หินธาตุปลดลิมิต และอุปกรณ์ระดับตำนาน
-              </p>
+  const handleChooseStandardMode = (target: Exclude<GameMode, 'ElementalRaid'>) => {
+    soundFX.playConfirmChime();
+    onSwitchMode(target);
+    onClose();
+  };
+
+  const handleLaunchStory = (chapter: number, stage: number) => {
+    if (!isStoryStageUnlocked(chapter, stage, maxCh, maxSt)) {
+      soundFX.playUiClick();
+      return;
+    }
+    soundFX.playConfirmChime();
+    onStartStoryStage(chapter, stage);
+    onClose();
+  };
+
+  const handleLaunchRaid = (element: ElementType) => {
+    soundFX.playConfirmChime();
+    onStartElementalRaid(element, selectedRaidWave);
+    onClose();
+  };
+
+  // ==================== VIEW 1: COMPACT MODE OVERVIEW (4 MODES) ====================
+  if (view === 'overview') {
+    return (
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-[#0D1120] px-2.5 py-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <Swords className="h-3.5 w-3.5 text-amber-300" />
+            <span className="font-display font-bold text-amber-100">เลือกโหมดการต่อสู้</span>
+            <span className="hidden text-slate-400 sm:inline">
+              · เนื้อเรื่อง 1-1~6-6 · อินฟินิต · หอคอย · บอสเรดธาตุ
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 font-mono text-[10px] text-amber-200 tabular-nums">
+            <span>ทีม CP {totalSquadCP.toLocaleString()}</span>
+            <span className="text-slate-600">|</span>
+            <span>ด่านสูงสุด {maxCh}-{maxSt}</span>
+          </div>
+        </div>
+
+        {/* 4 Compact Mode Cards (2x2 on small landscape, 4-col on wide desktop) */}
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {/* Card 1: Story Progression (1-1 to 6-6) */}
+          <div
+            className={`group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-xl border p-2.5 transition-all hover:-translate-y-0.5 ${
+              currentMode === 'Campaign'
+                ? 'border-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.35)]'
+                : 'border-amber-400/35 hover:border-amber-300/80'
+            }`}
+          >
+            <ModeKitArtwork card="expedition" />
+            <StarFlare size={13} className="absolute top-2 right-2 z-20" delayMs={80} />
+
+            <div className="relative z-10 flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 rounded-sm border border-amber-300/60 bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-amber-200">
+                <BookOpen className="h-2.5 w-2.5 text-amber-300" />
+                STORY 1-1 ~ 6-6
+              </span>
+              {currentMode === 'Campaign' && (
+                <span className="rounded-sm border border-emerald-400/80 bg-emerald-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  กำลังเล่น
+                </span>
+              )}
             </div>
-            <div className="font-mono text-[11px] text-[#E6C786] tabular-nums">
-              พลังรบทีม {totalSquadCP.toLocaleString()} CP
+
+            <div className="relative z-10 mt-auto space-y-1.5 pt-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-amber-100">
+                  เนื้อเรื่อง (6 บท)
+                </h3>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-300">
+                  ผจญภัย 36 ด่าน พร้อมบอสประจำบท X-6 รับเพชรผ่านครั้งแรก!
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-sky-200 tabular-nums">
+                <span className="rounded-xs border border-amber-400/35 bg-slate-950/80 px-1.5 py-0.5 text-amber-200">
+                  ด่าน {maxCh}-{maxSt}
+                </span>
+                <span className="rounded-xs border border-emerald-400/35 bg-slate-950/80 px-1.5 py-0.5 text-emerald-300">
+                  ผ่าน {totalClearedStages}/36
+                </span>
+              </div>
+              <ChamferButton
+                variant="confirm"
+                shimmer
+                className="w-full"
+                innerClassName="w-full py-1.5 text-[11px]"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setView('story-select');
+                }}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span>เลือกด่านเนื้อเรื่อง</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </ChamferButton>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
-            {/* CARD 1: INFINITE / ENDLESS MODE (Vibrant Meadow + Wave Leaderboard) */}
-            <button
-              type="button"
-              style={{ '--stagger-i': 0 } as React.CSSProperties}
-              onClick={() => {
-                soundFX.playConfirmChime();
-                onSwitchMode('Endless');
-                onClose();
-              }}
-              className={`ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border text-left transition-colors ${
-                currentMode === 'Endless'
-                  ? 'border-sky-300 shadow-[0_0_16px_rgba(56,189,248,0.35)]'
-                  : 'border-[#E6C786]/35 hover:border-sky-300/80'
-              }`}
-            >
-              <div className="relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#101A2C] p-2.5 sm:min-h-[164px]">
-                <img
-                  src="/assets/backgrounds/bg_infinite_meadow.jpg"
-                  alt="โหมดอินฟินิต"
-                  referrerPolicy="no-referrer"
-                  className="pixelated pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#08101E]/95 via-[#08101E]/55 to-[#08101E]/35" />
+          {/* Card 2: Infinite / Endless Mode */}
+          <div
+            className={`group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-xl border p-2.5 transition-all hover:-translate-y-0.5 ${
+              currentMode === 'Endless'
+                ? 'border-sky-300 shadow-[0_0_20px_rgba(56,189,248,0.32)]'
+                : 'border-sky-400/30 hover:border-sky-300/75'
+            }`}
+          >
+            <ModeKitArtwork card="expedition" />
+            <div className="relative z-10 flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 rounded-sm border border-sky-300/50 bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-200">
+                <InfinityIcon className="h-2.5 w-2.5 text-sky-300" />
+                ENDLESS
+              </span>
+              {currentMode === 'Endless' && (
+                <span className="rounded-sm border border-emerald-400/80 bg-emerald-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  กำลังเล่น
+                </span>
+              )}
+            </div>
 
-                <div className="relative z-10 flex items-center justify-between gap-1">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-sky-200 drop-shadow tabular-nums">
-                    <Zap className="h-3 w-3 text-sky-300" />
-                    สถิติสูงสุด W.{profile.highestWave}
-                  </span>
-                  {currentMode === 'Endless' && (
-                    <span className="rounded bg-emerald-500/30 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                      กำลังเล่น
-                    </span>
-                  )}
-                </div>
-
-                <div className="relative z-10 mt-2 space-y-1.5">
-                  <div>
-                    <div className="font-mono text-[9px] font-bold tracking-wider text-sky-300">
-                      INFINITE MODE · LEADERBOARD
-                    </div>
-                    <h4 className="truncate font-display text-sm font-bold text-white drop-shadow sm:text-base">
-                      โหมดอินฟินิต
-                    </h4>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-200">
-                      ทุ่งคริสตัลสดใส ไต่ Wave ท้าสถิติโลกบนลีดเดอร์บอร์ด พร้อมบอสธาตุทุก 5 เวฟ
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-md border border-sky-300/50 bg-[#0B1526]/85 px-2.5 py-1 font-display text-[11px] font-bold text-sky-100">
-                    <span className="truncate">เข้าสู่โหมดอินฟินิต</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-                  </div>
-                </div>
+            <div className="relative z-10 mt-auto space-y-1.5 pt-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-sky-100">
+                  โหมดอินฟินิต
+                </h3>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-300">
+                  ดันเวฟไม่สิ้นสุด ไต่อันดับลีดเดอร์บอร์ด ฟาร์มทอง & EXP
+                </p>
               </div>
-            </button>
-
-            {/* CARD 2: INFINITE TOWER / หอคอยไร้สิ้นสุด (Original Dark Moonlit Castle · Exclusive Gear Drops) */}
-            <button
-              type="button"
-              style={{ '--stagger-i': 1 } as React.CSSProperties}
-              onClick={() => {
-                soundFX.playConfirmChime();
-                onSwitchMode('InfiniteTower');
-                onClose();
-              }}
-              className={`ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border text-left transition-colors ${
-                currentMode === 'InfiniteTower'
-                  ? 'border-purple-400 shadow-[0_0_16px_rgba(168,85,247,0.36)]'
-                  : 'border-[#E6C786]/35 hover:border-purple-400/80'
-              }`}
-            >
-              <div className="relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#101325] p-2.5 sm:min-h-[164px]">
-                <img
-                  src="/assets/backgrounds/bg_infinite_tower.jpg"
-                  alt="หอคอยไร้สิ้นสุด"
-                  referrerPolicy="no-referrer"
-                  className="pixelated pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
-                />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B18]/95 via-[#080B18]/55 to-[#080B18]/35" />
-                <StarFlare size={12} className="absolute top-2 right-2 z-10" delayMs={450} />
-
-                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-purple-200 drop-shadow tabular-nums">
-                    <ShieldAlert className="h-3 w-3 text-purple-300" />
-                    ชั้นสูงสุด F.{profile.towerFloor}
-                  </span>
-                  {currentMode === 'InfiniteTower' ? (
-                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                      กำลังเล่น
-                    </span>
-                  ) : (
-                    <span className="rounded bg-fuchsia-500/30 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200">
-                      ดรอปอุปกรณ์เท่านั้น!
-                    </span>
-                  )}
-                </div>
-
-                <div className="relative z-10 mt-2 space-y-1.5">
-                  <div>
-                    <div className="font-mono text-[9px] font-bold tracking-wider text-purple-300">
-                      INFINITE TOWER · EXCLUSIVE GEAR
-                    </div>
-                    <h4 className="truncate font-display text-sm font-bold text-white drop-shadow sm:text-base">
-                      หอคอยไร้สิ้นสุด
-                    </h4>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
-                      F.1-15: N/R · F.16-35: R/SR · F.36-60: SR/SSR · F.61+: SSR/UR!
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-md border border-purple-400/50 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <img
-                        src="/assets/items/wpn_shadow_monarch.png"
-                        alt="อุปกรณ์ N-UR"
-                        referrerPolicy="no-referrer"
-                        className="pixelated h-3.5 w-3.5 object-contain"
-                      />
-                      ไต่หอคอยฟาร์มอุปกรณ์
-                    </span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-                  </div>
-                </div>
+              <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-amber-200 tabular-nums">
+                <span className="rounded-xs border border-sky-400/35 bg-slate-950/80 px-1.5 py-0.5 text-sky-200">
+                  สถิติสูงสุด W.{profile.highestWave}
+                </span>
               </div>
-            </button>
+              <ChamferButton
+                variant={currentMode === 'Endless' ? 'confirm' : 'cancel'}
+                className="w-full"
+                innerClassName="w-full py-1.5 text-[11px]"
+                onClick={() => handleChooseStandardMode('Endless')}
+              >
+                <InfinityIcon className="h-3.5 w-3.5" />
+                <span>{currentMode === 'Endless' ? 'ลุยต่ออินฟินิต' : 'เข้าโหมดอินฟินิต'}</span>
+              </ChamferButton>
+            </div>
+          </div>
 
-            {/* CARD 3 (FEATURED): ELEMENTAL TRIAL / บอสเรดธาตุ */}
+          {/* Card 3: Infinite Tower (Exclusive Equipment Drop!) */}
+          <div
+            className={`group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-xl border p-2.5 transition-all hover:-translate-y-0.5 ${
+              currentMode === 'InfiniteTower'
+                ? 'border-fuchsia-400 shadow-[0_0_20px_rgba(192,132,252,0.38)]'
+                : 'border-purple-400/35 hover:border-fuchsia-300/80'
+            }`}
+          >
+            <ModeKitArtwork card="void" />
+            <StarFlare size={13} className="absolute top-2 right-2 z-20" delayMs={350} />
+            <div className="relative z-10 flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 rounded-sm border border-fuchsia-400/60 bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200">
+                <Crown className="h-2.5 w-2.5 text-amber-300" />
+                TOWER · ดรอปของ
+              </span>
+              {currentMode === 'InfiniteTower' && (
+                <span className="rounded-sm border border-emerald-400/80 bg-emerald-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  กำลังเล่น
+                </span>
+              )}
+            </div>
+
+            <div className="relative z-10 mt-auto space-y-1.5 pt-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-fuchsia-100">
+                  หอคอยไร้สิ้นสุด
+                </h3>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-300">
+                  โหมดเดียวที่ดรอปอุปกรณ์ N–UR ยิ่งชั้นสูงโอกาสได้ UR ยิ่งมาก!
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-purple-200 tabular-nums">
+                <span className="rounded-xs border border-purple-400/35 bg-slate-950/80 px-1.5 py-0.5">
+                  ชั้นสูงสุด {profile.towerFloor ?? 1}
+                </span>
+              </div>
+              <ChamferButton
+                variant={currentMode === 'InfiniteTower' ? 'confirm' : 'cancel'}
+                className="w-full"
+                innerClassName="w-full py-1.5 text-[11px]"
+                onClick={() => handleChooseStandardMode('InfiniteTower')}
+              >
+                <Crown className="h-3.5 w-3.5" />
+                <span>ท้าทายหอคอย</span>
+              </ChamferButton>
+            </div>
+          </div>
+
+          {/* Card 4: Elemental Raid Bosses */}
+          <div
+            className={`group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-xl border p-2.5 transition-all hover:-translate-y-0.5 ${
+              currentMode === 'ElementalRaid'
+                ? 'border-rose-400 shadow-[0_0_20px_rgba(244,63,94,0.38)]'
+                : 'border-rose-400/35 hover:border-rose-300/80'
+            }`}
+          >
+            <ModeKitArtwork card="trial" />
+            <div className="relative z-10 flex items-center justify-between gap-1">
+              <span className="inline-flex items-center gap-1 rounded-sm border border-rose-400/60 bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9px] font-bold text-rose-200">
+                <Flame className="h-2.5 w-2.5 text-rose-400" />
+                RAID BOSS
+              </span>
+              {currentMode === 'ElementalRaid' && (
+                <span className="rounded-sm border border-emerald-400/80 bg-emerald-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                  กำลังเล่น
+                </span>
+              )}
+            </div>
+
+            <div className="relative z-10 mt-auto space-y-1.5 pt-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-rose-100">
+                  บอสเรด 5 ธาตุ
+                </h3>
+                <p className="mt-0.5 text-[10px] leading-snug text-slate-300">
+                  ล่าหินธาตุปลดลิมิต Lv.80 & หินสุ่มนิสัยจากบอสธาตุทั้ง 5
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                {ALL_ELEMENTS.map((el) => (
+                  <GlowingElementOrb key={el} element={el} size={15} />
+                ))}
+              </div>
+              <ChamferButton
+                variant="confirm"
+                className="w-full"
+                innerClassName="w-full py-1.5 text-[11px]"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setView('raid-select');
+                }}
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span>เลือกบอสธาตุ</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </ChamferButton>
+            </div>
+          </div>
+        </div>
+
+        {/* Slim Secondary Bar: Resource Dungeon & Save Reset */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0D1120]/90 px-2.5 py-1.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => handleChooseStandardMode('Dungeon')}
+            className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-200 transition hover:bg-emerald-500/25"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>{GAME_MODES.Dungeon.nameThai} (ทอง x2.4 · หินตีบวก)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playUiClick();
+              onResetSave();
+              onClose();
+            }}
+            className="inline-flex items-center gap-1 rounded-md border border-rose-500/35 bg-rose-950/35 px-2 py-1 text-[10px] font-bold text-rose-300 hover:bg-rose-900/50"
+          >
+            <RotateCcw className="h-3 w-3" />
+            <span>รีเซ็ตเซฟเริ่มใหม่</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== VIEW 2: STORY PROGRESSION SELECTOR (CHAPTERS 1-6 x STAGES 1-6) ====================
+  if (view === 'story-select') {
+    const chStagesCleared = [1, 2, 3, 4, 5, 6].filter((st) =>
+      clearedSet.has(getStoryStageId(selectedChapter, st))
+    ).length;
+
+    return (
+      <div className="space-y-2.5">
+        {/* Top Navigation Bar: Back + 6 Chapter Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              style={{ '--stagger-i': 2 } as React.CSSProperties}
+              onClick={() => {
+                soundFX.playUiClick();
+                setView('overview');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-[#12172B] px-2.5 py-1 text-[11px] font-bold text-amber-100 hover:border-amber-300"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>ทุกโหมด</span>
+            </button>
+            <span className="font-display text-xs font-bold text-amber-200">
+              เนื้อเรื่องหลัก · ผ่านแล้ว {totalClearedStages}/36 ด่าน
+            </span>
+          </div>
+
+          {/* Quick Jump Buttons to Other Modes */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => handleChooseStandardMode('Endless')}
+              className="rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25"
+            >
+              อินฟินิต
+            </button>
+            <button
+              type="button"
+              onClick={() => handleChooseStandardMode('InfiniteTower')}
+              className="rounded-md border border-purple-400/40 bg-purple-500/15 px-2 py-1 text-[10px] font-bold text-purple-200 hover:bg-purple-500/25"
+            >
+              หอคอย
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 soundFX.playUiClick();
                 setView('raid-select');
               }}
-              className="ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border border-[#E6C786] text-left shadow-[0_0_18px_rgba(230,199,134,0.28)]"
+              className="rounded-md border border-rose-400/40 bg-rose-500/15 px-2 py-1 text-[10px] font-bold text-rose-200 hover:bg-rose-500/25"
             >
-              <div className="ui-gold-sheen relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#13172B] p-2.5 sm:min-h-[164px]">
-                <ModeKitArtwork card="trial" />
-                <StarFlare size={14} dramatic className="absolute top-1.5 right-2 z-10" delayMs={0} />
-
-                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
-                  <div className="flex items-center gap-0.5">
-                    {ALL_ELEMENTS.map((el) => (
-                      <GlowingElementOrb key={el} element={el} size={15} />
-                    ))}
-                  </div>
-                  <span className="font-mono text-[9px] font-bold text-[#FFF2CC] drop-shadow">
-                    5 บอสธาตุ
-                  </span>
-                </div>
-
-                <div className="relative z-10 mt-2 space-y-1.5">
-                  <div>
-                    <div className="font-mono text-[9px] font-bold tracking-wider text-[#FFF2CC]">
-                      ELEMENTAL RAID
-                    </div>
-                    <h4 className="truncate font-display text-sm font-bold text-[#FFF2CC] drop-shadow sm:text-base">
-                      บอสเรดธาตุ
-                    </h4>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-200">
-                      ท้าทายมหาบอส 5 ธาตุในสมรภูมิประจำธาตุ รับหินธาตุ เศษดาว และหินนิสัย
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-md border border-[#FFF2CC]/70 bg-gradient-to-r from-amber-700/85 to-amber-500/75 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="truncate">เลือกบอส 5 ธาตุ</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FFF2CC]" />
-                  </div>
-                </div>
-              </div>
+              บอสเรด
             </button>
+          </div>
+        </div>
 
-            {/* CARD 4: EXPEDITION / โหมดเนื้อเรื่อง */}
-            <button
-              type="button"
-              style={{ '--stagger-i': 3 } as React.CSSProperties}
-              onClick={() => {
-                soundFX.playConfirmChime();
-                onSwitchMode('Campaign');
-                onClose();
-              }}
-              className={`ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border text-left transition-colors ${
-                currentMode === 'Campaign'
-                  ? 'border-[#E6C786] shadow-[0_0_16px_rgba(230,199,134,0.3)]'
-                  : 'border-[#E6C786]/35 hover:border-[#E6C786]/80'
-              }`}
-            >
-              <div className="relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#101526] p-2.5 sm:min-h-[164px]">
-                <ModeKitArtwork card="expedition" />
-                <StarFlare size={12} className="absolute top-2 right-2 z-10" delayMs={100} />
+        {/* Chapter 1–6 Slim Horizontal Tab Bar */}
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {STORY_CHAPTERS.map((ch) => {
+            const unlocked = isStoryStageUnlocked(ch.chapter, 1, maxCh, maxSt);
+            const active = selectedChapter === ch.chapter;
+            const chDone = [1, 2, 3, 4, 5, 6].filter((s) =>
+              clearedSet.has(getStoryStageId(ch.chapter, s))
+            ).length;
+            return (
+              <button
+                key={ch.chapter}
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setSelectedChapter(ch.chapter);
+                }}
+                className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-left transition-all ${
+                  active
+                    ? 'border-amber-300 bg-gradient-to-r from-amber-500/25 via-slate-900 to-slate-950 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                    : unlocked
+                      ? 'border-white/15 bg-slate-900/75 text-slate-200 hover:border-amber-400/50'
+                      : 'border-white/10 bg-slate-950/60 text-slate-500 opacity-75'
+                }`}
+              >
+                <GlowingElementOrb element={ch.element} size={16} />
+                <div className="leading-tight">
+                  <div className="flex items-center gap-1 font-display text-[11px] font-bold whitespace-nowrap">
+                    <span>บทที่ {ch.chapter}</span>
+                    {!unlocked && <Lock className="h-2.5 w-2.5 text-slate-500" />}
+                  </div>
+                  <div className="font-mono text-[9px] text-slate-400 tabular-nums">
+                    {chDone}/6 ด่าน
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
 
-                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#FFF2CC] drop-shadow">
-                    <Swords className="h-3 w-3 text-[#E6C786]" />
-                    ด่าน {profile.campaignStage}
-                  </span>
-                  {currentMode === 'Campaign' && (
-                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                      กำลังเล่น
+        {/* Selected Chapter Backdrop Banner */}
+        <div className="relative overflow-hidden rounded-xl border border-amber-400/35 bg-slate-950 p-2.5">
+          <div
+            className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-35"
+            style={{ backgroundImage: `url(${activeChapterDef.backdropUrl})` }}
+          />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/75 to-slate-950/55" />
+
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-slate-950/80">
+                <GlowingElementOrb element={activeChapterDef.element} size={26} />
+              </div>
+              <div>
+                <h3 className="font-display text-sm font-bold text-amber-100">
+                  {activeChapterDef.titleThai}
+                </h3>
+                <p className="text-[10px] text-slate-300">
+                  {activeChapterDef.subtitleThai} · บอสบท: <span className="font-bold text-rose-300">{activeChapterDef.bossNameThai}</span>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums">
+              <span className="rounded-md border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-300">
+                ผ่าน {chStagesCleared}/{STORY_STAGES_PER_CHAPTER}
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 font-bold text-sky-200">
+                <PixelUiIcon src={UI_ICON_URLS.gem} size={12} alt="เพชร" />
+                บอส +{activeChapterDef.bossFirstClearGems}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* 6 Sub-Stage Cards Grid (X-1 to X-6) */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((st) => {
+            const stageId = getStoryStageId(selectedChapter, st);
+            const unlocked = isStoryStageUnlocked(selectedChapter, st, maxCh, maxSt);
+            const cleared = clearedSet.has(stageId);
+            const isBoss = st === STORY_STAGES_PER_CHAPTER;
+            const isMiniBoss = !isBoss && (st === 3 || st === 5);
+            const isCurrentActive =
+              currentMode === 'Campaign' &&
+              currentStoryChapter === selectedChapter &&
+              currentStoryStage === st;
+            const firstClearGems = getStoryFirstClearGems(selectedChapter, st);
+
+            return (
+              <button
+                key={stageId}
+                type="button"
+                disabled={!unlocked}
+                onClick={() => handleLaunchStory(selectedChapter, st)}
+                className={`group relative flex flex-col justify-between gap-1.5 rounded-xl border p-2 text-left transition-all ${
+                  !unlocked
+                    ? 'cursor-not-allowed border-white/10 bg-slate-950/60 opacity-55'
+                    : isCurrentActive
+                      ? 'border-amber-300 bg-gradient-to-br from-amber-950/70 via-slate-900/90 to-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.35)]'
+                      : isBoss
+                        ? 'border-rose-400/65 bg-gradient-to-br from-rose-950/60 via-slate-900/90 to-slate-950 hover:border-rose-300'
+                        : cleared
+                          ? 'border-emerald-400/35 bg-slate-900/80 hover:border-emerald-300/75'
+                          : 'border-amber-400/45 bg-slate-900/85 hover:border-amber-300'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <div className="flex items-center gap-1.5">
+                    <GlowingElementOrb element={activeChapterDef.element} size={16} />
+                    <span className="font-mono text-xs font-extrabold text-white">
+                      ด่าน {stageId}
+                    </span>
+                  </div>
+
+                  {!unlocked ? (
+                    <Lock className="h-3.5 w-3.5 text-slate-500" />
+                  ) : cleared ? (
+                    <span className="inline-flex items-center gap-0.5 rounded-xs border border-emerald-400/60 bg-emerald-500/20 px-1 py-0.5 text-[9px] font-bold text-emerald-300">
+                      <CheckCircle2 className="h-2.5 w-2.5" />
+                      ผ่านแล้ว
+                    </span>
+                  ) : isBoss ? (
+                    <span className="inline-flex items-center gap-0.5 rounded-xs border border-rose-400/75 bg-rose-600/35 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-rose-200">
+                      <Crown className="h-2.5 w-2.5 text-amber-300" />
+                      BOSS
+                    </span>
+                  ) : isMiniBoss ? (
+                    <span className="rounded-xs border border-amber-400/50 bg-amber-500/20 px-1 py-0.5 text-[9px] font-bold text-amber-200">
+                      มินิบอส
+                    </span>
+                  ) : (
+                    <span className="rounded-xs border border-sky-400/40 bg-sky-500/15 px-1 py-0.5 text-[9px] font-bold text-sky-200">
+                      พร้อมลุย
                     </span>
                   )}
                 </div>
 
-                <div className="relative z-10 mt-2 space-y-1.5">
-                  <div>
-                    <div className="font-mono text-[9px] font-bold tracking-wider text-[#E6C786]">
-                      CAMPAIGN
-                    </div>
-                    <h4 className="truncate font-display text-sm font-bold text-white drop-shadow sm:text-base">
-                      โหมดเนื้อเรื่อง
-                    </h4>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
-                      ฟาร์มทอง x1.2 เพชร EXP และหินตีบวกพื้นฐาน (ไม่ดรอปอุปกรณ์)
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-md border border-[#E6C786]/45 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="inline-flex items-center gap-1 truncate">
-                      <CurrencyKitIcon kind="gold" size={13} />
-                      เข้าสู่เนื้อเรื่อง
-                    </span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
-                  </div>
+                <div className="truncate text-[10px] text-slate-300">
+                  {isBoss
+                    ? `บอส: ${activeChapterDef.bossNameThai}`
+                    : isMiniBoss
+                      ? `ทัพหัวหน้าด่าน · ${activeChapterDef.titleThai}`
+                      : `กองทัพศัตรู · ด่านย่อย ${st}/6`}
                 </div>
-              </div>
-            </button>
-          </div>
-        </>
-      )}
 
-      {/* ==================== VIEW 2: COMPACT ELEMENTAL BOSS RAID SELECTION ==================== */}
-      {view === 'raid-select' && (
-        <div className="space-y-2.5">
-          {/* Compact Header + Back Button */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6C786]/20 pb-2">
-            <div className="flex items-center gap-2">
-              <ChamferButton
-                variant="cancel"
-                innerClassName="px-2.5 py-1 text-[11px]"
-                onClick={() => {
-                  soundFX.playUiClick();
-                  setView('overview');
-                }}
-              >
-                <ArrowLeft className="h-3 w-3 text-[#E6C786]" />
-                <span>กลับ</span>
-              </ChamferButton>
-              <div className="min-w-0">
-                <h3 className="truncate font-display text-sm font-bold text-[#FFF2CC]">
-                  บอสเรดธาตุทั้ง 5 (Elemental Boss Raid)
-                </h3>
-                <p className="truncate text-[10px] text-slate-400">
-                  เลือก Wave เพื่ออัปเกรดรางวัลหินธาตุ เพชร หินนิสัย และ Relic
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums">
-              <span className="font-bold text-rose-300">
-                Enrage Lv.{selectedEnrageTier} (+{selectedEnrageTier * 10}% SPD)
-              </span>
-              <span className="text-[#E6C786]/35">|</span>
-              <span className="text-[#E6C786]">{totalSquadCP.toLocaleString()} CP</span>
-            </div>
-          </div>
-
-          {/* Slim Wave Tier Selector Bar */}
-          <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto rounded-lg border border-[#E6C786]/25 bg-[#0D1120] px-2.5 py-1.5">
-            <div className="flex items-center gap-1">
-              <span className="mr-0.5 text-[11px] font-bold text-[#E6C786] whitespace-nowrap">
-                เวฟ:
-              </span>
-              {RAID_WAVE_TIERS.map((tierWave) => {
-                const active = selectedRaidWave === tierWave;
-                return (
-                  <button
-                    key={tierWave}
-                    type="button"
-                    onClick={() => {
-                      soundFX.playUiClick();
-                      setSelectedRaidWave(tierWave);
-                    }}
-                    className={`ui-spring-btn rounded px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums whitespace-nowrap ${
-                      active
-                        ? 'ui-gold-bevel text-[#FFF2CC]'
-                        : 'border border-[#E6C786]/20 bg-[#0B0E17] text-slate-300 hover:text-white'
+                <div className="flex items-center justify-between gap-1 pt-0.5">
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono text-[10px] font-bold tabular-nums ${
+                      cleared ? 'text-slate-400' : 'text-sky-200'
                     }`}
                   >
-                    W.{tierWave}
-                  </button>
-                );
-              })}
-            </div>
+                    <PixelUiIcon src={UI_ICON_URLS.gem} size={12} alt="เพชร" />
+                    {cleared ? 'รับเพชรแรกแล้ว' : `ครั้งแรก +${firstClearGems}`}
+                  </span>
 
-            <div className="flex shrink-0 items-center gap-1 rounded border border-[#E6C786]/30 bg-[#0B0E17] p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playUiClick();
-                  setSelectedRaidWave((w) => Math.max(1, w - 1));
-                }}
-                aria-label="ลดเวฟ"
-                className="ui-spring-btn flex h-6 w-6 items-center justify-center rounded text-[#E6C786] hover:bg-slate-800"
-              >
-                <Minus className="h-3 w-3" />
-              </button>
-              <span className="min-w-[54px] text-center font-mono text-[11px] font-bold text-[#FFF2CC] tabular-nums">
-                W.{selectedRaidWave}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playUiClick();
-                  setSelectedRaidWave((w) => Math.min(200, w + 5));
-                }}
-                aria-label="เพิ่ม 5 เวฟ"
-                className="ui-spring-btn flex h-6 w-6 items-center justify-center rounded text-[#E6C786] hover:bg-slate-800"
-              >
-                <Plus className="h-3 w-3" />
-              </button>
-            </div>
-          </div>
-
-          {/* Compact 2 / 3 Column Elemental Raid Boss Cards */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {ALL_ELEMENTS.map((el, idx) => {
-              const boss = ELEMENTAL_RAID_BOSSES[el];
-              const eInfo = ELEMENT_INFO[el];
-              const counterInfo = ELEMENT_INFO[boss.counterElement];
-              const scaled = getRaidBossScaledStats(el, selectedRaidWave);
-              const loot = getRaidBossWaveLoot(el, selectedRaidWave);
-              const isActiveRaid =
-                currentMode === 'ElementalRaid' &&
-                currentRaidElement === el &&
-                currentRaidWave === selectedRaidWave;
-
-              return (
-                <div
-                  key={el}
-                  style={{
-                    '--stagger-i': idx,
-                    backgroundImage: `radial-gradient(circle at 82% 16%, ${boss.accentHex}24, transparent 58%)`,
-                  } as React.CSSProperties}
-                  className={`ui-card-stagger relative flex flex-col justify-between gap-1.5 overflow-hidden rounded-lg border bg-[#111629] p-2 ${
-                    isActiveRaid
-                      ? 'border-[#E6C786] shadow-[0_0_14px_rgba(230,199,134,0.3)]'
-                      : 'border-[#E6C786]/30'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <GlowingElementOrb element={el} size={22} />
-                        <div className="min-w-0">
-                          <div className={`font-mono text-[9px] font-bold ${eInfo.textClass}`}>
-                            บอส{eInfo.nameThai} · W.{selectedRaidWave}
-                          </div>
-                          <h4 className="truncate font-display text-xs font-bold text-[#FFF2CC]">
-                            {boss.bossNameThai}
-                          </h4>
-                        </div>
-                      </div>
-                      <span className="shrink-0 font-mono text-[10px] text-slate-300 tabular-nums">
-                        {profile.elementalStones[el] ?? 0} หิน
-                      </span>
-                    </div>
-
-                    {/* Compact Boss Preview + Core Stats */}
-                    <div className="my-1.5 flex items-center justify-between gap-1.5 rounded border border-[#E6C786]/20 bg-[#0B0E17]/90 px-2 py-1">
-                      <BossIdlePreview element={el} size={52} frameCol={0} facing="left" animated />
-                      <div className="min-w-0 flex-1 space-y-0.5 text-right font-mono text-[10px] tabular-nums">
-                        <div className="truncate text-slate-400">
-                          HP <strong className="text-rose-300">{scaled.hp.toLocaleString()}</strong>
-                        </div>
-                        <div className="truncate text-slate-400">
-                          ATK <strong className="text-[#E6C786]">{scaled.atk.toLocaleString()}</strong>
-                        </div>
-                        <div className="flex items-center justify-end gap-1 font-sans text-[9px] text-slate-300">
-                          <span>ชนะทาง</span>
-                          <strong className={counterInfo.textClass}>{counterInfo.nameThai}</strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Compact Scaled Loot Drop Preview */}
-                    <div className="grid grid-cols-2 gap-x-1.5 gap-y-0.5 font-mono text-[10px] tabular-nums">
-                      <span className={`truncate ${eInfo.textClass}`}>หิน +{loot.stones}</span>
-                      <span className="truncate text-purple-300">เพชร +{loot.gems}</span>
-                      <span className="truncate text-sky-300">นิสัย +{loot.traitTokens}</span>
-                      <span className="truncate text-amber-300">เศษดาว +{loot.starFragments}</span>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFX.playConfirmChime();
-                      onStartElementalRaid(el, selectedRaidWave);
-                      onClose();
-                    }}
-                    className="ui-spring-btn mt-1 flex w-full items-center justify-center gap-1 rounded border border-[#E6C786]/75 bg-gradient-to-r from-amber-700/80 to-amber-500/70 py-1 text-[11px] font-bold text-[#FFF2CC] hover:brightness-110"
-                  >
-                    <Flame className="h-3 w-3 shrink-0" />
-                    <span className="truncate">ท้าทาย W.{selectedRaidWave}</span>
-                  </button>
+                  {unlocked && (
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                        isCurrentActive
+                          ? 'bg-amber-400 text-slate-950'
+                          : isBoss
+                            ? 'bg-rose-600/90 text-white group-hover:bg-rose-500'
+                            : 'bg-sky-600/80 text-white group-hover:bg-sky-500'
+                      }`}
+                    >
+                      {isCurrentActive ? 'กำลังสู้' : cleared ? 'เล่นซ้ำ' : 'เข้าสู้!'}
+                    </span>
+                  )}
                 </div>
-              );
-            })}
-          </div>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {/* Slim Reset Save Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6C786]/20 pt-2.5">
-        <span className="text-[11px] text-slate-400">
-          รีเซ็ตข้อมูลเซฟในเบราว์เซอร์ (เริ่มใหม่จาก Lv.1 · 100 เพชร · 100 ทอง)
-        </span>
-        {confirmReset ? (
-          <div className="flex items-center gap-1.5">
-            <ChamferButton
-              variant="confirm"
-              innerClassName="px-2.5 py-1 text-[11px]"
-              onClick={() => {
-                soundFX.playConfirmChime();
-                onResetSave();
-                setConfirmReset(false);
-                onClose();
-              }}
-            >
-              <span>ยืนยันรีเซ็ต</span>
-            </ChamferButton>
-            <ChamferButton
-              variant="cancel"
-              innerClassName="px-2.5 py-1 text-[11px]"
-              onClick={() => {
-                soundFX.playUiClick();
-                setConfirmReset(false);
-              }}
-            >
-              <span>ยกเลิก</span>
-            </ChamferButton>
-          </div>
-        ) : (
-          <ChamferButton
-            variant="cancel"
-            innerClassName="px-2.5 py-1 text-[11px]"
+  // ==================== VIEW 3: ELEMENTAL RAID BOSS SELECTOR ====================
+  const sampleLoot = getRaidBossWaveLoot('Fire', selectedRaidWave);
+  const enrageTier = Math.floor(selectedRaidWave / 5);
+
+  return (
+    <div className="space-y-3">
+      {/* Header + Back Button + Wave Selector */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6C786]/35 bg-[#0D1120] px-3 py-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
             onClick={() => {
               soundFX.playUiClick();
-              setConfirmReset(true);
+              setView('overview');
             }}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-slate-900 px-2.5 py-1 text-xs font-bold text-amber-100 hover:border-amber-300"
           >
-            <RotateCcw className="h-3 w-3 text-[#E6C786]" />
-            <span>รีเซ็ตเซฟ</span>
-          </ChamferButton>
-        )}
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>กลับ</span>
+          </button>
+          <div>
+            <div className="font-display text-xs font-bold text-amber-200 sm:text-sm">
+              หอคอยบอสธาตุ · เลือกระดับความยาก Wave
+            </div>
+            <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+              รางวัล Wave {selectedRaidWave}: หินธาตุ +{sampleLoot.stones} · เพชร +{sampleLoot.gems} · ทอง +{sampleLoot.gold.toLocaleString()}
+              {enrageTier > 0 ? ` · Enrage Lv.${enrageTier}` : ''}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          {RAID_WAVE_PRESETS.map((w) => (
+            <button
+              key={w}
+              type="button"
+              onClick={() => {
+                soundFX.playUiClick();
+                setSelectedRaidWave(w);
+              }}
+              className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums transition ${
+                selectedRaidWave === w
+                  ? 'border-amber-300 bg-amber-500/25 text-amber-100'
+                  : 'border-white/10 bg-slate-900 text-slate-400 hover:text-white'
+              }`}
+            >
+              W.{w}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 5 Elemental Raid Boss Cards */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {ALL_ELEMENTS.map((el) => {
+          const boss = ELEMENTAL_RAID_BOSSES[el];
+          const eInfo = ELEMENT_INFO[el];
+          const scaled = getRaidBossScaledStats(el, selectedRaidWave);
+          const isHighDanger = scaled.recommendedCP > totalSquadCP * 1.15;
+          const isCurrentRaid = currentMode === 'ElementalRaid' && currentRaidElement === el;
+
+          return (
+            <div
+              key={el}
+              className={`relative flex flex-col justify-between gap-2 overflow-hidden rounded-xl border p-2.5 backdrop-blur-md transition-all ${
+                isCurrentRaid
+                  ? 'border-amber-300 bg-slate-900/95 shadow-[0_0_18px_rgba(251,191,36,0.3)]'
+                  : 'border-white/15 bg-slate-950/85 hover:border-amber-400/55'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <div
+                  className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border bg-slate-950/90"
+                  style={{
+                    borderColor: `${eInfo.colorHex}88`,
+                    boxShadow: `0 0 12px ${eInfo.colorHex}33`,
+                  }}
+                >
+                  <BossIdlePreview element={el} size={58} />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <GlowingElementOrb element={el} size={20} />
+                    <span className="truncate font-display text-xs font-bold text-white">
+                      {boss.bossNameThai}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
+                    <span>W.{selectedRaidWave}</span>
+                    <span>·</span>
+                    <span>HP {scaled.hp.toLocaleString()}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px]">
+                    <span className="inline-flex items-center gap-1 rounded-xs border border-white/10 bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                      <span>แพ้ทาง</span>
+                      <GlowingElementOrb element={boss.counterElement} size={13} />
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-0.5 rounded-xs border px-1.5 py-0.5 font-mono text-[9.5px] font-bold tabular-nums ${
+                        isHighDanger
+                          ? 'border-rose-400/50 bg-rose-500/15 text-rose-300'
+                          : 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                      }`}
+                    >
+                      {isHighDanger && <AlertTriangle className="h-2.5 w-2.5" />}
+                      CP {scaled.recommendedCP.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-white/10 bg-slate-900/70 px-2 py-1 text-[10px] text-slate-300">
+                <div className="flex items-center gap-1 font-bold text-amber-200">
+                  <ShieldAlert className="h-3 w-3 text-rose-400" />
+                  <span>{boss.skill2.nameThai}</span>
+                </div>
+                <p className="mt-0.5 line-clamp-1 text-slate-400">{boss.skill2.descThai}</p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-amber-200 tabular-nums">
+                  <CurrencyKitIcon kind="gem" size={13} />
+                  +{sampleLoot.gems} · {eInfo.stoneNameThai} +{sampleLoot.stones}
+                </span>
+                <ChamferButton
+                  variant="confirm"
+                  innerClassName="px-3 py-1 text-[11px]"
+                  onClick={() => handleLaunchRaid(el)}
+                >
+                  <Swords className="h-3 w-3" />
+                  <span>ท้าทาย!</span>
+                </ChamferButton>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

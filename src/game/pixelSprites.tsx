@@ -446,15 +446,20 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
         </div>
 
         <span
-          className="pointer-events-none absolute -top-1.5 -right-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-sm border bg-[#0E1324] text-[10px] font-bold leading-none"
+          className="pointer-events-none absolute -top-1.5 -right-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-md border bg-[#0B0F1E]/95 p-0.5"
           style={{
             borderColor: elem.colorHex,
-            color: elem.colorHex,
-            boxShadow: `0 0 8px ${elem.colorHex}`,
+            boxShadow: `0 0 8px ${elem.colorHex}aa`,
           }}
           title={`ธาตุ${elem.nameThai}`}
         >
-          {elem.nameThai.charAt(0)}
+          <img
+            src={elem.iconUrl}
+            alt={`ธาตุ${elem.nameThai}`}
+            referrerPolicy="no-referrer"
+            style={{ width: 15, height: 15, imageRendering: 'pixelated' }}
+            className="pixelated block object-contain select-none"
+          />
         </span>
       </div>
     );
@@ -462,98 +467,32 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
 );
 HeroPortraitFrame.displayName = 'HeroPortraitFrame';
 
-// ==================== ZERO-EMOJI CUSTOM GEOMETRIC ELEMENT CREST (SVG) ====================
+// ==================== REAL PIXEL-ART ELEMENT CREST ICON ====================
 export const ElementCrest: React.FC<{
   element: ElementType;
   size?: number;
   className?: string;
 }> = memo(({ element, size = 18, className = '' }) => {
-  const color = ELEMENT_INFO[element].colorHex;
+  const info = ELEMENT_INFO[element];
   return (
-    <svg
+    <img
+      src={info.iconUrl}
+      alt={`ธาตุ${info.nameThai}`}
+      title={`ธาตุ${info.nameThai}`}
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-label={`ธาตุ${ELEMENT_INFO[element].nameThai}`}
-      className={`shrink-0 ${className}`}
-    >
-      {element === 'Fire' && (
-        <>
-          <path
-            d="M12 2C12 2 18.5 7.4 18.5 13.4C18.5 17.5 15.6 21 12 21C8.4 21 5.5 17.5 5.5 13.4C5.5 10.6 7.2 8.2 8.8 6.8C8.6 8.8 9.6 9.9 10.4 10.2C10.1 7.2 12 2 12 2Z"
-            fill={color}
-            stroke="#FEF08A"
-            strokeWidth="1.2"
-          />
-          <path
-            d="M12 11.2C13.8 13.1 14.6 14.8 14.6 16.5C14.6 18 13.4 19.2 12 19.2C10.6 19.2 9.4 18 9.4 16.5C9.4 14.8 10.4 13.1 12 11.2Z"
-            fill="#FEF08A"
-          />
-        </>
-      )}
-      {element === 'Water' && (
-        <>
-          <path
-            d="M12 2.4L18.2 12.1C19.6 14.4 18.8 17.8 16.6 19.6C14.2 21.5 9.8 21.5 7.4 19.6C5.2 17.8 4.4 14.4 5.8 12.1L12 2.4Z"
-            fill={color}
-            stroke="#E0F2FE"
-            strokeWidth="1.2"
-          />
-          <path
-            d="M9.5 14.5C9.5 16.2 10.8 17.6 12.6 17.6"
-            stroke="#FFFFFF"
-            strokeWidth="1.7"
-            strokeLinecap="round"
-          />
-        </>
-      )}
-      {element === 'Wind' && (
-        <>
-          <path
-            d="M4 9.5H15.2C17.1 9.5 18.5 8.2 18.5 6.5C18.5 4.9 17.2 3.8 15.6 3.8C14.2 3.8 13.2 4.7 13 5.8"
-            stroke={color}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
-          <path
-            d="M3 13.5H18.2C20 13.5 21 14.7 21 16.2C21 17.8 19.8 19 18.2 19C16.8 19 15.8 18.1 15.5 17"
-            stroke="#A7F3D0"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
-          <path
-            d="M6.5 17.2H12.5"
-            stroke={color}
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        </>
-      )}
-      {element === 'Light' && (
-        <>
-          <polygon
-            points="12,1.5 14.4,8.6 21.8,12 14.4,15.4 12,22.5 9.6,15.4 2.2,12 9.6,8.6"
-            fill={color}
-            stroke="#FEF9C3"
-            strokeWidth="1.1"
-          />
-          <circle cx="12" cy="12" r="2.7" fill="#FFFFFF" />
-        </>
-      )}
-      {element === 'Dark' && (
-        <>
-          <circle cx="12" cy="12" r="8.2" fill="#1B0A2E" stroke={color} strokeWidth="1.8" />
-          <path
-            d="M15.4 5.8C11.8 6.4 9.3 9.7 9.9 13.4C10.4 16.5 13 18.7 16 18.8C12.3 20.6 7.8 18.7 6.3 14.8C4.8 10.9 6.8 6.5 10.7 5.2C12.3 4.7 14 4.9 15.4 5.8Z"
-            fill={color}
-          />
-          <circle cx="16.5" cy="9.2" r="1.4" fill="#F43F5E" />
-        </>
-      )}
-    </svg>
+      referrerPolicy="no-referrer"
+      style={{
+        width: size,
+        height: size,
+        imageRendering: 'pixelated',
+        filter: `drop-shadow(0 0 5px ${info.colorHex}99)`,
+      }}
+      className={`pixelated block shrink-0 object-contain select-none ${className}`}
+    />
   );
 });
+
 ElementCrest.displayName = 'ElementCrest';
 
 // ==================== LIVE 1x5 ELEMENTAL BOSS SPRITE PREVIEW (ANIMATED IDLE) ====================

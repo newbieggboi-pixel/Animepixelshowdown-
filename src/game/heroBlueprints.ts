@@ -764,6 +764,55 @@ function buildLelouchViBritannia(c: PixelCanvas32, pose: SpritePose): void {
   });
 }
 
+// 16. LIN YUEXIN (หลิน เยว่ซิน - Original UR Chinese Swordswoman fallback blueprint)
+function buildLinYuexin(c: PixelCanvas32, pose: SpritePose): void {
+  const { ox, oy, isAttack } = getPoseOffsets(pose);
+  c.drawGroundShadow(15 + ox, 29, 8);
+
+  // Swirling jade-cyan crescent wind petals
+  c.auraRect(4, 11 + oy, 2, 13, '#14B8A6');
+  c.auraPx(5, 8 + oy, '#A7F3D0');
+  c.auraPx(3, 17 + oy, '#5EEAD4');
+
+  // Flowing jade-teal & white silk Hanfu sleeves and robes with gold trim
+  drawSweptCapeLeft(c, '#0F766E', '#115E59', '#FDE047', ox, pose, oy);
+  drawStaggeredLegs(c, '#E2E8F0', '#94A3B8', '#0D9488', '#FDE047', ox, pose);
+  drawSideProfileTorso(c, '#14B8A6', '#0F766E', '#FDE047', '#F8FAFC', '#2DD4BF', ox, oy);
+  c.rect(11 + ox, 15 + oy, 7, 2, '#F8FAFC');
+  c.px(14 + ox, 15 + oy, '#FACC15');
+
+  drawRearArmLeft(c, '#F8FAFC', '#14B8A6', '#FDE047', ox, pose, oy);
+  drawLeadArmRight(c, '#14B8A6', '#F8FAFC', ANIME_SKIN.base, ox, pose, oy);
+
+  // Glowing Jade-Silver Jian Sword
+  const swordY = isAttack ? 14 : 17;
+  c.line(20 + ox, swordY + oy, 30, swordY - 3 + oy, '#5EEAD4', 'glow');
+  c.line(21 + ox, swordY + oy, 29, swordY - 2 + oy, '#F0FDFA', 'glow');
+  c.px(20 + ox, swordY + oy, '#FACC15');
+
+  if (isAttack) {
+    c.line(23 + ox, 10, 31, 16, '#2DD4BF', 'glow');
+    c.line(22 + ox, 21, 31, 15, '#A7F3D0', 'glow');
+  }
+
+  drawSideProfileHead(c, ox, oy);
+  drawSideProfileEyes(c, '#2DD4BF', ox, oy, { fierce: false, glowing: true });
+
+  const hair = [
+    '....ss........',
+    '..hhbbhh......',
+    '.hbbbbbbbh....',
+    'sbbbbbbbbbbh..',
+    'sbb..bb..sbb..',
+    'ss...s....ss..',
+  ];
+  c.stamp(6 + ox, 2 + oy, hair, {
+    s: '#E2E8F0', // silver hairpin highlight
+    h: '#334155',
+    b: '#0F172A',
+  });
+}
+
 const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void> = {
   ssr_blindfold_mage: buildBlindfoldMage,
   ssr_one_punch_hero: buildOnePunchHero,
@@ -799,6 +848,8 @@ const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void
   EclipseReaper: buildCrescentReaper,
   // Event Exclusive SECRET Hero
   LelouchViBritannia: buildLelouchViBritannia,
+  // Original UR Hero
+  LinYuexin: buildLinYuexin,
 };
 
 export function getCompiledHeroSprite(

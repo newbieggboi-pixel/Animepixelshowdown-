@@ -19,7 +19,7 @@ export const ROBLOX_MASTER_SHEET_ASSET_ID = 'rbxassetid://76534252804516';
 export const REF_SHEET_WIDTH = 768;
 export const REF_SHEET_HEIGHT = 1024;
 export const MASTER_HERO_ROWS = 15;
-export const TOTAL_HERO_ROWS = 32;
+export const TOTAL_HERO_ROWS = 33;
 
 export type StandaloneAnimState = 'idle' | 'run' | 'attack' | 'skill' | 'hit';
 
@@ -88,6 +88,8 @@ export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> =
   30: makeStandaloneHeroSheet(30, 'EclipseReaper'),
   // Event Exclusive SECRET-Rarity Hero (Row 31)
   31: makeStandaloneHeroSheet(31, 'LelouchViBritannia', '/assets/heroes/lelouch.png'),
+  // Original UR-Rarity Chinese Swordswoman Hero (Row 32)
+  32: makeStandaloneHeroSheet(32, 'LinYuexin', '/assets/heroes/lin_yuexin.png'),
 };
 
 export interface SpriteGridConfig {

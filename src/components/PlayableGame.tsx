@@ -56,6 +56,12 @@ import {
   SSR_PITY_THRESHOLD,
   MAX_HERO_STARS,
   HERO_DUPLICATE_SHARDS,
+  STORY_STAGES_PER_CHAPTER,
+  getStoryChapter,
+  getStoryStageId,
+  getStoryStageIndex,
+  getNextStoryStage,
+  getStoryFirstClearGems,
   resolveStageBackground,
   DAILY_QUESTS,
   WEEKLY_QUESTS,
@@ -115,6 +121,7 @@ import {
 import {
   buildHeroCombatUnits,
   spawnWaveEnemies,
+  spawnStoryStageEnemies,
   spawnElementalRaidEnemies,
   createCombatWorld,
   stepCombatWorld,
@@ -207,9 +214,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   exportingZip = false,
 }) => {
   const [profile, setProfile] = useState<PlayerProfile>(() => loadSavedProfile());
-  const [mode, setMode] = useState<GameMode>('Endless');
+  const [mode, setMode] = useState<GameMode>('Campaign');
+  const [storyChapter, setStoryChapter] = useState<number>(() => profile.maxStoryChapter || 1);
+  const [storyStage, setStoryStage] = useState<number>(() => profile.maxStoryStage || 1);
   const [raidElement, setRaidElement] = useState<ElementType>('Fire');
-  const [wave, setWave] = useState(1);
+  const [wave, setWave] = useState<number>(() =>
+    getStoryStageIndex(profile.maxStoryChapter || 1, profile.maxStoryStage || 1)
+  );
   const [isPaused, setIsPaused] = useState(false);
   const [activeTab, setActiveTab] = useState<GameTab>('Play');
   const [muted, setMuted] = useState(false);
@@ -248,7 +259,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   // Authoritative 60 FPS collision-synced combat world ref
   const worldRef = useRef<CombatWorldState | null>(null);
   if (!worldRef.current) {
-    worldRef.current = createCombatWorld(profile, 1, 'Endless', 'Fire', 'Normal');
+    worldRef.current = createCombatWorld(
+      profile,
+      getStoryStageIndex(profile.maxStoryChapter || 1, profile.maxStoryStage || 1),
+      'Campaign',
+      'Fire',
+      'Normal',
+      profile.maxStoryChapter || 1,
+      profile.maxStoryStage || 1
+    );
   }
 
   // Lightweight HUD snapshot for Bottom Squad Bar HP/Energy bars (synced ~15Hz)
@@ -277,10 +296,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     isBoss: boolean;
     titleOverride?: string;
     subtitleOverride?: string;
-  } | null>({
-    id: 1,
-    wave: 1,
-    isBoss: false,
+  } | null>(() => {
+    const ch = profile.maxStoryChapter || 1;
+    const st = profile.maxStoryStage || 1;
+    const chDef = getStoryChapter(ch);
+    return {
+      id: 1,
+      wave: getStoryStageIndex(ch, st),
+      isBoss: st === STORY_STAGES_PER_CHAPTER,
+      titleOverride: `ด่าน ${ch}-${st}`,
+      subtitleOverride: chDef.titleThai,
+    };
   });
   const [ultScene, setUltScene] = useState<ActiveUltimateScene | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -294,6 +320,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const profileRef = useRef(profile);
   const waveRef = useRef(wave);
   const modeRef = useRef(mode);
+  const storyChapterRef = useRef(storyChapter);
+  const storyStageRef = useRef(storyStage);
   const raidElementRef = useRef(raidElement);
   const pausedRef = useRef(isPaused);
   const raidVictoryOpenRef = useRef(false);
@@ -544,7 +572,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
   // Dynamically switch multi-track BGM: Boss Fight -> Infinite/Tower -> Normal Stage
   useEffect(() => {
-    const bossActive = mode === 'ElementalRaid' || wave % 5 === 0 || bossHud !== null;
+    const isStoryBoss = mode === 'Campaign' && storyStage === STORY_STAGES_PER_CHAPTER;
+    const bossActive =
+      mode === 'ElementalRaid' ||
+      isStoryBoss ||
+      (mode !== 'Campaign' && wave % 5 === 0) ||
+      bossHud !== null;
     if (bossActive) {
       soundEngine.setBgmTrack('boss');
     } else if (mode === 'Endless' || mode === 'InfiniteTower') {
@@ -552,7 +585,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     } else {
       soundEngine.setBgmTrack('normal');
     }
-  }, [mode, wave, bossHud]);
+  }, [mode, wave, storyStage, bossHud]);
 
   const syncSquadHudNow = useCallback(() => {
     const world = worldRef.current;
@@ -746,6 +779,140 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
+    // ==================== STORY PROGRESSION MODE (CHAPTERS 1-1 ~ 6-6) ====================
+    if (curMode === 'Campaign') {
+      const curCh = storyChapterRef.current;
+      const curSt = storyStageRef.current;
+      const stageId = getStoryStageId(curCh, curSt);
+      const stageIdx = getStoryStageIndex(curCh, curSt);
+      const chDef = getStoryChapter(curCh);
+      const isChapterBoss = curSt === STORY_STAGES_PER_CHAPTER;
+      const prevProfile = profileRef.current;
+      const isFirstClear = !(prevProfile.clearedStoryStages ?? []).includes(stageId);
+
+      const goldReward = Math.floor((110 + stageIdx * 42) * (isChapterBoss ? 2.6 : 1));
+      const gemReward = isFirstClear
+        ? getStoryFirstClearGems(curCh, curSt)
+        : isChapterBoss
+          ? 20
+          : 0;
+      const expReward = Math.floor((42 + stageIdx * 16) * (isChapterBoss ? 2.2 : 1));
+      const enhanceStonesGained = isChapterBoss ? 4 : 1;
+      const bonusStones = isChapterBoss ? 3 : 0;
+      const bonusTraitTokens = isChapterBoss ? 1 : 0;
+
+      let nextExp = prevProfile.exp + expReward;
+      let nextLevel = prevProfile.level;
+      let bonusGems = 0;
+      const nextOwned = { ...prevProfile.ownedHeroes };
+
+      while (nextExp >= getExpNeeded(nextLevel)) {
+        nextExp -= getExpNeeded(nextLevel);
+        nextLevel += 1;
+        bonusGems += 50;
+        for (const key of Object.keys(nextOwned)) {
+          const cur = nextOwned[key];
+          nextOwned[key] = {
+            ...cur,
+            level: Math.min(cur.levelCap, Math.max(cur.level, nextLevel)),
+          };
+        }
+      }
+
+      const nextPos = getNextStoryStage(curCh, curSt);
+      const nextIdx = getStoryStageIndex(nextPos.chapter, nextPos.stage);
+      const prevMaxIdx = getStoryStageIndex(
+        prevProfile.maxStoryChapter || 1,
+        prevProfile.maxStoryStage || 1
+      );
+      const unlockedMaxCh = nextIdx > prevMaxIdx ? nextPos.chapter : (prevProfile.maxStoryChapter || 1);
+      const unlockedMaxSt = nextIdx > prevMaxIdx ? nextPos.stage : (prevProfile.maxStoryStage || 1);
+      const nextClearedStages = isFirstClear
+        ? [...(prevProfile.clearedStoryStages ?? []), stageId]
+        : (prevProfile.clearedStoryStages ?? []);
+
+      const nextHighestWave = Math.max(prevProfile.highestWave, stageIdx);
+      const beatPersonalBestWave = nextHighestWave > prevProfile.highestWave;
+
+      const updatedStoryProfile = incrementQuestMetrics(
+        {
+          ...prevProfile,
+          gold: prevProfile.gold + goldReward,
+          gems: prevProfile.gems + gemReward + bonusGems,
+          level: nextLevel,
+          exp: nextExp,
+          enhancementStones: (prevProfile.enhancementStones ?? 0) + enhanceStonesGained,
+          traitTokens: prevProfile.traitTokens + bonusTraitTokens,
+          elementalStones:
+            bonusStones > 0
+              ? {
+                  ...prevProfile.elementalStones,
+                  [chDef.element]: (prevProfile.elementalStones[chDef.element] ?? 0) + bonusStones,
+                }
+              : prevProfile.elementalStones,
+          highestWave: nextHighestWave,
+          campaignStage: Math.max(prevProfile.campaignStage, nextIdx),
+          maxStoryChapter: unlockedMaxCh,
+          maxStoryStage: unlockedMaxSt,
+          clearedStoryStages: nextClearedStages,
+          ownedHeroes: nextOwned,
+        },
+        { wavesCleared: 1 }
+      );
+
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedStoryProfile;
+      setProfile(updatedStoryProfile);
+      void saveToCloudNow(updatedStoryProfile, true);
+      if (beatPersonalBestWave) {
+        void syncLeaderboardPersonalBest(nextHighestWave);
+      }
+
+      const firstClearTag = isFirstClear && gemReward > 0 ? ` · เพชรผ่านครั้งแรก +${gemReward}!` : gemReward > 0 ? ` · +${gemReward} เพชร` : '';
+      const bossNote = isChapterBoss ? ` · +${bonusStones} ${ELEMENT_INFO[chDef.element].stoneNameThai}` : '';
+      showToast(
+        `ผ่านด่าน ${stageId}! +${goldReward.toLocaleString()} ทอง${firstClearTag}${bossNote}`
+      );
+
+      // Auto-advance sequentially (1-1 -> 1-2 -> ... -> 1-6 -> 2-1 ... -> 6-6)
+      storyChapterRef.current = nextPos.chapter;
+      storyStageRef.current = nextPos.stage;
+      setStoryChapter(nextPos.chapter);
+      setStoryStage(nextPos.stage);
+      waveRef.current = nextIdx;
+      setWave(nextIdx);
+      const nextChDef = getStoryChapter(nextPos.chapter);
+      triggerWaveBanner(nextIdx, {
+        isBoss: nextPos.stage === STORY_STAGES_PER_CHAPTER,
+        titleOverride: `ด่าน ${nextPos.chapter}-${nextPos.stage}`,
+        subtitleOverride:
+          nextPos.stage === STORY_STAGES_PER_CHAPTER
+            ? `BOSS · ${nextChDef.bossNameThai}`
+            : nextChDef.titleThai,
+      });
+
+      world.afterimages = [];
+      for (const h of world.heroes) {
+        h.hp = h.hp > 0 ? Math.min(h.maxHP, h.hp + Math.floor(h.maxHP * 0.25)) : Math.floor(h.maxHP * 0.45);
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.state = 'IDLE';
+        h.stateTimer = 0;
+        h.stateDuration = 0;
+        h.isUltimateStrike = false;
+        h.rangedRecoilX = 0;
+        h.pendingAction = null;
+        h.archangelReviveUsed = false;
+        h.invulnTimer = 0;
+        h.shieldHp = 0;
+        h.maxShieldHp = 0;
+        h.aspdStacks = 0;
+      }
+      world.enemies = spawnStoryStageEnemies(nextPos.chapter, nextPos.stage);
+      syncSquadHudNow();
+      return;
+    }
+
     const isBoss = clearedWave % 5 === 0;
     const modeInfo = GAME_MODES[curMode];
     const goldReward = Math.floor((95 + clearedWave * 35) * (isBoss ? 2.5 : 1) * modeInfo.goldMult);
@@ -759,7 +926,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         ? isBoss
           ? 5
           : 2
-        : curMode === 'Campaign' || curMode === 'Endless'
+        : curMode === 'Endless'
           ? isBoss
             ? 3
             : 1
@@ -826,10 +993,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           curMode === 'InfiniteTower'
             ? Math.max(prevProfile.towerFloor ?? 1, clearedWave + 1)
             : (prevProfile.towerFloor ?? 1),
-        campaignStage:
-          curMode === 'Campaign'
-            ? Math.max(prevProfile.campaignStage, clearedWave + 1)
-            : prevProfile.campaignStage,
+        campaignStage: prevProfile.campaignStage,
         ownedHeroes: nextOwned,
         gearInventory: nextGear,
       },
@@ -883,6 +1047,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       h.invulnTimer = 0;
       h.shieldHp = 0;
       h.maxShieldHp = 0;
+      h.aspdStacks = 0;
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
     syncSquadHudNow();
@@ -909,6 +1074,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       world.lootOrbs = [];
       world.heroes = buildHeroCombatUnits(curProfile);
       world.enemies = spawnElementalRaidEnemies(rElem, waveRef.current);
+      syncSquadHudNow();
+      return;
+    }
+
+    if (curMode === 'Campaign') {
+      const curCh = storyChapterRef.current;
+      const curSt = storyStageRef.current;
+      const chDef = getStoryChapter(curCh);
+      showToast(`พ่ายแพ้ที่ด่าน ${curCh}-${curSt} — ฟื้นฟูทีมเต็มพลังและเริ่มด่านใหม่!`);
+      triggerWaveBanner(getStoryStageIndex(curCh, curSt), {
+        isBoss: curSt === STORY_STAGES_PER_CHAPTER,
+        titleOverride: `ด่าน ${curCh}-${curSt}`,
+        subtitleOverride: chDef.titleThai,
+      });
+      world.heroes = buildHeroCombatUnits(curProfile);
+      world.enemies = spawnStoryStageEnemies(curCh, curSt);
       syncSquadHudNow();
       return;
     }
@@ -1525,7 +1706,49 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     );
   };
 
+  const handleStartStoryStage = (chapter: number, stage: number) => {
+    const ch = Math.max(1, Math.min(6, Math.floor(chapter) || 1));
+    const st = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
+    const stageIdx = getStoryStageIndex(ch, st);
+    const chDef = getStoryChapter(ch);
+    const isChBoss = st === STORY_STAGES_PER_CHAPTER;
+
+    setRaidVictoryLoot(null);
+    setBossWarning(null);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setMode('Campaign');
+    modeRef.current = 'Campaign';
+    setStoryChapter(ch);
+    storyChapterRef.current = ch;
+    setStoryStage(st);
+    storyStageRef.current = st;
+    setWave(stageIdx);
+    waveRef.current = stageIdx;
+
+    triggerWaveBanner(stageIdx, {
+      isBoss: isChBoss,
+      titleOverride: `ด่าน ${ch}-${st}`,
+      subtitleOverride: isChBoss ? `BOSS · ${chDef.bossNameThai}` : chDef.titleThai,
+    });
+    worldRef.current = createCombatWorld(
+      profileRef.current,
+      stageIdx,
+      'Campaign',
+      raidElement,
+      'Normal',
+      ch,
+      st
+    );
+    syncSquadHudNow();
+    showToast(`เข้าสู่ด่าน ${ch}-${st} · ${chDef.titleThai}`);
+  };
+
   const handleSwitchMode = (nextMode: Exclude<GameMode, 'ElementalRaid'>) => {
+    if (nextMode === 'Campaign') {
+      handleStartStoryStage(profile.maxStoryChapter || 1, profile.maxStoryStage || 1);
+      return;
+    }
     setRaidVictoryLoot(null);
     setBossWarning(null);
     setMode(nextMode);
@@ -1761,14 +1984,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     void saveToCloudNow(fresh, true);
     setRaidVictoryLoot(null);
     setBossWarning(null);
-    setMode('Endless');
-    modeRef.current = 'Endless';
+    setMode('Campaign');
+    modeRef.current = 'Campaign';
+    setStoryChapter(1);
+    storyChapterRef.current = 1;
+    setStoryStage(1);
+    storyStageRef.current = 1;
     setWave(1);
     waveRef.current = 1;
-    triggerWaveBanner(1);
-    worldRef.current = createCombatWorld(fresh, 1, 'Endless', 'Fire', 'Normal');
+    triggerWaveBanner(1, {
+      isBoss: false,
+      titleOverride: 'ด่าน 1-1',
+      subtitleOverride: getStoryChapter(1).titleThai,
+    });
+    worldRef.current = createCombatWorld(fresh, 1, 'Campaign', 'Fire', 'Normal', 1, 1);
     syncSquadHudNow();
-    showToast('รีเซ็ตเซฟเรียบร้อย! เริ่มใหม่จาก Lv.1 · 100 เพชร · 100 ทอง · นักรบผมทอง Lv.1');
+    showToast('รีเซ็ตเซฟเรียบร้อย! เริ่มใหม่จากด่าน 1-1 · Lv.1 · 100 เพชร · 100 ทอง');
   };
 
   const handleAuthSuccess = (
@@ -1788,14 +2019,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       if (authMode === 'register') {
         setRaidVictoryLoot(null);
         setBossWarning(null);
-        setMode('Endless');
-        modeRef.current = 'Endless';
+        setMode('Campaign');
+        modeRef.current = 'Campaign';
+        setStoryChapter(1);
+        storyChapterRef.current = 1;
+        setStoryStage(1);
+        storyStageRef.current = 1;
         setWave(1);
         waveRef.current = 1;
-        worldRef.current = createCombatWorld(loadedProfile, 1, 'Endless', 'Fire', 'Normal');
+        worldRef.current = createCombatWorld(loadedProfile, 1, 'Campaign', 'Fire', 'Normal', 1, 1);
         syncSquadHudNow();
-        showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! เริ่มต้นการผจญภัย Lv.1 แล้ว`);
+        showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! เริ่มต้นด่าน 1-1 แล้ว`);
       } else {
+        const ch = loadedProfile.maxStoryChapter || 1;
+        const st = loadedProfile.maxStoryStage || 1;
+        setStoryChapter(ch);
+        storyChapterRef.current = ch;
+        setStoryStage(st);
+        storyStageRef.current = st;
         rebuildSquadInArena(loadedProfile);
         showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
       }
@@ -1836,21 +2077,30 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const isRaidMode = mode === 'ElementalRaid';
-  const isBossWave = isRaidMode || wave % 5 === 0;
+  const isStoryMode = mode === 'Campaign';
+  const activeStoryChapterDef = getStoryChapter(storyChapter);
+  const isBossWave = isRaidMode || (isStoryMode ? storyStage === STORY_STAGES_PER_CHAPTER : wave % 5 === 0);
   const activeBossElement: ElementType | null = isRaidMode
     ? raidElement
-    : bossHud?.element ??
-      (isBossWave
-        ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
-          BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
-          'Dark'
-        : null);
+    : isStoryMode
+      ? activeStoryChapterDef.element
+      : bossHud?.element ??
+        (isBossWave
+          ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
+            BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
+            'Dark'
+          : null);
   const stageBg = resolveStageBackground({
     mode,
     isBossWave,
     bossElement: activeBossElement,
+    storyChapter,
   });
-  const bossIn = isBossWave ? 0 : 5 - (wave % 5);
+  const bossIn = isBossWave
+    ? 0
+    : isStoryMode
+      ? Math.max(0, STORY_STAGES_PER_CHAPTER - storyStage)
+      : 5 - (wave % 5);
   const expNeeded = getExpNeeded(profile.level);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, expNeeded)) * 100));
   const summonBadge = Math.floor(profile.gems / 100);
@@ -2010,13 +2260,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 </span>
               </div>
 
-              {/* Row 2: Element + Glowing Golden Stars (visible in all landscape sizes) */}
+              {/* Row 2: Pixel-Art Element Icon + Trait + Glowing Golden Stars */}
               <div className="flex min-w-0 items-center justify-between gap-1 text-[9px] leading-none text-slate-400">
-                <span className="min-w-0 flex-1 truncate">
-                  {elem.nameThai}
-                  {!isShortLandscape && owned.traitId && TRAITS[owned.traitId]
-                    ? ` · ${TRAITS[owned.traitId].nameThai}`
-                    : ''}
+                <span className="flex min-w-0 flex-1 items-center gap-1 truncate">
+                  <GlowingElementOrb element={def.element} size={12} />
+                  {!isShortLandscape && owned.traitId && TRAITS[owned.traitId] ? (
+                    <span className="truncate">{TRAITS[owned.traitId].nameThai}</span>
+                  ) : null}
                 </span>
                 <span
                   className={`shrink-0 font-mono text-[10px] leading-none tracking-tighter whitespace-nowrap ${
@@ -2117,9 +2367,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] text-slate-300">
-                <span className="truncate">
-                  {elem.nameThai} · Lv.{owned.level}/{owned.levelCap}
-                  {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
+                <span className="flex items-center gap-1 truncate">
+                  <GlowingElementOrb element={def.element} size={14} />
+                  <span>
+                    Lv.{owned.level}/{owned.levelCap}
+                    {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
+                  </span>
                 </span>
               </div>
 
@@ -2194,14 +2447,26 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           </div>
 
-          {/* Wave Counter */}
+          {/* Stage / Wave Counter (Story 1-1~6-6, Infinite, Tower, Raid) */}
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            {isStoryMode && (
+              <GlowingElementOrb element={activeStoryChapterDef.element} size={isShortLandscape ? 16 : 19} />
+            )}
+            {isRaidMode && (
+              <GlowingElementOrb element={raidElement} size={isShortLandscape ? 16 : 19} />
+            )}
             <span
               className={`gui-float-text font-pixel-retro text-[11px] font-bold tracking-wide tabular-nums sm:text-xs ${
                 isBossWave ? 'text-rose-300' : 'text-[#FFF2CC]'
               }`}
             >
-              {isRaidMode ? `RAID W.${wave}` : `WAVE ${wave}`}
+              {isStoryMode
+                ? `ด่าน ${storyChapter}-${storyStage}`
+                : isRaidMode
+                  ? `RAID W.${wave}`
+                  : mode === 'InfiniteTower'
+                    ? `หอคอย ชั้น ${wave}`
+                    : `WAVE ${wave}`}
             </span>
             <span
               className={`gui-float-text flex items-center gap-1 text-[11px] font-bold tabular-nums ${
@@ -2209,13 +2474,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }`}
             >
               {isBossWave && <AlertTriangle className="h-3 w-3 shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />}
-              {isRaidMode
-                ? raidEnrageTier > 0
-                  ? `Enrage ${raidEnrageTier}`
-                  : ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai
-                : isBossWave
-                  ? 'คลื่นบอส!'
-                  : `บอสอีก ${bossIn}`}
+              {isStoryMode
+                ? isBossWave
+                  ? `BOSS · ${activeStoryChapterDef.titleThai}`
+                  : activeStoryChapterDef.titleThai
+                : isRaidMode
+                  ? raidEnrageTier > 0
+                    ? `Enrage ${raidEnrageTier}`
+                    : ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai
+                  : isBossWave
+                    ? 'คลื่นบอส!'
+                    : `บอสอีก ${bossIn}`}
             </span>
           </div>
         </div>
@@ -3526,6 +3795,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             currentMode={mode}
             currentRaidElement={raidElement}
             currentRaidWave={wave}
+            currentStoryChapter={storyChapter}
+            currentStoryStage={storyStage}
             onAutoEquipBestTeam={handleAutoEquipBestTeam}
             onAutoEquipBestGear={handleAutoEquipBestGear}
             onToggleHeroInSquad={handleToggleHeroInSquad}
@@ -3541,6 +3812,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onLimitBreakGear={handleLimitBreakGear}
             onSummon={handleSummon}
             onSwitchMode={handleSwitchMode}
+            onStartStoryStage={handleStartStoryStage}
             onStartElementalRaid={handleStartElementalRaid}
             onResetSave={handleResetSave}
             onClaimQuest={handleClaimQuest}

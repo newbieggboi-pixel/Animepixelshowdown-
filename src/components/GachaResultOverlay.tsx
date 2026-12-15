@@ -245,14 +245,14 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
                   </div>
                 )}
 
-                {/* Top Section: Rarity Badge + Element Orb */}
+                {/* Top Section: Rarity Badge + Pixel-Art Element Emblem */}
                 <div className="relative z-10 flex w-full flex-col items-center gap-1">
                   <RarityBadge rarity={item.rarity} compact={!isSingle} />
-                  <div className="flex items-center gap-1 rounded-full border border-white/10 bg-slate-950/65 px-1.5 py-0.5">
-                    <GlowingElementOrb element={elKey} size={isSingle ? 14 : 11} />
-                    <span className={`font-display text-[9px] font-bold ${elInfo.textClass}`}>
-                      {elInfo.nameThai}
-                    </span>
+                  <div
+                    className="flex items-center justify-center rounded-full border border-white/15 bg-slate-950/70 p-0.5"
+                    title={`ธาตุ${elInfo.nameThai}`}
+                  >
+                    <GlowingElementOrb element={elKey} size={isSingle ? 18 : 14} />
                   </div>
                 </div>
 

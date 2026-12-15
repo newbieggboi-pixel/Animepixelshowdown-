@@ -152,6 +152,8 @@ interface GameModalsProps {
   currentMode: GameMode;
   currentRaidElement: ElementType;
   currentRaidWave: number;
+  currentStoryChapter: number;
+  currentStoryStage: number;
   onAutoEquipBestTeam: () => void;
   onAutoEquipBestGear: (heroId: string) => void;
   onToggleHeroInSquad: (heroId: string) => void;
@@ -167,6 +169,7 @@ interface GameModalsProps {
   onLimitBreakGear: (gearUid: string) => void;
   onSummon: (count: 1 | 10, banner: 'limited' | 'standard') => SummonPullResult[] | null;
   onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid'>) => void;
+  onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onResetSave: () => void;
   onClaimQuest: (category: QuestCategory, questId: string) => void;
@@ -188,6 +191,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
   currentMode,
   currentRaidElement,
   currentRaidWave,
+  currentStoryChapter,
+  currentStoryStage,
   onAutoEquipBestTeam,
   onAutoEquipBestGear,
   onToggleHeroInSquad,
@@ -203,6 +208,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onLimitBreakGear,
   onSummon,
   onSwitchMode,
+  onStartStoryStage,
   onStartElementalRaid,
   onResetSave,
   onClaimQuest,
@@ -2196,7 +2202,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       </span>
                       <RarityBadge rarity="UR" compact />
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                    <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
                       {allUrHeroes.map((urHero) => {
                         const isFeaturedNow =
                           summonBanner === 'limited' && urHero.id === featuredUr.id;
@@ -2368,8 +2374,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   currentMode={currentMode}
                   currentRaidElement={currentRaidElement}
                   currentRaidWave={currentRaidWave}
+                  currentStoryChapter={currentStoryChapter}
+                  currentStoryStage={currentStoryStage}
                   totalSquadCP={totalSquadCP}
                   onSwitchMode={onSwitchMode}
+                  onStartStoryStage={onStartStoryStage}
                   onStartElementalRaid={onStartElementalRaid}
                   onResetSave={onResetSave}
                   onClose={onClose}

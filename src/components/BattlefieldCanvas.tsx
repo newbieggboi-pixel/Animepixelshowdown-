@@ -1,7 +1,17 @@
 import React, { useEffect, useRef } from 'react';
-import { ELEMENT_INFO } from '../game/data';
+import { ELEMENT_ICON_URLS, ELEMENT_INFO, type ElementType } from '../game/data';
 import { spriteSheetManager, type SpriteFacing } from '../game/spriteSheet';
 import { bossSpriteSheetManager } from '../game/bossSpriteSheet';
+
+const ELEMENT_ICON_IMAGES: Partial<Record<ElementType, HTMLImageElement>> = {};
+if (typeof window !== 'undefined') {
+  (Object.keys(ELEMENT_ICON_URLS) as ElementType[]).forEach((el) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = ELEMENT_ICON_URLS[el];
+    ELEMENT_ICON_IMAGES[el] = img;
+  });
+}
 import {
   WORLD_W,
   WORLD_H,
@@ -897,6 +907,98 @@ function drawMassiveUltimateVfx(
     ctx.ellipse(toScreenX(96), toScreenY(128), sigilR * 0.72, sigilR * 0.34, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+  } else if (ult.vfxType === 'CrescentLotusSwordDance') {
+    // ==================== 7. LIN YUEXIN (UR): CRESCENT LOTUS SWORD DANCE — CYAN-SILVER CRESCENTS & JADE PETALS ====================
+    // Jade-cyan misty wind veil sweeping across enemy formation
+    const windFieldR = (102 + extendT * 36) * scale;
+    const windGrad = ctx.createRadialGradient(
+      enemyCenterX,
+      enemyCenterY,
+      6 * scale,
+      enemyCenterX,
+      enemyCenterY,
+      windFieldR
+    );
+    windGrad.addColorStop(0, `rgba(240, 253, 250, ${(0.55 * fadeAlpha).toFixed(3)})`);
+    windGrad.addColorStop(0.35, `rgba(45, 212, 191, ${(0.45 * fadeAlpha).toFixed(3)})`);
+    windGrad.addColorStop(0.72, `rgba(13, 148, 136, ${(0.28 * fadeAlpha).toFixed(3)})`);
+    windGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = windGrad;
+    ctx.beginPath();
+    ctx.arc(enemyCenterX, enemyCenterY, windFieldR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 3 Giant Sweeping Cyan-Silver Crescent Moon Sword Trails arcing across the arena
+    for (let cIdx = 0; cIdx < 3; cIdx++) {
+      const progress = Math.min(1, extendT * (1.15 - cIdx * 0.14));
+      const arcCx = ox + (enemyCenterX - ox + (cIdx - 1) * 32 * scale) * progress;
+      const arcCy = oy + (cIdx - 1) * 20 * scale;
+      const arcR = (38 + cIdx * 16) * scale;
+      const rot = -0.65 + cIdx * 0.45 + ult.age * 2.4;
+
+      ctx.save();
+      ctx.translate(arcCx, arcCy);
+      ctx.rotate(rot);
+      ctx.strokeStyle = cIdx === 1 ? '#F0FDFA' : '#2DD4BF';
+      ctx.shadowColor = '#5EEAD4';
+      ctx.shadowBlur = 16 * scale;
+      ctx.lineWidth = Math.max(3, (7.5 - cIdx * 1.4) * scale * fadeAlpha);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, arcR, -Math.PI * 0.48, Math.PI * 0.48);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = Math.max(1.5, 2.4 * scale * fadeAlpha);
+      ctx.beginPath();
+      ctx.arc(2 * scale, 0, arcR * 0.94, -Math.PI * 0.42, Math.PI * 0.42);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Crisp Crescent Slashes + Swirling Jade Lotus Petals around every hit enemy
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const slashR = (20 + Math.sin(ult.age * 16 + i) * 5) * scale;
+      ctx.save();
+      ctx.strokeStyle = '#5EEAD4';
+      ctx.shadowColor = '#2DD4BF';
+      ctx.shadowBlur = 12 * scale;
+      ctx.lineWidth = Math.max(2, 3.6 * scale * fadeAlpha);
+      ctx.beginPath();
+      ctx.arc(tgt.x, tgt.y, slashR, -0.9 + ult.age * 5, 1.3 + ult.age * 5);
+      ctx.stroke();
+      ctx.restore();
+
+      // Orbiting luminous jade-white lotus petals
+      for (let p = 0; p < 6; p++) {
+        const pAng = (p * Math.PI * 2) / 6 + ult.age * 4.8 + i * 0.9;
+        const dist = (14 + ((ult.age * 24 + p * 6) % 24)) * scale;
+        const px = tgt.x + Math.cos(pAng) * dist;
+        const py = tgt.y + Math.sin(pAng) * dist * 0.72 - ult.age * 10 * scale;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(pAng);
+        ctx.fillStyle = p % 2 === 0 ? '#A7F3D0' : '#F0FDFA';
+        ctx.shadowColor = '#2DD4BF';
+        ctx.shadowBlur = 8 * scale;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 4.5 * scale, 2.2 * scale, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Wind Barrier Sanctuary Ring pulsing gently on the ally side
+    ctx.save();
+    ctx.strokeStyle = `rgba(167, 243, 208, ${(0.78 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#2DD4BF';
+    ctx.shadowBlur = 14 * scale;
+    ctx.lineWidth = Math.max(2, 3 * scale);
+    ctx.beginPath();
+    ctx.ellipse(toScreenX(96), toScreenY(126), 54 * scale, 24 * scale, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   } else {
     // ==================== 5. SASUKE: MASSIVE CHIDORI SPEAR / KIRIN AZURE LIGHTNING BEAM ====================
     const beamEndX = ox + (rightEdgeX - ox) * extendT;
@@ -1729,17 +1831,47 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               : '#22C55E';
             dCtx.fillRect(bx, by, Math.round(barW * hpPct), barH);
 
+            // Wind Barrier / Celestial Shield overlay on HP bar
+            if (unit.shieldHp > 0) {
+              const shieldPct = Math.max(0.05, Math.min(1, unit.shieldHp / Math.max(1, unit.maxHP)));
+              const shieldW = Math.round(barW * shieldPct);
+              dCtx.fillStyle = '#5EEAD4';
+              dCtx.fillRect(bx + barW - shieldW, by, shieldW, barH);
+            }
+
             const fontSize = Math.max(10, Math.round((unit.isBoss ? 5.0 : 4.0) * scale));
             dCtx.font = `700 ${fontSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
-            const elem = ELEMENT_INFO[unit.element];
-            const labelText = unit.isEnemy ? `[${elem.nameThai}] ${unit.nameThai}` : unit.nameThai;
+            const labelText = unit.nameThai;
             const textY = by - 3 * dpr;
 
+            // Draw crisp pixel-art element icon beside every unit's nameplate (no plain Thai text prefix!)
+            const elemImg = ELEMENT_ICON_IMAGES[unit.element];
+            const iconSize = Math.max(11, Math.round(fontSize * 1.15));
+            const iconGap = Math.max(2, Math.round(2.5 * dpr));
+            const textWidth = dCtx.measureText(labelText).width;
+            const hasIcon = Boolean(elemImg && elemImg.complete && elemImg.naturalWidth > 0);
+            const totalW = hasIcon ? iconSize + iconGap + textWidth : textWidth;
+            const startX = sx - totalW / 2;
+
+            if (hasIcon && elemImg) {
+              dCtx.save();
+              dCtx.imageSmoothingEnabled = false;
+              dCtx.drawImage(
+                elemImg,
+                Math.round(startX),
+                Math.round(textY - iconSize + 1),
+                iconSize,
+                iconSize
+              );
+              dCtx.restore();
+            }
+
+            const textCenterX = hasIcon ? startX + iconSize + iconGap + textWidth / 2 : sx;
             dCtx.lineWidth = Math.max(2, Math.round(2 * dpr));
             dCtx.strokeStyle = 'rgba(8, 11, 20, 0.92)';
-            dCtx.strokeText(labelText, sx, textY);
+            dCtx.strokeText(labelText, textCenterX, textY);
             dCtx.fillStyle = unit.isBoss ? '#FCD34D' : unit.isEnemy ? '#E2E8F0' : '#F8FAFC';
-            dCtx.fillText(labelText, sx, textY);
+            dCtx.fillText(labelText, textCenterX, textY);
 
             // Glowing golden stars (★) above Hero battle nameplate
             const heroStars = !unit.isEnemy ? Math.min(5, Math.max(0, unit.stars ?? 0)) : 0;
@@ -1760,10 +1892,12 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               nextOverheadY -= starFontSize + 1;
             }
 
-            // Compact active status-effect tags above units
+            // Compact active status-effect & buff tags above units
             const statusTags: string[] = [];
             if (unit.stunTimer > 0) statusTags.push('สตั๊น');
             if (unit.atkBuffTimer > 0) statusTags.push('กีอัส↑');
+            if ((unit.aspdStacks ?? 0) > 0) statusTags.push(`วายุ×${unit.aspdStacks}`);
+            if (!unit.isEnemy && unit.shieldHp > 0) statusTags.push('โล่วายุ');
             if (unit.burnTimer > 0) statusTags.push('เผา');
             if (unit.slowTimer > 0) statusTags.push('ช้า');
             if (unit.blindTimer > 0) statusTags.push('บอด');
@@ -1776,7 +1910,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               const tagStr = statusTags.join('·');
               dCtx.strokeText(tagStr, sx, nextOverheadY);
               dCtx.fillStyle =
-                unit.atkBuffTimer > 0 && unit.stunTimer <= 0 ? '#FDE047' : '#FB7185';
+                !unit.isEnemy && unit.stunTimer <= 0 && unit.defBreakTimer <= 0
+                  ? (unit.shieldHp > 0 || (unit.aspdStacks ?? 0) > 0 ? '#5EEAD4' : '#FDE047')
+                  : '#FB7185';
               dCtx.fillText(tagStr, sx, nextOverheadY);
             }
           }

@@ -20,9 +20,12 @@ import {
   ENEMY_TEMPLATES,
   BOSS_TEMPLATES,
   ELEMENTAL_RAID_BOSSES,
+  STORY_STAGES_PER_CHAPTER,
   getRaidBossScaledStats,
   calculateHeroStats,
   getElementMultiplier,
+  getStoryChapter,
+  getStoryStageIndex,
   type PlayerProfile,
   type GameMode,
   type RaidDifficulty,
@@ -266,11 +269,13 @@ export interface CombatUnit {
   blindTimer: number;
   silenceTimer: number;
   defBreakTimer: number;
+  defBreakPct: number;
   antiHealTimer: number;
   stunTimer: number;
   atkBuffTimer: number;
   atkBuffPct: number;
   critDmgBuffAdd: number;
+  aspdStacks: number; // Lin Yuexin wind-blade ASPD stack (0..3 -> +10% per stack)
 }
 
 export interface ActiveProjectile {
@@ -474,6 +479,7 @@ export function classifyUltimateStyle(vfx?: UltimateVfxType): MassiveUltStyle {
     case 'AntiMagicSlash':
     case 'StarburstSlashWave':
     case 'MalevolentShrineSlash':
+    case 'CrescentLotusSwordDance':
       return 'SLASH';
     case 'RedHawkFlameBurst':
     case 'EmeraldSmashBurst':
@@ -515,6 +521,8 @@ function getUltimateSecondaryColor(vfx?: UltimateVfxType, fallback = '#FACC15'):
       return '#FB923C';
     case 'AbsoluteGeassSigil':
       return '#C084FC';
+    case 'CrescentLotusSwordDance':
+      return '#A7F3D0';
     default:
       return fallback;
   }
@@ -562,11 +570,13 @@ function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
     blindTimer: 0,
     silenceTimer: 0,
     defBreakTimer: 0,
+    defBreakPct: 0,
     antiHealTimer: 0,
     stunTimer: 0,
     atkBuffTimer: 0,
     atkBuffPct: 0,
     critDmgBuffAdd: 0,
+    aspdStacks: 0,
   };
 }
 
@@ -807,16 +817,159 @@ export function spawnWaveEnemies(
   return enemies;
 }
 
+export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUnit[] {
+  const chDef = getStoryChapter(chapter);
+  const stageIdx = getStoryStageIndex(chapter, stage); // 1..36
+  const isChapterBoss = stage === STORY_STAGES_PER_CHAPTER;
+  const isMiniBoss = !isChapterBoss && (stage === 3 || stage === 5);
+
+  // Smooth early story scaling for Ch.1 (1-1..1-6) then steeper tactical challenge in Ch.2-6
+  const baseAtStage9 = 0.58 + 8 * 0.145; // 1.74
+  const rawScale =
+    stageIdx < 10
+      ? 0.58 + (Math.max(1, stageIdx) - 1) * 0.145
+      : baseAtStage9 * Math.pow(1.24, stageIdx - 9);
+  const scale = rawScale * GAME_MODES.Campaign.enemyScale;
+  const enemies: CombatUnit[] = [];
+
+  // Prefer chapter-themed elemental enemies for strong visual identity
+  const matchingTemplates = ENEMY_TEMPLATES.filter((t) => t.element === chDef.element);
+  const pickMobTemplate = (idx: number) =>
+    idx % 2 === 0 && matchingTemplates.length > 0
+      ? matchingTemplates[idx % matchingTemplates.length]
+      : ENEMY_TEMPLATES[(stageIdx * 2 + idx) % ENEMY_TEMPLATES.length];
+
+  if (isChapterBoss) {
+    const [bx, by] = BOSS_SLOTS[0];
+    const bossHpMult = 1.45 + (chapter - 1) * 0.14;
+    const bossAtkMult = 1.25 + (chapter - 1) * 0.08;
+    const bossDefMult = 1.15 + (chapter - 1) * 0.08;
+    const bossMaxHP = Math.floor(1520 * scale * bossHpMult);
+    enemies.push({
+      unitId: `story_boss_${chapter}_${stage}`,
+      rarity: chapter >= 4 ? 'UR' : 'SSR',
+      spriteRow: chDef.bossSpriteRow,
+      slotIndex: 0,
+      nameThai: chDef.bossNameThai,
+      element: chDef.element,
+      attackType: chDef.bossAttackType,
+      projectileStyle: chDef.bossProjectileStyle,
+      accentHex: chDef.bossAccentHex,
+      isEnemy: true,
+      isBoss: true,
+      facing: 'left',
+      maxHP: bossMaxHP,
+      hp: bossMaxHP,
+      atk: Math.floor(96 * scale * bossAtkMult),
+      def: Math.floor(40 * scale * bossDefMult),
+      spd: Math.min(122, 86 + chapter * 5),
+      critRate: 0.14 + chapter * 0.02,
+      critDamage: 1.65 + chapter * 0.05,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0,
+      ultimateMultiplier: 1.85,
+      hitboxRadius: 19,
+      spriteDrawSize: 60,
+      ...createBaseUnitState(bx, by, 0.3),
+    });
+
+    for (let i = 0; i < 2; i++) {
+      const tpl = pickMobTemplate(i);
+      const [gx, gy] = BOSS_SLOTS[i + 1];
+      const guardMaxHP = Math.floor(420 * scale);
+      enemies.push({
+        unitId: `story_guard_${chapter}_${stage}_${i}`,
+        rarity: 'SR',
+        spriteRow: tpl.spriteRow,
+        slotIndex: i + 1,
+        nameThai: tpl.nameThai,
+        element: chDef.element,
+        attackType: tpl.attackType,
+        projectileStyle: tpl.projectileStyle,
+        accentHex: chDef.bossAccentHex,
+        isEnemy: true,
+        isBoss: false,
+        facing: 'left',
+        maxHP: guardMaxHP,
+        hp: guardMaxHP,
+        atk: Math.floor(48 * scale),
+        def: Math.floor(20 * scale),
+        spd: 82 + i * 5,
+        critRate: 0.1,
+        critDamage: 1.45,
+        ultDmgBonus: 0,
+        energyRegenMult: 1,
+        defIgnore: 0,
+        energy: 0,
+        attackTimer: 0.25 * (i + 1),
+        ultimateMultiplier: 1.0,
+        hitboxRadius: 14,
+        spriteDrawSize: 42,
+        ...createBaseUnitState(gx, gy, 1.1 + i * 0.85),
+      });
+    }
+    return enemies;
+  }
+
+  const mobCount = stageIdx <= 2 ? 2 : stageIdx <= 8 ? 3 : 4;
+  for (let i = 0; i < mobCount; i++) {
+    const isEliteSlot = isMiniBoss && i === 0;
+    const tpl = pickMobTemplate(i);
+    const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
+    const mobMaxHP = Math.floor((isEliteSlot ? 640 : 330) * scale);
+    enemies.push({
+      unitId: `story_mob_${chapter}_${stage}_${i}`,
+      rarity: isEliteSlot ? 'SR' : 'R',
+      spriteRow: isEliteSlot ? chDef.bossSpriteRow : tpl.spriteRow,
+      slotIndex: i,
+      nameThai: isEliteSlot ? `หัวหน้า${tpl.nameThai}` : tpl.nameThai,
+      element: i === 0 ? chDef.element : tpl.element,
+      attackType: tpl.attackType,
+      projectileStyle: tpl.projectileStyle,
+      accentHex: isEliteSlot ? chDef.bossAccentHex : tpl.accentHex,
+      isEnemy: true,
+      isBoss: isEliteSlot,
+      facing: 'left',
+      maxHP: mobMaxHP,
+      hp: mobMaxHP,
+      atk: Math.floor((isEliteSlot ? 62 : 43) * scale),
+      def: Math.floor((isEliteSlot ? 26 : 17) * scale),
+      spd: 78 + ((i * 5) % 14) + (isEliteSlot ? 6 : 0),
+      critRate: isEliteSlot ? 0.14 : 0.08,
+      critDamage: isEliteSlot ? 1.55 : 1.4,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0.2 * i,
+      ultimateMultiplier: isEliteSlot ? 1.35 : 1.0,
+      hitboxRadius: isEliteSlot ? 16 : 14,
+      spriteDrawSize: isEliteSlot ? 50 : 42,
+      ...createBaseUnitState(ex, ey, 0.7 + i * 1.05),
+    });
+  }
+
+  return enemies;
+}
+
 export function createCombatWorld(
   profile: PlayerProfile,
   wave: number,
   mode: GameMode,
   raidElement: ElementType,
-  raidDifficulty: RaidDifficulty = 'Normal'
+  raidDifficulty: RaidDifficulty = 'Normal',
+  storyChapter = 1,
+  storyStage = 1
 ): CombatWorldState {
   return {
     heroes: buildHeroCombatUnits(profile),
-    enemies: spawnWaveEnemies(wave, mode, raidElement, raidDifficulty),
+    enemies:
+      mode === 'Campaign'
+        ? spawnStoryStageEnemies(storyChapter, storyStage)
+        : spawnWaveEnemies(wave, mode, raidElement, raidDifficulty),
     afterimages: [],
     projectiles: [],
     massiveUlts: [],
@@ -865,8 +1018,9 @@ function computeDamage(
   const shadowIgnore = !attacker.isEnemy && attacker.activeGearSet === 'ShadowMonarch' ? 0.3 : 0;
   const totalDefIgnore = Math.max(0, Math.min(0.9, defIgnore + shadowIgnore));
 
-  // DEF Break status (-30% DEF) stacks with DEF Ignore
-  const defBreakMult = defender.defBreakTimer > 0 ? 0.7 : 1.0;
+  // DEF Break status (Dark Boss -30% DEF or Lin Yuexin -20% DEF) stacks with DEF Ignore
+  const defBreakMult =
+    defender.defBreakTimer > 0 ? Math.max(0.4, 1 - (defender.defBreakPct || 0.3)) : 1.0;
   const effectiveDef = Math.max(0, defender.def * defBreakMult * (1 - totalDefIgnore));
   const mitigation = 100 / (100 + effectiveDef);
   const variance = 0.94 + Math.random() * 0.12;
@@ -1276,10 +1430,42 @@ function executeMassiveUltimateRelease(
       'ULTIMATE',
       action.kind === 'MELEE_ULT',
       action.defIgnore,
-      vfxType === 'AbsoluteGeassSigil' ? 'สตั๊นกีอัส!' : null
+      vfxType === 'AbsoluteGeassSigil'
+        ? 'สตั๊นกีอัส!'
+        : vfxType === 'CrescentLotusSwordDance'
+          ? 'เกราะแตก -20%!'
+          : null
     );
     if (vfxType === 'AbsoluteGeassSigil' && tgt.hp > 0) {
       tgt.stunTimer = Math.max(tgt.stunTimer, 2.2);
+    }
+    if (vfxType === 'CrescentLotusSwordDance' && tgt.hp > 0) {
+      // Lin Yuexin Ultimate: Reduce all enemies' DEF by 20% for 5 seconds
+      tgt.defBreakTimer = Math.max(tgt.defBreakTimer, 5.0);
+      tgt.defBreakPct = Math.max(tgt.defBreakPct || 0, 0.2);
+    }
+  }
+
+  // Lin Yuexin's Crescent Lotus Sword Dance: Grant Wind Barrier Shield (25% Max HP) to lowest-HP ally
+  if (vfxType === 'CrescentLotusSwordDance') {
+    const allies = (unit.isEnemy ? world.enemies : world.heroes).filter((a) => a.hp > 0);
+    if (allies.length > 0) {
+      const lowestAlly = allies.reduce((best, cur) =>
+        cur.hp / Math.max(1, cur.maxHP) < best.hp / Math.max(1, best.maxHP) ? cur : best
+      );
+      const shieldAmt = Math.max(1, Math.floor(lowestAlly.maxHP * 0.25));
+      lowestAlly.shieldHp = Math.min(lowestAlly.maxHP, lowestAlly.shieldHp + shieldAmt);
+      lowestAlly.maxShieldHp = Math.max(lowestAlly.maxShieldHp, lowestAlly.shieldHp);
+      spawnDamagePopup(
+        world,
+        lowestAlly.x,
+        lowestAlly.y - 10,
+        shieldAmt,
+        false,
+        'โล่วายุ 25%',
+        true,
+        'โล่วายุ!'
+      );
     }
   }
 
@@ -1432,7 +1618,8 @@ function executeBossSpecialRelease(
     chosenTargets = aliveHeroes;
     for (const tgt of chosenTargets) {
       applyImpactDamage(world, boss, tgt, 1.25, 'SKILL', false, 0, 'เกราะแตก·ตัดฮีล');
-      tgt.defBreakTimer = 4.0;
+      tgt.defBreakTimer = Math.max(tgt.defBreakTimer, 4.0);
+      tgt.defBreakPct = Math.max(tgt.defBreakPct || 0, 0.3);
       tgt.antiHealTimer = 4.0;
     }
   }
@@ -1793,7 +1980,12 @@ function onMeleeDashInComplete(world: CombatWorldState, unit: CombatUnit) {
   unit.stateDuration = NORMAL_MELEE_STRIKE_SEC;
   unit.stateTimer = NORMAL_MELEE_STRIKE_SEC;
 
-  spawnSlashArc(world, slashX, slashY, unit.facing, elemColor, 'NORMAL');
+  const isLinYuexin = unit.heroId === 'LinYuexin';
+  spawnSlashArc(world, slashX, slashY, unit.facing, isLinYuexin ? '#2DD4BF' : elemColor, 'NORMAL');
+  if (isLinYuexin) {
+    // Rapid twin jade wind-blade slash arcs ("เพลงกระบี่สายลมพลิ้ว")
+    spawnSlashArc(world, slashX + 6, slashY - 5, unit.facing, '#A7F3D0', 'NORMAL');
+  }
 
   if (action) {
     let tgt = findUnitById(world, action.targetUnitId);
@@ -1802,7 +1994,30 @@ function onMeleeDashInComplete(world: CombatWorldState, unit: CombatUnit) {
       tgt = fallbackPool.find((u) => u.hp > 0);
     }
     if (tgt) {
-      applyImpactDamage(world, unit, tgt, action.skillMult, 'NORMAL', true, 0, null);
+      if (isLinYuexin) {
+        // Multi-hit jade wind-blade flurry (2 swift hits totaling 1.2x) + +10% ASPD stack (up to 3x = +30%)
+        applyImpactDamage(world, unit, tgt, action.skillMult * 0.65, 'NORMAL', true, 0, null);
+        if (tgt.hp > 0) {
+          applyImpactDamage(world, unit, tgt, action.skillMult * 0.55, 'NORMAL', true, 0, null);
+        }
+        const prevStacks = unit.aspdStacks ?? 0;
+        const nextStacks = Math.min(3, prevStacks + 1);
+        unit.aspdStacks = nextStacks;
+        if (nextStacks > prevStacks) {
+          spawnDamagePopup(
+            world,
+            unit.x,
+            unit.y - 10,
+            nextStacks * 10,
+            false,
+            `ASPD +${nextStacks * 10}%`,
+            true,
+            `วายุ×${nextStacks}`
+          );
+        }
+      } else {
+        applyImpactDamage(world, unit, tgt, action.skillMult, 'NORMAL', true, 0, null);
+      }
     }
     unit.pendingAction = null;
   }
@@ -1894,7 +2109,12 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
     if (unit.slowTimer > 0) unit.slowTimer = Math.max(0, unit.slowTimer - dt);
     if (unit.blindTimer > 0) unit.blindTimer = Math.max(0, unit.blindTimer - dt);
     if (unit.silenceTimer > 0) unit.silenceTimer = Math.max(0, unit.silenceTimer - dt);
-    if (unit.defBreakTimer > 0) unit.defBreakTimer = Math.max(0, unit.defBreakTimer - dt);
+    if (unit.defBreakTimer > 0) {
+      unit.defBreakTimer = Math.max(0, unit.defBreakTimer - dt);
+      if (unit.defBreakTimer === 0) {
+        unit.defBreakPct = 0;
+      }
+    }
     if (unit.antiHealTimer > 0) unit.antiHealTimer = Math.max(0, unit.antiHealTimer - dt);
     if (unit.stunTimer > 0) unit.stunTimer = Math.max(0, unit.stunTimer - dt);
     if (unit.atkBuffTimer > 0) {
@@ -2321,9 +2541,9 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
       }
     }
 
-    // Slow status (-25% ASPD) reduces hero attack timer charge rate
-    const aspdMult = hero.slowTimer > 0 ? 0.75 : 1.0;
-    const cooldown = Math.max(0.52, 1.32 - hero.spd / 220);
+    // Slow status (-25% ASPD) and Lin Yuexin wind-blade passive (+10% ASPD per stack up to +30%)
+    const aspdMult = (hero.slowTimer > 0 ? 0.75 : 1.0) * (1 + (hero.aspdStacks ?? 0) * 0.1);
+    const cooldown = Math.max(0.42, 1.32 - hero.spd / 220);
     hero.attackTimer += dt * aspdMult;
     if (hero.attackTimer >= cooldown) {
       hero.attackTimer = 0;

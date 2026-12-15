@@ -156,6 +156,13 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({ scene })
               >
                 {isSecret ? 'SECRET' : 'UR'}
               </span>
+              <img
+                src={elem.iconUrl}
+                alt={`ธาตุ${elem.nameThai}`}
+                referrerPolicy="no-referrer"
+                style={{ width: 15, height: 15, imageRendering: 'pixelated' }}
+                className="pixelated block shrink-0 object-contain"
+              />
               <span
                 className="truncate text-[11px] font-bold text-slate-100"
                 style={{ textShadow: '0 1px 4px #05070E, 0 0 2px #05070E' }}

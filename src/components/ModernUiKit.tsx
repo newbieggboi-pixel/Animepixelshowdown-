@@ -488,39 +488,35 @@ export const RoleDiamondBadge: React.FC<{ role: HeroRoleKind; size?: number }> =
 );
 RoleDiamondBadge.displayName = 'RoleDiamondBadge';
 
-// ==================== 7. DIRECT-SLICED 5 GLOWING ELEMENT ORBS (SECTION 5) ====================
-const ELEMENT_SLICE_MAP: Record<ElementType, UiKitSliceKey> = {
-  Fire: 'elemFire',
-  Water: 'elemWater',
-  Wind: 'elemWind',
-  Light: 'elemLight',
-  Dark: 'elemDark',
-};
+// ==================== 7. REAL 2D PIXEL-ART ELEMENT EMBLEM ICONS ====================
 
 export const GlowingElementOrb: React.FC<{
   element: ElementType;
   size?: number;
   className?: string;
 }> = memo(({ element, size = 30, className = '' }) => {
-  const color = ELEMENT_INFO[element].colorHex;
+  const info = ELEMENT_INFO[element];
+  const color = info.colorHex;
   return (
-    <div
-      className={`orb-breathe inline-flex shrink-0 items-center justify-center ${className}`}
+    <span
+      className={`inline-flex shrink-0 items-center justify-center ${className}`}
       style={{
         width: size,
         height: size,
-        filter: `drop-shadow(0 0 8px ${color}88)`,
+        filter: `drop-shadow(0 0 6px ${color}aa) drop-shadow(0 1px 1px rgba(0,0,0,0.9))`,
       }}
-      title={`ธาตุ${ELEMENT_INFO[element].nameThai}`}
+      title={`ธาตุ${info.nameThai}`}
     >
-      <UiKitSlice
-        slice={ELEMENT_SLICE_MAP[element]}
+      <img
+        src={info.iconUrl}
+        alt={`ธาตุ${info.nameThai}`}
         width={size}
         height={size}
-        fit="contain"
-        alt={`ธาตุ${ELEMENT_INFO[element].nameThai}`}
+        referrerPolicy="no-referrer"
+        style={{ width: size, height: size, imageRendering: 'pixelated' }}
+        className="pixelated block shrink-0 object-contain select-none"
       />
-    </div>
+    </span>
   );
 });
 GlowingElementOrb.displayName = 'GlowingElementOrb';

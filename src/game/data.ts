@@ -23,7 +23,8 @@ export type UltimateVfxType =
   | 'EmeraldDragonTornado'
   | 'RengokuFlameDragon'
   | 'MalevolentShrineSlash'
-  | 'AbsoluteGeassSigil';
+  | 'AbsoluteGeassSigil'
+  | 'CrescentLotusSwordDance';
 
 import type { ItemSheetSliceKey } from './itemSheetTexture';
 
@@ -185,19 +186,184 @@ export const ALL_STAGE_BACKGROUND_URLS: readonly string[] = [
   STAGE_BACKGROUNDS.bossByElement.Wind,
 ];
 
+export interface StoryChapterDefinition {
+  chapter: number; // 1..6
+  titleThai: string;
+  subtitleThai: string;
+  element: ElementType;
+  backdropUrl: string;
+  isBrightBackdrop: boolean;
+  bossNameThai: string;
+  bossSpriteRow: number;
+  bossAttackType: AttackType;
+  bossProjectileStyle: ProjectileStyle;
+  bossAccentHex: string;
+  stageFirstClearGems: number;
+  bossFirstClearGems: number;
+}
+
+export const STORY_CHAPTER_COUNT = 6;
+export const STORY_STAGES_PER_CHAPTER = 6;
+
+export const STORY_CHAPTERS: StoryChapterDefinition[] = [
+  {
+    chapter: 1,
+    titleThai: 'บทที่ 1: ป่าเริ่มต้น',
+    subtitleThai: 'ทุ่งหญ้าคริสตัลและเส้นทางนักผจญภัย',
+    element: 'Wind',
+    backdropUrl: STAGE_BACKGROUNDS.infiniteMeadow,
+    isBrightBackdrop: true,
+    bossNameThai: 'ราชาพายุมรกตผู้พิทักษ์ป่า',
+    bossSpriteRow: 13,
+    bossAttackType: 'Melee',
+    bossProjectileStyle: 'None',
+    bossAccentHex: '#34D399',
+    stageFirstClearGems: 40,
+    bossFirstClearGems: 150,
+  },
+  {
+    chapter: 2,
+    titleThai: 'บทที่ 2: หุบเขาเพลิง',
+    subtitleThai: 'ปล่องภูเขาไฟลาวาและเปลวอัคคีนิรันดร์',
+    element: 'Fire',
+    backdropUrl: STAGE_BACKGROUNDS.bossByElement.Fire,
+    isBrightBackdrop: false,
+    bossNameThai: 'มังกรเพลิงลาวาทมิฬ',
+    bossSpriteRow: 14,
+    bossAttackType: 'Melee',
+    bossProjectileStyle: 'None',
+    bossAccentHex: '#F97316',
+    stageFirstClearGems: 50,
+    bossFirstClearGems: 200,
+  },
+  {
+    chapter: 3,
+    titleThai: 'บทที่ 3: วิหารใต้สมุทร',
+    subtitleThai: 'โบราณสถานใต้มหาสมุทรและกระแสน้ำวน',
+    element: 'Water',
+    backdropUrl: STAGE_BACKGROUNDS.bossByElement.Water,
+    isBrightBackdrop: false,
+    bossNameThai: 'จ้าวสมุทรอเวจีต้องห้าม',
+    bossSpriteRow: 7,
+    bossAttackType: 'Ranged',
+    bossProjectileStyle: 'EnergyOrb',
+    bossAccentHex: '#38BDF8',
+    stageFirstClearGems: 60,
+    bossFirstClearGems: 250,
+  },
+  {
+    chapter: 4,
+    titleThai: 'บทที่ 4: ยอดเขาวายุ',
+    subtitleThai: 'วิหารเหนือเมฆาและพายุคมมีดแห่งฟ้า',
+    element: 'Wind',
+    backdropUrl: STAGE_BACKGROUNDS.bossByElement.Wind,
+    isBrightBackdrop: true,
+    bossNameThai: 'พญาวายุคริสตัลสวรรค์',
+    bossSpriteRow: 1,
+    bossAttackType: 'Melee',
+    bossProjectileStyle: 'None',
+    bossAccentHex: '#2DD4BF',
+    stageFirstClearGems: 70,
+    bossFirstClearGems: 300,
+  },
+  {
+    chapter: 5,
+    titleThai: 'บทที่ 5: วิหารแสงสวรรค์',
+    subtitleThai: 'บัลลังก์ทองคำแห่งแสงสุริยันต์ศักดิ์สิทธิ์',
+    element: 'Light',
+    backdropUrl: STAGE_BACKGROUNDS.bossByElement.Light,
+    isBrightBackdrop: true,
+    bossNameThai: 'มหาเทพสุริยันต์ผู้พิพากษา',
+    bossSpriteRow: 10,
+    bossAttackType: 'Ranged',
+    bossProjectileStyle: 'LightningBolt',
+    bossAccentHex: '#FACC15',
+    stageFirstClearGems: 80,
+    bossFirstClearGems: 350,
+  },
+  {
+    chapter: 6,
+    titleThai: 'บทที่ 6: จักรวรรดิรัตติกาล',
+    subtitleThai: 'ปราสาทจันทร์สีเลือดและอาณาจักรเงามืด',
+    element: 'Dark',
+    backdropUrl: STAGE_BACKGROUNDS.bossByElement.Dark,
+    isBrightBackdrop: false,
+    bossNameThai: 'จักรพรรดิเงาผู้กลืนราตรี',
+    bossSpriteRow: 3,
+    bossAttackType: 'Melee',
+    bossProjectileStyle: 'None',
+    bossAccentHex: '#C084FC',
+    stageFirstClearGems: 100,
+    bossFirstClearGems: 500,
+  },
+];
+
+export function getStoryChapter(chapter: number): StoryChapterDefinition {
+  const clamped = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
+  return STORY_CHAPTERS[clamped - 1] ?? STORY_CHAPTERS[0];
+}
+
+export function getStoryStageId(chapter: number, stage: number): string {
+  const c = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
+  const s = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
+  return `${c}-${s}`;
+}
+
+export function getStoryStageIndex(chapter: number, stage: number): number {
+  const c = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
+  const s = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
+  return (c - 1) * STORY_STAGES_PER_CHAPTER + s; // 1..36
+}
+
+export function getNextStoryStage(
+  chapter: number,
+  stage: number
+): { chapter: number; stage: number; isFinalCleared: boolean } {
+  const c = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
+  const s = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
+  if (s < STORY_STAGES_PER_CHAPTER) {
+    return { chapter: c, stage: s + 1, isFinalCleared: false };
+  }
+  if (c < STORY_CHAPTER_COUNT) {
+    return { chapter: c + 1, stage: 1, isFinalCleared: false };
+  }
+  return { chapter: STORY_CHAPTER_COUNT, stage: STORY_STAGES_PER_CHAPTER, isFinalCleared: true };
+}
+
+export function isStoryStageUnlocked(
+  chapter: number,
+  stage: number,
+  maxStoryChapter: number,
+  maxStoryStage: number
+): boolean {
+  return getStoryStageIndex(chapter, stage) <= getStoryStageIndex(maxStoryChapter, maxStoryStage);
+}
+
+export function getStoryFirstClearGems(chapter: number, stage: number): number {
+  const ch = getStoryChapter(chapter);
+  return stage === STORY_STAGES_PER_CHAPTER ? ch.bossFirstClearGems : ch.stageFirstClearGems;
+}
+
 export function resolveStageBackground(params: {
   mode: GameMode;
   isBossWave: boolean;
   bossElement?: ElementType | null;
+  storyChapter?: number;
 }): { url: string; isBrightBackdrop: boolean } {
-  const { mode, isBossWave, bossElement } = params;
+  const { mode, isBossWave, bossElement, storyChapter } = params;
 
   // 1. Original dark gothic moonlit castle exclusively for Infinite Tower (หอคอยไร้สิ้นสุด)
   if (mode === 'InfiniteTower') {
     return { url: STAGE_BACKGROUNDS.infiniteTower, isBrightBackdrop: false };
   }
 
-  // 2. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
+  // 2. Story Campaign matches the active Chapter's themed pixel backdrop (Chapters 1..6)
+  if (mode === 'Campaign') {
+    const chDef = getStoryChapter(storyChapter ?? 1);
+    return { url: chDef.backdropUrl, isBrightBackdrop: chDef.isBrightBackdrop };
+  }
+
+  // 3. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
   if ((mode === 'ElementalRaid' || isBossWave) && bossElement) {
     const url = STAGE_BACKGROUNDS.bossByElement[bossElement] ?? STAGE_BACKGROUNDS.defaultFallback;
     return {
@@ -206,12 +372,12 @@ export function resolveStageBackground(params: {
     };
   }
 
-  // 3. Bright vibrant sunlit fantasy meadow for Infinite / Endless Mode (and daytime Campaign)
-  if (mode === 'Endless' || mode === 'Campaign') {
+  // 4. Bright vibrant sunlit fantasy meadow for Infinite / Endless Mode
+  if (mode === 'Endless') {
     return { url: STAGE_BACKGROUNDS.infiniteMeadow, isBrightBackdrop: true };
   }
 
-  // 4. Default fallback -> original dark moonlit castle
+  // 5. Default fallback -> original dark moonlit castle
   return { url: STAGE_BACKGROUNDS.defaultFallback, isBrightBackdrop: false };
 }
 
@@ -294,6 +460,9 @@ export interface PlayerProfile {
   highestWave: number;
   towerFloor: number; // Infinite Tower (หอคอยไร้สิ้นสุด) current/highest floor
   campaignStage: number;
+  maxStoryChapter: number; // 1..6 highest unlocked Story chapter
+  maxStoryStage: number; // 1..6 highest unlocked sub-stage in maxStoryChapter
+  clearedStoryStages: string[]; // e.g. ["1-1", "1-2", ..., "6-6"] for first-clear Gem tracking
   enhancementStones: number; // หินตีบวกพื้นฐาน
   traitTokens: number; // หินสุ่มนิสัย
   soulShards: number; // เศษวิญญาณ
@@ -329,6 +498,7 @@ export const RARITY_ORDER: Record<RarityType, number> = {
 };
 
 export const LIMITED_UR_HERO_IDS: string[] = [
+  'LinYuexin',
   'CurseKingSukuna',
   'ShadowMonarch',
   'SlimeMonarch',
@@ -466,14 +636,30 @@ export const RARITY_INFO: Record<
   },
 };
 
+export const ELEMENT_ICON_URLS: Record<ElementType, string> = {
+  Fire: '/assets/elements/element_fire.png',
+  Water: '/assets/elements/element_water.png',
+  Wind: '/assets/elements/element_wind.png',
+  Light: '/assets/elements/element_light.png',
+  Dark: '/assets/elements/element_dark.png',
+};
+
 export const ELEMENT_INFO: Record<
   ElementType,
-  { nameThai: string; stoneNameThai: string; symbol: string; colorHex: string; textClass: string }
+  {
+    nameThai: string;
+    stoneNameThai: string;
+    symbol: string;
+    iconUrl: string;
+    colorHex: string;
+    textClass: string;
+  }
 > = {
   Fire: {
     nameThai: 'ไฟ',
     stoneNameThai: 'หินธาตุไฟ',
     symbol: '🔥',
+    iconUrl: ELEMENT_ICON_URLS.Fire,
     colorHex: '#EF4444',
     textClass: 'text-red-400',
   },
@@ -481,6 +667,7 @@ export const ELEMENT_INFO: Record<
     nameThai: 'น้ำ',
     stoneNameThai: 'หินธาตุน้ำ',
     symbol: '💧',
+    iconUrl: ELEMENT_ICON_URLS.Water,
     colorHex: '#38BDF8',
     textClass: 'text-sky-400',
   },
@@ -488,6 +675,7 @@ export const ELEMENT_INFO: Record<
     nameThai: 'ลม',
     stoneNameThai: 'หินธาตุลม',
     symbol: '🌪',
+    iconUrl: ELEMENT_ICON_URLS.Wind,
     colorHex: '#34D399',
     textClass: 'text-emerald-400',
   },
@@ -495,6 +683,7 @@ export const ELEMENT_INFO: Record<
     nameThai: 'แสง',
     stoneNameThai: 'หินธาตุแสง',
     symbol: '✦',
+    iconUrl: ELEMENT_ICON_URLS.Light,
     colorHex: '#FACC15',
     textClass: 'text-yellow-300',
   },
@@ -502,6 +691,7 @@ export const ELEMENT_INFO: Record<
     nameThai: 'มืด',
     stoneNameThai: 'หินธาตุมืด',
     symbol: '☾',
+    iconUrl: ELEMENT_ICON_URLS.Dark,
     colorHex: '#C084FC',
     textClass: 'text-purple-300',
   },
@@ -2085,6 +2275,34 @@ export const HEROES: Record<string, HeroDefinition> = {
     accentHex: '#F43F5E',
     secondaryHex: '#C084FC',
   },
+
+  // ==================== ORIGINAL UR-RARITY CHINESE SWORDSWOMAN HERO (Row 32) ====================
+  // Row 32: LinYuexin (UR | Wind | Melee | Standalone 4x5 Sprite Sheet | Rapid Wind Slashes +ASPD + Crescent Lotus 5.5x AoE + DEF Break + Wind Shield)
+  LinYuexin: {
+    id: 'LinYuexin',
+    spriteRow: 32,
+    nameThai: 'หลิน เยว่ซิน',
+    titleThai: 'จอมยุทธ์กระบี่บุปผาจันทรา',
+    rarity: 'UR',
+    element: 'Wind',
+    attackType: 'Melee',
+    projectileStyle: 'WindBlade',
+    roleThai: 'ประชิด · เร่งสปีดตี +30% · ลดเกราะ & โล่วายุ',
+    baseHP: 3180,
+    baseATK: 378,
+    baseDEF: 138,
+    baseSPD: 154,
+    critRate: 0.34,
+    critDamage: 2.15,
+    ultimateNameThai: 'ระบำกระบี่จันทร์เสี้ยวพันบุปผา',
+    ultimateDescThai:
+      'พุ่งร่ายรำกระบี่หยกทิ้งรอยจันทร์เสี้ยวและกลีบบัว สร้างดาเมจธาตุลม 550% ATK (เจาะเกราะ 25%) ใส่ศัตรูทั้งหมด ลด DEF ศัตรู 20% นาน 5 วิ และกางโล่วายุ 25% Max HP ให้เพื่อนร่วมทีมที่ HP ต่ำสุด (ตีปกติเพลงกระบี่สายลมพลิ้วเร่ง ASPD +10% สูงสุด 3 ชั้น)',
+    ultimateMultiplier: 5.5,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'CrescentLotusSwordDance',
+    accentHex: '#2DD4BF',
+    secondaryHex: '#A7F3D0',
+  },
 };
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
@@ -3346,6 +3564,9 @@ export function createStarterProfile(): PlayerProfile {
     highestWave: 1,
     towerFloor: 1,
     campaignStage: 1,
+    maxStoryChapter: 1,
+    maxStoryStage: 1,
+    clearedStoryStages: [],
     enhancementStones: 0,
     traitTokens: 0,
     soulShards: 0,
@@ -3563,6 +3784,26 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         Math.floor(Number(parsed.towerFloor ?? parsed.highestWave ?? base.towerFloor) || 1)
       ),
       campaignStage: Math.max(1, Math.floor(Number(parsed.campaignStage ?? base.campaignStage) || 1)),
+      maxStoryChapter: Math.max(
+        1,
+        Math.min(STORY_CHAPTER_COUNT, Math.floor(Number(parsed.maxStoryChapter ?? base.maxStoryChapter) || 1))
+      ),
+      maxStoryStage: Math.max(
+        1,
+        Math.min(
+          STORY_STAGES_PER_CHAPTER,
+          Math.floor(Number(parsed.maxStoryStage ?? base.maxStoryStage) || 1)
+        )
+      ),
+      clearedStoryStages: Array.isArray(parsed.clearedStoryStages)
+        ? Array.from(
+            new Set(
+              parsed.clearedStoryStages.filter(
+                (id): id is string => typeof id === 'string' && /^[1-6]-[1-6]$/.test(id)
+              )
+            )
+          )
+        : [],
       enhancementStones: Math.max(
         0,
         Math.floor(Number(parsed.enhancementStones ?? base.enhancementStones) || 0)
