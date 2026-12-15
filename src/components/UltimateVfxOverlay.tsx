@@ -46,8 +46,9 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({ scene })
   if (!scene) return null;
 
   const hero = HEROES[scene.heroId];
+  const isSecret = hero?.rarity === 'SECRET';
   const elem = ELEMENT_INFO[scene.element];
-  const elemColor = elem.colorHex;
+  const elemColor = isSecret ? '#F43F5E' : elem.colorHex;
   const accent = hero?.accentHex ?? elemColor;
 
   return (
@@ -70,7 +71,9 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({ scene })
           className="relative h-full w-full p-[2.5px] pl-0"
           style={{
             clipPath: CUTIN_CLIP_PATH,
-            background: `linear-gradient(155deg, #F43F5E 0%, #A855F7 48%, ${elemColor} 82%, #E879F9 100%)`,
+            background: isSecret
+              ? 'linear-gradient(155deg, #F43F5E 0%, #F59E0B 35%, #7E22CE 72%, #BE123C 100%)'
+              : `linear-gradient(155deg, #F43F5E 0%, #A855F7 48%, ${elemColor} 82%, #E879F9 100%)`,
           }}
         >
           {/* Inner Dark Obsidian Backdrop */}
@@ -136,13 +139,22 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({ scene })
             {/* Top-Left UR Hero Tag */}
             <div className="relative z-10 flex items-center gap-1.5 px-2.5 pt-2">
               <span
-                className="flex shrink-0 items-center justify-center rounded-sm px-1 py-[1px] font-mono text-[9px] font-black text-white"
-                style={{
-                  background: 'linear-gradient(135deg, #F43F5E, #A855F7)',
-                  border: '1px solid #F5D0FE',
-                }}
+                className="flex shrink-0 items-center justify-center rounded-sm px-1 py-[1px] font-mono text-[9px] font-black"
+                style={
+                  isSecret
+                    ? {
+                        background: 'linear-gradient(135deg, #4C0519, #BE123C 45%, #7E22CE 80%, #F59E0B)',
+                        border: '1px solid #FDA4AF',
+                        color: '#FEF08A',
+                      }
+                    : {
+                        background: 'linear-gradient(135deg, #F43F5E, #A855F7)',
+                        border: '1px solid #F5D0FE',
+                        color: '#FFFFFF',
+                      }
+                }
               >
-                UR
+                {isSecret ? 'SECRET' : 'UR'}
               </span>
               <span
                 className="truncate text-[11px] font-bold text-slate-100"
@@ -176,11 +188,11 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({ scene })
               <div
                 className="text-[9px] font-bold tracking-wider uppercase"
                 style={{
-                  color: '#F0ABFC',
+                  color: isSecret ? '#FDA4AF' : '#F0ABFC',
                   textShadow: '0 1px 3px #000000',
                 }}
               >
-                UR ULTIMATE · ท่าอัลติเมท
+                {isSecret ? 'SECRET ULTIMATE · บัญชาลับแห่งกีอัส' : 'UR ULTIMATE · ท่าอัลติเมท'}
               </div>
               <div
                 className="truncate font-display text-[15px] leading-tight font-black text-white"

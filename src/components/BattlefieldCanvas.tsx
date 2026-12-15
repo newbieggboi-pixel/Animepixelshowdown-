@@ -772,6 +772,131 @@ function drawMassiveUltimateVfx(
     ctx.moveTo(enemyCenterX - 76 * scale, enemyCenterY + 48 * scale);
     ctx.lineTo(enemyCenterX + 80 * scale, enemyCenterY - 44 * scale);
     ctx.stroke();
+  } else if (ult.vfxType === 'AbsoluteGeassSigil') {
+    // ==================== 6. LELOUCH (SECRET): ABSOLUTE GEASS CRIMSON BIRD SIGIL & IMPERIAL COMMAND ====================
+    const sigilScale = Math.min(1.18, 0.42 + extendT * 0.78);
+    const pulse = 1 + Math.sin(ult.age * 36) * 0.08;
+    const sigilR = 68 * scale * sigilScale * pulse;
+
+    // Imperial Dark Crimson-Purple Psychic Field covering the enemy formation
+    const fieldR = (108 + extendT * 28) * scale;
+    const fieldGrad = ctx.createRadialGradient(
+      enemyCenterX,
+      enemyCenterY,
+      8 * scale,
+      enemyCenterX,
+      enemyCenterY,
+      fieldR
+    );
+    fieldGrad.addColorStop(0, `rgba(244, 63, 94, ${(0.52 * fadeAlpha).toFixed(3)})`);
+    fieldGrad.addColorStop(0.45, `rgba(126, 34, 206, ${(0.42 * fadeAlpha).toFixed(3)})`);
+    fieldGrad.addColorStop(0.8, `rgba(76, 5, 25, ${(0.32 * fadeAlpha).toFixed(3)})`);
+    fieldGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = fieldGrad;
+    ctx.beginPath();
+    ctx.arc(enemyCenterX, enemyCenterY, fieldR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding Crimson-Gold Command Shockwave Rings
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      const waveT = (ult.age * 2.1 + rIdx * 0.33) % 1;
+      const ringR = (26 + waveT * 96) * scale;
+      ctx.save();
+      ctx.strokeStyle =
+        rIdx === 1
+          ? `rgba(250, 204, 21, ${(0.68 * (1 - waveT) * fadeAlpha).toFixed(3)})`
+          : `rgba(244, 63, 94, ${(0.82 * (1 - waveT) * fadeAlpha).toFixed(3)})`;
+      ctx.shadowColor = rIdx === 1 ? '#FACC15' : '#F43F5E';
+      ctx.shadowBlur = 14 * scale;
+      ctx.lineWidth = Math.max(2, (4.2 - waveT * 2.4) * scale);
+      ctx.beginPath();
+      ctx.arc(enemyCenterX, enemyCenterY, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Psychic crimson command beam linking Lelouch to the Geass Sigil center
+    const beamGrad = ctx.createLinearGradient(ox, oy, enemyCenterX, enemyCenterY);
+    beamGrad.addColorStop(0, `rgba(244, 63, 94, ${(0.92 * fadeAlpha).toFixed(3)})`);
+    beamGrad.addColorStop(0.5, `rgba(192, 132, 252, ${(0.78 * fadeAlpha).toFixed(3)})`);
+    beamGrad.addColorStop(1, `rgba(254, 240, 138, ${(0.88 * fadeAlpha).toFixed(3)})`);
+    ctx.save();
+    ctx.strokeStyle = beamGrad;
+    ctx.shadowColor = '#F43F5E';
+    ctx.shadowBlur = 16 * scale;
+    ctx.lineWidth = Math.max(3, 7 * scale * fadeAlpha);
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    ctx.lineTo(enemyCenterX, enemyCenterY);
+    ctx.stroke();
+    ctx.restore();
+
+    // Giant Glowing Crimson-Gold Geass Bird Sigil centered over the battlefield
+    ctx.save();
+    ctx.translate(enemyCenterX, enemyCenterY - 4 * scale);
+    ctx.scale(sigilScale * pulse, sigilScale * pulse);
+
+    const drawGeassBird = (strokeColor: string, width: number, blur: number) => {
+      ctx.strokeStyle = strokeColor;
+      ctx.shadowColor = strokeColor;
+      ctx.shadowBlur = blur;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      // Left sweeping wing
+      ctx.moveTo(0, -18 * scale);
+      ctx.bezierCurveTo(-18 * scale, -44 * scale, -56 * scale, -38 * scale, -66 * scale, -14 * scale);
+      ctx.bezierCurveTo(-46 * scale, -20 * scale, -32 * scale, -8 * scale, -22 * scale, 10 * scale);
+      // Center downward V-crest / beak
+      ctx.lineTo(0, 32 * scale);
+      ctx.lineTo(22 * scale, 10 * scale);
+      // Right sweeping wing
+      ctx.bezierCurveTo(32 * scale, -8 * scale, 46 * scale, -20 * scale, 66 * scale, -14 * scale);
+      ctx.bezierCurveTo(56 * scale, -38 * scale, 18 * scale, -44 * scale, 0, -18 * scale);
+      // Inner imperial crest arcs
+      ctx.moveTo(-42 * scale, -18 * scale);
+      ctx.quadraticCurveTo(-18 * scale, -2 * scale, 0, 16 * scale);
+      ctx.quadraticCurveTo(18 * scale, -2 * scale, 42 * scale, -18 * scale);
+      ctx.stroke();
+    };
+
+    drawGeassBird(`rgba(225, 29, 72, ${(0.95 * fadeAlpha).toFixed(3)})`, Math.max(4, 6.8 * scale), 20 * scale);
+    drawGeassBird(`rgba(251, 191, 36, ${(0.85 * fadeAlpha).toFixed(3)})`, Math.max(2, 3.2 * scale), 10 * scale);
+    drawGeassBird(`rgba(255, 241, 242, ${(0.92 * fadeAlpha).toFixed(3)})`, Math.max(1.2, 1.5 * scale), 4 * scale);
+
+    // Central crimson eye-diamond flare
+    ctx.fillStyle = `rgba(254, 240, 138, ${(0.9 * fadeAlpha).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(0, -6 * scale, 5.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Crimson mind-control sigil locks around each hit enemy
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const lockR = (16 + Math.sin(ult.age * 24 + i) * 3) * scale;
+      ctx.save();
+      ctx.strokeStyle = `rgba(244, 63, 94, ${(0.9 * fadeAlpha).toFixed(3)})`;
+      ctx.shadowColor = '#F43F5E';
+      ctx.shadowBlur = 12 * scale;
+      ctx.lineWidth = Math.max(2, 3 * scale);
+      ctx.beginPath();
+      ctx.arc(tgt.x, tgt.y, lockR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Golden-crimson imperial buff rings radiating on the ally side
+    ctx.save();
+    ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#F59E0B';
+    ctx.shadowBlur = 14 * scale;
+    ctx.lineWidth = Math.max(2, 3.2 * scale);
+    ctx.beginPath();
+    ctx.ellipse(toScreenX(96), toScreenY(128), sigilR * 0.72, sigilR * 0.34, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
   } else {
     // ==================== 5. SASUKE: MASSIVE CHIDORI SPEAR / KIRIN AZURE LIGHTNING BEAM ====================
     const beamEndX = ox + (rightEdgeX - ox) * extendT;
@@ -1635,8 +1760,10 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               nextOverheadY -= starFontSize + 1;
             }
 
-            // Compact active status-effect tags above heroes
+            // Compact active status-effect tags above units
             const statusTags: string[] = [];
+            if (unit.stunTimer > 0) statusTags.push('สตั๊น');
+            if (unit.atkBuffTimer > 0) statusTags.push('กีอัส↑');
             if (unit.burnTimer > 0) statusTags.push('เผา');
             if (unit.slowTimer > 0) statusTags.push('ช้า');
             if (unit.blindTimer > 0) statusTags.push('บอด');
@@ -1648,7 +1775,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               dCtx.font = `800 ${tagSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
               const tagStr = statusTags.join('·');
               dCtx.strokeText(tagStr, sx, nextOverheadY);
-              dCtx.fillStyle = '#FB7185';
+              dCtx.fillStyle =
+                unit.atkBuffTimer > 0 && unit.stunTimer <= 0 ? '#FDE047' : '#FB7185';
               dCtx.fillText(tagStr, sx, nextOverheadY);
             }
           }

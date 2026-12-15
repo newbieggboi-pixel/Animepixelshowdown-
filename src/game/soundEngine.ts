@@ -515,6 +515,65 @@ class WebAudioSoundEngine {
     }
   }
 
+  public playSummonShatter(rarity: RarityType) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime;
+
+    // Crystalline glass-burst noise sweep
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1200, now);
+    filter.frequency.exponentialRampToValueAtTime(4800, now + 0.16);
+    filter.Q.setValueAtTime(1.2, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(
+      rarity === 'UR' || rarity === 'SECRET' ? 0.11 : rarity === 'SSR' ? 0.09 : 0.065,
+      now + 0.015
+    );
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 0.26);
+
+    // Sub impact thump + sparkling chime
+    this.playTone(180, 48, 0.28, 'sine', 0.075, 0);
+    if (rarity === 'UR' || rarity === 'SECRET') {
+      this.playTone(880, 1760, 0.28, 'triangle', 0.055, 0.02);
+      this.playTone(1318.5, 2637, 0.36, 'sine', 0.055, 0.06);
+    } else if (rarity === 'SSR') {
+      this.playTone(659.25, 1318.5, 0.26, 'triangle', 0.052, 0.02);
+      this.playTone(987.77, 1975.5, 0.3, 'sine', 0.048, 0.06);
+    } else if (rarity === 'SR') {
+      this.playTone(587.33, 1174.66, 0.22, 'triangle', 0.045, 0.02);
+    } else {
+      this.playTone(440, 880, 0.18, 'sine', 0.038, 0.02);
+    }
+  }
+
+  public playCardFlipReveal(rarity: RarityType, cardIndex = 0) {
+    const pitchLift = 1 + Math.min(cardIndex, 9) * 0.035;
+    if (rarity === 'UR' || rarity === 'SECRET') {
+      this.playTone(523.25, 1046.5, 0.18, 'triangle', 0.06, 0);
+      this.playTone(783.99, 1567.98, 0.24, 'sine', 0.06, 0.05);
+      this.playTone(1046.5, 2093, 0.34, 'sine', 0.065, 0.1);
+    } else if (rarity === 'SSR') {
+      this.playTone(587.33, 880, 0.16, 'triangle', 0.055, 0);
+      this.playTone(880, 1318.5, 0.24, 'sine', 0.058, 0.055);
+    } else if (rarity === 'SR') {
+      this.playTone(493.88 * pitchLift, 739.99 * pitchLift, 0.12, 'triangle', 0.042, 0);
+    } else {
+      this.playTone(392 * pitchLift, 523.25 * pitchLift, 0.085, 'sine', 0.03, 0);
+    }
+  }
+
   public playUpgrade() {
     this.playConfirmChime();
   }

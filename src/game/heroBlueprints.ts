@@ -719,6 +719,51 @@ function buildShadowMonarch(c: PixelCanvas32, pose: SpritePose): void {
   });
 }
 
+// 15. LELOUCH VI BRITANNIA (ลูลูช วิทาเนีย - SECRET Event Hero fallback blueprint)
+function buildLelouchViBritannia(c: PixelCanvas32, pose: SpritePose): void {
+  const { ox, oy, isAttack } = getPoseOffsets(pose);
+  c.drawGroundShadow(15 + ox, 29, 8);
+
+  // Imperial crimson-purple Geass aura
+  c.auraRect(4, 10 + oy, 2, 14, '#E11D48');
+  c.auraPx(5, 8 + oy, '#FACC15');
+  c.auraPx(3, 15 + oy, '#A855F7');
+
+  // Sweeping black-crimson imperial Zero cloak with gold trim
+  drawSweptCapeLeft(c, '#11111B', '#7F1D1D', '#F59E0B', ox, pose, oy);
+  drawStaggeredLegs(c, '#0F172A', '#090912', '#1E1B2E', '#F59E0B', ox, pose);
+  drawSideProfileTorso(c, '#111827', '#090914', '#F59E0B', '#7F1D1D', '#E11D48', ox, oy);
+  c.rect(11 + ox, 14 + oy, 7, 2, '#1E1B2E');
+  c.px(13 + ox, 14 + oy, '#FACC15');
+  c.px(16 + ox, 15 + oy, '#F43F5E');
+
+  drawRearArmLeft(c, '#0F172A', '#1E1B2E', '#F59E0B', ox, pose, oy);
+  drawLeadArmRight(c, '#111827', '#F59E0B', ANIME_SKIN.base, ox, pose, oy);
+  drawSideEnergyOrb(c, '#E11D48', '#A855F7', '#FDE047', ox, pose, oy);
+
+  if (isAttack) {
+    c.line(22 + ox, 14, 31, 12, '#F43F5E', 'glow');
+    c.line(22 + ox, 19, 31, 21, '#C084FC', 'glow');
+  }
+
+  drawSideProfileHead(c, ox, oy);
+  drawSideProfileEyes(c, '#F43F5E', ox, oy, { fierce: true, glowing: true });
+
+  const hair = [
+    '..hh.hhh......',
+    '.hbbbbbbbh....',
+    'sbbbbbbbbbbh..',
+    'sbbbbhhbbbbbs.',
+    '.ssbb.sbb..bb.',
+    '..sss.........',
+  ];
+  c.stamp(6 + ox, 2 + oy, hair, {
+    h: '#4C1D95',
+    b: '#181826',
+    s: '#090912',
+  });
+}
+
 const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void> = {
   ssr_blindfold_mage: buildBlindfoldMage,
   ssr_one_punch_hero: buildOnePunchHero,
@@ -752,6 +797,8 @@ const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void
   TempestSamurai: buildThreeSwordMaster,
   RadiantValkyrie: buildGoldenWarrior,
   EclipseReaper: buildCrescentReaper,
+  // Event Exclusive SECRET Hero
+  LelouchViBritannia: buildLelouchViBritannia,
 };
 
 export function getCompiledHeroSprite(

@@ -1,23 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { SkipForward } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  HEROES,
   ELEMENT_INFO,
-  RARITY_INFO,
+  HEROES,
   RARITY_ORDER,
+  type ElementType,
   type RarityType,
 } from '../game/data';
-import { PixelHeroSprite, RarityBadge } from '../game/pixelSprites';
+import { PixelHeroSprite } from '../game/pixelSprites';
 import { SPRITE_COL } from '../game/spriteSheet';
 import { soundFX } from '../game/sound';
-import {
-  ChamferButton,
-  GlowingElementOrb,
-  HERO_ROLE_INFO,
-  RoleDiamondBadge,
-  StarFlare,
-  resolveHeroRoleKind,
-} from './ModernUiKit';
+import { GlowingElementOrb, StarFlare } from './ModernUiKit';
 import type { SummonPullResult } from './GameModals';
 
 interface GachaCutsceneProps {
@@ -25,155 +17,170 @@ interface GachaCutsceneProps {
   onComplete: () => void;
 }
 
-type CutscenePhase =
-  | 'ritual'
-  | 'burst'
-  | 'prelude_element'
-  | 'prelude_class'
-  | 'prelude_lock'
-  | 'silhouette'
-  | 'reveal';
+type SequenceStage = 'charge' | 'shatter' | 'flipping' | 'results';
 
-const ELEMENT_EN: Record<string, string> = {
-  Fire: 'FIRE',
-  Water: 'WATER',
-  Wind: 'WIND',
-  Light: 'LIGHT',
-  Dark: 'DARK',
-};
+interface RarityVisualSpec {
+  primary: string;
+  bright: string;
+  deep: string;
+  rgb: string;
+  labelClass: string;
+  cardBorderStyle: React.CSSProperties;
+  cardBg: string;
+  pillarBg: string;
+  coreAura: string;
+  spriteGlow: string;
+  flashBg: string;
+  sparkleColors: string[];
+  isPrismatic: boolean;
+}
 
-// Golden Feathered Wing SVG matching Frames 28-30 of the UR Winged Gold Card Frame
-const GoldenCardWing: React.FC<{ side: 'left' | 'right'; rarity: RarityType }> = ({
-  side,
-  rarity,
-}) => {
-  const isUR = rarity === 'UR';
-  const isSSR = rarity === 'SSR';
-  const gradId = `wing-grad-${side}-${rarity}`;
-  const primary = isUR || isSSR ? '#FFF2CC' : rarity === 'SR' ? '#6EE7B7' : '#CBD5E1';
-  const mid = isUR ? '#E6C786' : isSSR ? '#F59E0B' : rarity === 'SR' ? '#38BDF8' : '#94A3B8';
-  const deep = isUR ? '#A855F7' : isSSR ? '#B45309' : rarity === 'SR' ? '#047857' : '#475569';
+function getRarityVisualSpec(rarity: RarityType): RarityVisualSpec {
+  switch (rarity) {
+    case 'SECRET':
+      return {
+        primary: '#f43f5e',
+        bright: '#fde047',
+        deep: '#7e22ce',
+        rgb: '244, 63, 94',
+        labelClass:
+          'bg-gradient-to-r from-rose-300 via-amber-200 to-purple-300 bg-clip-text text-transparent drop-shadow-[0_2px_12px_rgba(244,63,94,0.95)]',
+        cardBorderStyle: {
+          borderColor: 'rgba(244, 63, 94, 0.95)',
+          boxShadow:
+            '0 0 32px rgba(244,63,94,0.72), 0 0 52px rgba(126,34,206,0.58), inset 0 1px 0 rgba(254,240,138,0.7)',
+        },
+        cardBg:
+          'linear-gradient(180deg, rgba(136,19,55,0.72) 0%, rgba(88,28,135,0.52) 42%, rgba(15,23,42,0.94) 84%, rgba(2,6,23,0.98) 100%)',
+        pillarBg:
+          'linear-gradient(180deg, transparent 0%, rgba(244,63,94,0.8) 18%, rgba(254,240,138,0.98) 48%, rgba(168,85,247,0.85) 75%, transparent 100%)',
+        coreAura:
+          'radial-gradient(circle at 50% 46%, rgba(244,63,94,0.55) 0%, rgba(250,204,21,0.34) 36%, rgba(126,34,206,0.28) 62%, transparent 80%)',
+        spriteGlow:
+          'drop-shadow(0 0 14px rgba(244,63,94,0.95)) drop-shadow(0 0 24px rgba(192,132,252,0.8))',
+        flashBg:
+          'radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(244,63,94,0.9) 38%, rgba(126,34,206,0.68) 70%, transparent 100%)',
+        sparkleColors: ['#f43f5e', '#fde047', '#c084fc', '#fb7185', '#ffffff'],
+        isPrismatic: true,
+      };
+    case 'UR':
+      return {
+        primary: '#fbbf24',
+        bright: '#fef08a',
+        deep: '#a855f7',
+        rgb: '232, 121, 249',
+        labelClass:
+          'bg-gradient-to-r from-amber-200 via-rose-300 to-sky-300 bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(244,63,94,0.9)]',
+        cardBorderStyle: {
+          boxShadow:
+            '0 0 28px rgba(244,63,94,0.55), 0 0 46px rgba(168,85,247,0.45), inset 0 1px 0 rgba(255,255,255,0.65)',
+        },
+        cardBg:
+          'linear-gradient(180deg, rgba(134,25,143,0.62) 0%, rgba(159,18,57,0.42) 38%, rgba(15,23,42,0.92) 82%, rgba(2,6,23,0.97) 100%)',
+        pillarBg:
+          'linear-gradient(180deg, transparent 0%, rgba(56,189,248,0.65) 14%, rgba(244,63,94,0.85) 38%, rgba(254,240,138,0.98) 52%, rgba(192,132,252,0.82) 74%, transparent 100%)',
+        coreAura:
+          'radial-gradient(circle at 50% 46%, rgba(254,240,138,0.52) 0%, rgba(244,63,94,0.34) 36%, rgba(168,85,247,0.22) 60%, transparent 78%)',
+        spriteGlow:
+          'drop-shadow(0 0 12px rgba(254,240,138,0.95)) drop-shadow(0 0 22px rgba(244,63,94,0.75))',
+        flashBg:
+          'radial-gradient(circle, rgba(255,255,255,1) 0%, rgba(254,240,138,0.9) 35%, rgba(232,121,249,0.65) 68%, transparent 100%)',
+        sparkleColors: ['#fef08a', '#fb7185', '#38bdf8', '#c084fc', '#4ade80', '#ffffff'],
+        isPrismatic: true,
+      };
+    case 'SSR':
+      return {
+        primary: '#fbbf24',
+        bright: '#fef08a',
+        deep: '#d97706',
+        rgb: '251, 191, 36',
+        labelClass:
+          'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.95)]',
+        cardBorderStyle: {
+          borderColor: 'rgba(251, 191, 36, 0.95)',
+          boxShadow:
+            '0 0 24px rgba(251,191,36,0.52), 0 0 42px rgba(245,158,11,0.34), inset 0 1px 0 rgba(254,249,195,0.55)',
+        },
+        cardBg:
+          'linear-gradient(180deg, rgba(180,83,9,0.54) 0%, rgba(120,53,15,0.36) 44%, rgba(15,23,42,0.92) 84%, rgba(2,6,23,0.97) 100%)',
+        pillarBg:
+          'linear-gradient(180deg, transparent 0%, rgba(251,191,36,0.55) 14%, rgba(254,249,195,0.96) 50%, rgba(245,158,11,0.62) 82%, transparent 100%)',
+        coreAura:
+          'radial-gradient(circle at 50% 46%, rgba(254,240,138,0.48) 0%, rgba(251,191,36,0.26) 44%, transparent 76%)',
+        spriteGlow:
+          'drop-shadow(0 0 12px rgba(251,191,36,0.92)) drop-shadow(0 0 20px rgba(245,158,11,0.6))',
+        flashBg:
+          'radial-gradient(circle, rgba(255,255,255,0.98) 0%, rgba(254,240,138,0.85) 42%, rgba(251,191,36,0.45) 75%, transparent 100%)',
+        sparkleColors: ['#fef9c3', '#fbbf24', '#f59e0b', '#ffffff'],
+        isPrismatic: false,
+      };
+    case 'SR':
+      return {
+        primary: '#a855f7',
+        bright: '#e9d5ff',
+        deep: '#7e22ce',
+        rgb: '168, 85, 247',
+        labelClass:
+          'text-purple-300 drop-shadow-[0_0_10px_rgba(168,85,247,0.95)]',
+        cardBorderStyle: {
+          borderColor: 'rgba(168, 85, 247, 0.88)',
+          boxShadow:
+            '0 0 18px rgba(168,85,247,0.42), inset 0 1px 0 rgba(233,213,255,0.4)',
+        },
+        cardBg:
+          'linear-gradient(180deg, rgba(107,33,168,0.48) 0%, rgba(59,7,100,0.34) 48%, rgba(15,23,42,0.92) 86%, rgba(2,6,23,0.96) 100%)',
+        pillarBg:
+          'linear-gradient(180deg, transparent 0%, rgba(168,85,247,0.48) 18%, rgba(233,213,255,0.85) 50%, rgba(147,51,234,0.48) 82%, transparent 100%)',
+        coreAura:
+          'radial-gradient(circle at 50% 46%, rgba(192,132,252,0.38) 0%, rgba(168,85,247,0.18) 46%, transparent 74%)',
+        spriteGlow: 'drop-shadow(0 0 10px rgba(192,132,252,0.8))',
+        flashBg:
+          'radial-gradient(circle, rgba(255,255,255,0.85) 0%, rgba(192,132,252,0.6) 50%, transparent 100%)',
+        sparkleColors: ['#e9d5ff', '#c084fc', '#a855f7'],
+        isPrismatic: false,
+      };
+    default:
+      return {
+        primary: '#38bdf8',
+        bright: '#bae6fd',
+        deep: '#0284c7',
+        rgb: '56, 189, 248',
+        labelClass:
+          'text-sky-300 drop-shadow-[0_0_9px_rgba(56,189,248,0.9)]',
+        cardBorderStyle: {
+          borderColor: 'rgba(56, 189, 248, 0.82)',
+          boxShadow:
+            '0 0 16px rgba(56,189,248,0.35), inset 0 1px 0 rgba(186,230,253,0.35)',
+        },
+        cardBg:
+          'linear-gradient(180deg, rgba(14,116,144,0.38) 0%, rgba(15,23,42,0.88) 54%, rgba(2,6,23,0.96) 100%)',
+        pillarBg:
+          'linear-gradient(180deg, transparent 0%, rgba(56,189,248,0.38) 20%, rgba(186,230,253,0.72) 50%, rgba(56,189,248,0.35) 80%, transparent 100%)',
+        coreAura:
+          'radial-gradient(circle at 50% 46%, rgba(56,189,248,0.3) 0%, rgba(14,165,233,0.12) 48%, transparent 74%)',
+        spriteGlow: 'drop-shadow(0 0 8px rgba(56,189,248,0.72))',
+        flashBg:
+          'radial-gradient(circle, rgba(224,242,254,0.75) 0%, rgba(56,189,248,0.45) 55%, transparent 100%)',
+        sparkleColors: ['#e0f2fe', '#38bdf8', '#7dd3fc'],
+        isPrismatic: false,
+      };
+  }
+}
 
-  return (
-    <svg
-      width="126"
-      height="196"
-      viewBox="0 0 126 196"
-      fill="none"
-      aria-hidden="true"
-      className={`pointer-events-none select-none ${
-        side === 'left' ? 'animate-gacha-wing-left' : 'animate-gacha-wing-right'
-      }`}
-      style={{
-        transform: side === 'right' ? 'scaleX(-1)' : undefined,
-        filter: isUR
-          ? 'drop-shadow(0 0 14px rgba(230, 199, 134, 0.8)) drop-shadow(0 0 22px rgba(168, 85, 247, 0.45))'
-          : `drop-shadow(0 0 10px ${mid}99)`,
-      }}
-    >
-      <defs>
-        <linearGradient id={gradId} x1="120" y1="90" x2="6" y2="20" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor={primary} />
-          <stop offset="52%" stopColor={mid} />
-          <stop offset="100%" stopColor={deep} stopOpacity="0.88" />
-        </linearGradient>
-      </defs>
-      <g transform={side === 'right' ? 'translate(126 0) scale(-1 1)' : undefined}>
-        {/* Primary sweeping upper wing feathers */}
-        <path
-          d="M122 92 C92 52 54 18 8 10 C32 34 52 58 76 76 C50 56 26 42 4 42 C30 62 56 80 82 92 C54 80 28 76 10 82 C36 96 62 104 90 108 C64 106 38 110 20 122 C48 124 76 122 102 120 C76 130 56 142 42 158 C72 150 96 138 122 120 Z"
-          fill={`url(#${gradId})`}
-          stroke="#FFF2CC"
-          strokeWidth="1.2"
-          strokeLinejoin="round"
-        />
-        {/* Inner glowing gold feather highlights */}
-        <path
-          d="M118 96 C94 68 68 46 34 32 M116 104 C88 86 60 74 28 68 M114 112 C88 106 64 104 38 106"
-          stroke="#FFFFFF"
-          strokeOpacity="0.65"
-          strokeWidth="1.3"
-          strokeLinecap="round"
-        />
-      </g>
-    </svg>
-  );
-};
+interface CanvasBurstSignal {
+  shatterAt: number;
+  triggered: boolean;
+}
 
-// Prismatic Lightning Cracks overlay for the 0.45s pure-black silhouette phase (Frames 19-22)
-const SilhouetteLightningCracks: React.FC<{ isUR: boolean; accentHex: string }> = ({
-  isUR,
-  accentHex,
-}) => (
-  <svg
-    viewBox="0 0 260 260"
-    fill="none"
-    aria-hidden="true"
-    className="pointer-events-none absolute inset-0 h-full w-full select-none"
-    style={{
-      filter: isUR
-        ? 'drop-shadow(0 0 8px #FDE047) drop-shadow(0 0 16px #C084FC)'
-        : `drop-shadow(0 0 8px ${accentHex})`,
-    }}
-  >
-    {/* Core shattering fracture lines radiating from chest */}
-    <path
-      d="M130 128 L102 88 L112 66 L82 28"
-      stroke={isUR ? '#FFF2CC' : accentHex}
-      strokeWidth="3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M130 128 L164 94 L156 72 L196 34"
-      stroke={isUR ? '#E879F9' : '#FFF2CC'}
-      strokeWidth="2.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M130 128 L76 136 L58 124 L20 144"
-      stroke={isUR ? '#38BDF8' : accentHex}
-      strokeWidth="2.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M130 128 L184 140 L204 128 L242 152"
-      stroke={isUR ? '#FB7185' : '#FFF2CC'}
-      strokeWidth="2.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M130 128 L108 176 L94 196 L74 234"
-      stroke={isUR ? '#A855F7' : accentHex}
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M130 128 L156 178 L176 194 L194 236"
-      stroke={isUR ? '#FDE047' : '#FFF2CC'}
-      strokeWidth="2.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    {/* Bright ignition core */}
-    <circle cx="130" cy="128" r="10" fill="#FFFFFF" fillOpacity="0.92" />
-    <circle cx="130" cy="128" r="22" fill={isUR ? '#E879F9' : accentHex} fillOpacity="0.34" />
-  </svg>
-);
-
-// 30-FPS Flipbook-Synced Background Canvas rendering Phases 1-5 (Frames 1-30)
-const SummonFlipbookCanvas: React.FC<{
-  phase: CutscenePhase;
-  rarity: RarityType;
-  elementColor: string;
-}> = ({ phase, rarity, elementColor }) => {
+// Continuous 60-FPS Cosmic Starfield + Stage 1 Energy Rings/Motes + Shatter Starburst/Confetti Canvas
+const CosmicGachaCanvas: React.FC<{
+  highestRarity: RarityType;
+  stage: SequenceStage;
+  burstSignalRef: React.MutableRefObject<CanvasBurstSignal>;
+}> = ({ highestRarity, stage, burstSignalRef }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const phaseRef = useRef<CutscenePhase>(phase);
-  phaseRef.current = phase;
+  const stageRef = useRef<SequenceStage>(stage);
+  stageRef.current = stage;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -181,28 +188,143 @@ const SummonFlipbookCanvas: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let rafId = 0;
-    const startMs = performance.now();
-    const isUR = rarity === 'UR';
-    const isSSR = rarity === 'SSR';
-    const primaryHex = isUR
-      ? '#C084FC'
-      : isSSR
-        ? '#F59E0B'
-        : rarity === 'SR'
-          ? '#34D399'
-          : '#60A5FA';
+    const spec = getRarityVisualSpec(highestRarity);
+    const isUR = highestRarity === 'UR';
 
-    // Deterministic shattering crystal shards
-    const shards = Array.from({ length: 24 }, (_, idx) => ({
-      angle: (idx / 24) * Math.PI * 2 + (idx % 3) * 0.14,
-      speed: 0.55 + (idx % 5) * 0.22,
-      size: 6 + (idx % 4) * 4,
-      spin: (idx % 2 === 0 ? 1 : -1) * (1.2 + (idx % 3) * 0.7),
-      hue: (idx * 34) % 360,
+    // Background deep cosmic stars
+    const stars = Array.from({ length: 135 }, (_, i) => ({
+      x: ((i * 73.137) % 100) / 100,
+      y: ((i * 41.913 + 17) % 100) / 100,
+      size: 0.7 + (i % 4) * 0.55,
+      twinkleSpeed: 1.4 + (i % 5) * 0.65,
+      phase: i * 0.85,
+      tint:
+        i % 9 === 0
+          ? '#fef08a'
+          : i % 7 === 0
+            ? '#bae6fd'
+            : i % 11 === 0
+              ? '#e9d5ff'
+              : '#ffffff',
     }));
 
+    // Inward-spiraling energy motes during Stage 1 Charge
+    const chargeMotes = Array.from({ length: 46 }, (_, i) => ({
+      angle: (i / 46) * Math.PI * 2 + (i % 3) * 0.12,
+      radiusNorm: 0.12 + ((i * 19) % 45) / 100,
+      speed: 0.55 + (i % 5) * 0.16,
+      size: 1.8 + (i % 3) * 1.1,
+      hueOffset: (i * 23) % 360,
+    }));
+
+    interface ShootingStar {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      length: number;
+      width: number;
+      color: string;
+      life: number;
+      maxLife: number;
+    }
+
+    interface ConfettiPiece {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      size: number;
+      rot: number;
+      vrot: number;
+      color: string;
+      shape: 'diamond' | 'ribbon' | 'star';
+      life: number;
+      maxLife: number;
+    }
+
+    const shootingStars: ShootingStar[] = [];
+    const confetti: ConfettiPiece[] = [];
+    let shockwaveStart = -1;
+
+    const confettiPalette = isUR
+      ? ['#fbbf24', '#f43f5e', '#38bdf8', '#c084fc', '#4ade80', '#fef08a', '#ffffff']
+      : highestRarity === 'SSR'
+        ? ['#fef08a', '#fbbf24', '#f59e0b', '#ffffff', '#fed7aa', '#38bdf8']
+        : highestRarity === 'SR'
+          ? ['#e9d5ff', '#c084fc', '#a855f7', '#f472b6', '#ffffff', '#38bdf8']
+          : ['#bae6fd', '#38bdf8', '#7dd3fc', '#ffffff', '#818cf8', '#fef08a'];
+
+    const spawnShatterExplosion = (cw: number, ch: number, dpr: number, nowSec: number) => {
+      const cx = cw / 2;
+      const cy = ch / 2;
+      const minDim = Math.min(cw, ch);
+      shockwaveStart = nowSec;
+
+      // 20 outward radial shooting stars
+      for (let i = 0; i < 20; i++) {
+        const ang = (i / 20) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+        const spd = minDim * (0.65 + Math.random() * 0.85);
+        shootingStars.push({
+          x: cx + Math.cos(ang) * (minDim * 0.03),
+          y: cy + Math.sin(ang) * (minDim * 0.03),
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          length: (32 + Math.random() * 58) * dpr,
+          width: (1.6 + Math.random() * 2.2) * dpr,
+          color: confettiPalette[i % confettiPalette.length],
+          life: 0,
+          maxLife: 0.75 + Math.random() * 0.65,
+        });
+      }
+
+      // 72 colorful confetti & crystal shards bursting outward
+      const shapes: ('diamond' | 'ribbon' | 'star')[] = ['diamond', 'ribbon', 'star'];
+      for (let i = 0; i < 72; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = minDim * (0.22 + Math.random() * 0.92);
+        confetti.push({
+          x: cx + (Math.random() - 0.5) * 24 * dpr,
+          y: cy + (Math.random() - 0.5) * 34 * dpr,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - minDim * 0.08,
+          size: (3.2 + Math.random() * 5.2) * dpr,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 11,
+          color: confettiPalette[i % confettiPalette.length],
+          shape: shapes[i % shapes.length],
+          life: 0,
+          maxLife: 1.6 + Math.random() * 2.2,
+        });
+      }
+    };
+
+    let rafId = 0;
+    const startMs = performance.now();
+    let prevMs = startMs;
+    let ambientTimer = 0;
+
+    const drawFourPointStar = (
+      c: CanvasRenderingContext2D,
+      x: number,
+      y: number,
+      r: number
+    ) => {
+      c.beginPath();
+      c.moveTo(x, y - r);
+      c.quadraticCurveTo(x, y, x + r, y);
+      c.quadraticCurveTo(x, y, x, y + r);
+      c.quadraticCurveTo(x, y, x - r, y);
+      c.quadraticCurveTo(x, y, x, y - r);
+      c.closePath();
+      c.fill();
+    };
+
     const draw = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevMs) / 1000));
+      prevMs = now;
+      const elapsed = (now - startMs) / 1000;
+
       const parent = canvas.parentElement;
       const w = parent ? parent.clientWidth : window.innerWidth;
       const h = parent ? parent.clientHeight : window.innerHeight;
@@ -214,212 +336,235 @@ const SummonFlipbookCanvas: React.FC<{
         canvas.height = ch;
       }
 
-      const elapsed = (now - startMs) / 1000;
-      const curPhase = phaseRef.current;
       const cx = cw / 2;
       const cy = ch / 2;
       const minDim = Math.min(cw, ch);
+      const curStage = stageRef.current;
 
+      // Trigger explosion once burst signal fires
+      if (burstSignalRef.current.shatterAt > 0 && !burstSignalRef.current.triggered) {
+        burstSignalRef.current.triggered = true;
+        spawnShatterExplosion(cw, ch, dpr, elapsed);
+      }
+
+      // 1. Deep Cosmic Void + Rarity-Tinted Nebula Backdrop
       ctx.clearRect(0, 0, cw, ch);
-
-      // Deep cosmic gradient base
-      const bgGrad = ctx.createRadialGradient(cx, cy, minDim * 0.04, cx, cy, minDim * 0.85);
+      const bgGrad = ctx.createRadialGradient(cx, cy, minDim * 0.04, cx, cy, Math.max(cw, ch) * 0.78);
       if (isUR) {
-        bgGrad.addColorStop(0, 'rgba(62, 22, 108, 0.65)');
-        bgGrad.addColorStop(0.45, 'rgba(20, 14, 42, 0.88)');
-        bgGrad.addColorStop(1, '#05070E');
-      } else if (isSSR) {
-        bgGrad.addColorStop(0, 'rgba(116, 72, 16, 0.58)');
-        bgGrad.addColorStop(0.5, 'rgba(22, 16, 30, 0.90)');
-        bgGrad.addColorStop(1, '#05070E');
+        const hue = (elapsed * 45) % 360;
+        bgGrad.addColorStop(0, `hsla(${hue}, 68%, 26%, 0.56)`);
+        bgGrad.addColorStop(0.38, `hsla(${(hue + 80) % 360}, 58%, 14%, 0.78)`);
+        bgGrad.addColorStop(0.75, '#070917');
+        bgGrad.addColorStop(1, '#02030a');
       } else {
-        bgGrad.addColorStop(0, `${primaryHex}33`);
-        bgGrad.addColorStop(0.55, 'rgba(12, 16, 32, 0.92)');
-        bgGrad.addColorStop(1, '#05070E');
+        bgGrad.addColorStop(0, `rgba(${spec.rgb}, ${curStage === 'charge' ? 0.34 : 0.22})`);
+        bgGrad.addColorStop(0.45, '#090d1f');
+        bgGrad.addColorStop(1, '#02030a');
       }
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, cw, ch);
 
-      // PHASE 1: CONVERGENCE & RITUAL (Frames 1-6)
-      if (curPhase === 'ritual' || curPhase === 'burst') {
-        const floorY = cy + minDim * 0.14;
-        const circleRx = minDim * (curPhase === 'burst' ? 0.36 : 0.28 + Math.min(0.08, elapsed * 0.16));
-        const circleRy = circleRx * 0.32;
-
-        ctx.save();
-        ctx.translate(cx, floorY);
-
-        // Perspective arcane summoning circle
-        ctx.strokeStyle = isUR ? '#E6C786' : primaryHex;
-        ctx.lineWidth = 2.4 * dpr;
-        ctx.shadowColor = isUR ? '#FFF2CC' : primaryHex;
-        ctx.shadowBlur = 16 * dpr;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, circleRx, circleRy, 0, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.strokeStyle = isUR ? 'rgba(192, 132, 252, 0.8)' : `${primaryHex}99`;
-        ctx.lineWidth = 1.6 * dpr;
-        ctx.beginPath();
-        ctx.ellipse(0, 0, circleRx * 0.78, circleRy * 0.78, 0, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Rotating hexagram inscribed in perspective
-        const rot = elapsed * 2.4;
-        for (let tri = 0; tri < 2; tri++) {
+      // 2. Twinkling Deep-Space Starfield
+      for (const st of stars) {
+        const alpha = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(elapsed * st.twinkleSpeed + st.phase));
+        const sx = st.x * cw;
+        const sy = st.y * ch;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = st.tint;
+        if (st.size > 1.7) {
+          drawFourPointStar(ctx, sx, sy, st.size * 2.1 * dpr);
+        } else {
           ctx.beginPath();
-          for (let v = 0; v < 3; v++) {
-            const ang = rot + (v * Math.PI * 2) / 3 + tri * Math.PI;
-            const px = Math.cos(ang) * circleRx * 0.78;
-            const py = Math.sin(ang) * circleRy * 0.78;
-            if (v === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
-          }
-          ctx.closePath();
-          ctx.strokeStyle = 'rgba(255, 242, 204, 0.65)';
-          ctx.stroke();
+          ctx.arc(sx, sy, st.size * dpr, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.restore();
-
-        // Rising golden-prismatic light pillar (Frames 5-8)
-        const pillarAlpha = curPhase === 'burst' ? 0.92 : Math.min(0.85, elapsed * 1.7);
-        const pillarW = minDim * (curPhase === 'burst' ? 0.26 : 0.08 + elapsed * 0.18);
-        const pillarGrad = ctx.createLinearGradient(cx - pillarW, 0, cx + pillarW, 0);
-        pillarGrad.addColorStop(0, 'rgba(255,255,255,0)');
-        pillarGrad.addColorStop(0.25, isUR ? `rgba(192,132,252,${pillarAlpha * 0.55})` : `${primaryHex}66`);
-        pillarGrad.addColorStop(0.5, `rgba(255,248,220,${pillarAlpha})`);
-        pillarGrad.addColorStop(0.75, isUR ? `rgba(244,114,182,${pillarAlpha * 0.55})` : `${primaryHex}66`);
-        pillarGrad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = pillarGrad;
-        ctx.fillRect(cx - pillarW, 0, pillarW * 2, floorY + circleRy * 0.4);
       }
+      ctx.globalAlpha = 1;
 
-      // PHASE 2: UR PRISMATIC BURST (Frames 7-12)
-      if (curPhase === 'burst') {
-        const pulse = (elapsed * 3.2) % 1;
-        // Multi-spectrum rainbow shockwaves
-        const ringCount = isUR ? 4 : 2;
-        for (let r = 0; r < ringCount; r++) {
-          const prog = (pulse + r / ringCount) % 1;
-          const radius = minDim * (0.08 + prog * 0.55);
+      // 3. Stage 1 Charge: Pulsing Energy Rings + Inward-Spiraling Motes
+      if (curStage === 'charge') {
+        const chargeProg = Math.min(1, elapsed / 0.96);
+
+        // Pulsing concentric energy rings
+        for (let r = 0; r < 3; r++) {
+          const cycle = (elapsed * 1.35 + r / 3) % 1;
+          const rad = minDim * (0.14 + cycle * 0.32) * (1 + chargeProg * 0.14);
           ctx.save();
           ctx.beginPath();
-          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-          ctx.lineWidth = (5 - prog * 3.5) * dpr;
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          ctx.lineWidth = (2.6 - cycle * 1.6) * dpr;
+          const ringAlpha = (1 - cycle) * (0.5 + chargeProg * 0.48);
           ctx.strokeStyle = isUR
-            ? `hsla(${(r * 75 + elapsed * 180) % 360}, 95%, 74%, ${1 - prog})`
-            : `${primaryHex}${Math.round((1 - prog) * 220)
-                .toString(16)
-                .padStart(2, '0')}`;
+            ? `hsla(${(elapsed * 220 + r * 110) % 360}, 95%, 72%, ${ringAlpha})`
+            : `rgba(${spec.rgb}, ${ringAlpha})`;
+          ctx.shadowColor = isUR ? '#f43f5e' : spec.primary;
+          ctx.shadowBlur = 16 * dpr;
           ctx.stroke();
           ctx.restore();
         }
 
-        // Solar flare starburst beams
+        // Rotating arcane rune ring around center card
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.rotate(elapsed * 0.9);
-        for (let b = 0; b < 12; b++) {
-          ctx.rotate((Math.PI * 2) / 12);
-          const beamLen = minDim * (0.35 + (b % 2) * 0.16);
-          const g = ctx.createLinearGradient(0, 0, beamLen, 0);
-          g.addColorStop(0, 'rgba(255, 250, 230, 0.85)');
-          g.addColorStop(0.5, isUR ? `hsla(${(b * 30) % 360}, 92%, 70%, 0.45)` : `${primaryHex}66`);
-          g.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.moveTo(0, -4 * dpr);
-          ctx.lineTo(beamLen, 0);
-          ctx.lineTo(0, 4 * dpr);
-          ctx.closePath();
-          ctx.fill();
-        }
+        ctx.rotate(elapsed * 1.6);
+        const runeR = minDim * (0.24 - chargeProg * 0.03);
+        ctx.strokeStyle = isUR
+          ? `hsla(${(elapsed * 180) % 360}, 92%, 76%, 0.65)`
+          : `rgba(${spec.rgb}, 0.58)`;
+        ctx.lineWidth = 1.4 * dpr;
+        ctx.setLineDash([6 * dpr, 8 * dpr]);
+        ctx.beginPath();
+        ctx.arc(0, 0, runeR, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
         ctx.restore();
-      }
 
-      // PHASE 3: ELEMENT & CLASS PRELUDE GLOW (Frames 13-18)
-      if (
-        curPhase === 'prelude_element' ||
-        curPhase === 'prelude_class' ||
-        curPhase === 'prelude_lock'
-      ) {
-        const auraColor = curPhase === 'prelude_class' ? '#E6C786' : elementColor;
-        const g = ctx.createRadialGradient(cx, cy, minDim * 0.03, cx, cy, minDim * 0.42);
-        g.addColorStop(0, `${auraColor}66`);
-        g.addColorStop(0.55, `${auraColor}1A`);
-        g.addColorStop(1, 'rgba(5,7,14,0)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, cw, ch);
-
-        // Tilted arcane orbital rings (Frames 13, 17, 18)
-        ctx.save();
-        ctx.translate(cx, cy);
-        for (let ring = 0; ring < 2; ring++) {
+        // Floating motes converging toward center card
+        for (const m of chargeMotes) {
+          const pull = (elapsed * m.speed) % 1;
+          const dist = minDim * (0.48 * (1 - pull) + 0.06);
+          const ang = m.angle + elapsed * 1.2 + pull * 1.4;
+          const mx = cx + Math.cos(ang) * dist;
+          const my = cy + Math.sin(ang) * dist * 0.85;
+          const a = Math.sin(pull * Math.PI) * 0.92;
           ctx.save();
-          ctx.rotate((ring === 0 ? 1 : -1) * 0.28 + Math.sin(elapsed * 2) * 0.06);
-          ctx.strokeStyle = ring === 0 ? 'rgba(255, 242, 204, 0.72)' : `${auraColor}AA`;
-          ctx.lineWidth = (ring === 0 ? 2.2 : 1.6) * dpr;
-          ctx.beginPath();
-          ctx.ellipse(0, 0, minDim * (0.28 + ring * 0.05), minDim * 0.11, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        }
-        ctx.restore();
-      }
-
-      // PHASE 4 & 5: SILHOUETTE SHATTER & FINAL WINGED REVEAL RAYS (Frames 19-30)
-      if (curPhase === 'silhouette' || curPhase === 'reveal') {
-        ctx.save();
-        ctx.translate(cx, cy);
-        const rayCount = isUR ? 16 : 10;
-        ctx.rotate(elapsed * (curPhase === 'reveal' ? 0.35 : 0.8));
-        for (let i = 0; i < rayCount; i++) {
-          ctx.rotate((Math.PI * 2) / rayCount);
-          const len = minDim * (curPhase === 'reveal' ? 0.65 : 0.45);
-          const grad = ctx.createLinearGradient(0, 0, len, 0);
-          if (isUR) {
-            grad.addColorStop(0, 'rgba(255, 242, 204, 0.28)');
-            grad.addColorStop(0.45, `hsla(${(i * 28 + elapsed * 40) % 360}, 88%, 68%, 0.18)`);
-            grad.addColorStop(1, 'rgba(0,0,0,0)');
-          } else {
-            grad.addColorStop(0, `${primaryHex}3A`);
-            grad.addColorStop(1, 'rgba(0,0,0,0)');
-          }
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.moveTo(0, -10 * dpr);
-          ctx.lineTo(len, -24 * dpr);
-          ctx.lineTo(len, 24 * dpr);
-          ctx.lineTo(0, 10 * dpr);
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
-      // Floating Prismatic Crystal Shards across Burst / Silhouette / Reveal
-      if (curPhase !== 'ritual') {
-        for (const s of shards) {
-          const dist =
-            minDim * (0.18 + ((elapsed * s.speed * 0.35) % 0.45));
-          const sx = cx + Math.cos(s.angle + elapsed * 0.25) * dist;
-          const sy = cy + Math.sin(s.angle + elapsed * 0.25) * dist * 0.72;
-          ctx.save();
-          ctx.translate(sx, sy);
-          ctx.rotate(elapsed * s.spin);
+          ctx.globalAlpha = a;
           ctx.fillStyle = isUR
-            ? `hsla(${(s.hue + elapsed * 60) % 360}, 92%, 74%, 0.72)`
-            : `${primaryHex}AA`;
-          ctx.beginPath();
-          const sz = s.size * dpr;
-          ctx.moveTo(0, -sz);
-          ctx.lineTo(sz * 0.55, 0);
-          ctx.lineTo(0, sz);
-          ctx.lineTo(-sz * 0.55, 0);
-          ctx.closePath();
-          ctx.fill();
+            ? `hsl(${(m.hueOffset + elapsed * 180) % 360}, 95%, 74%)`
+            : spec.bright;
+          ctx.shadowColor = isUR ? '#c084fc' : spec.primary;
+          ctx.shadowBlur = 10 * dpr;
+          drawFourPointStar(ctx, mx, my, m.size * 1.5 * dpr);
           ctx.restore();
         }
+      }
+
+      // 4. Shatter Shockwave Rings
+      if (shockwaveStart >= 0) {
+        const swAge = elapsed - shockwaveStart;
+        if (swAge < 0.95) {
+          const ringCount = isUR ? 3 : highestRarity === 'SSR' ? 2 : 1;
+          for (let r = 0; r < ringCount; r++) {
+            const p = Math.min(1, Math.max(0, (swAge - r * 0.08) / 0.72));
+            if (p <= 0 || p >= 1) continue;
+            const rad = minDim * (0.06 + Math.pow(p, 0.72) * 0.78);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+            ctx.lineWidth = (6.5 * (1 - p) + 1) * dpr;
+            ctx.strokeStyle = isUR
+              ? `hsla(${(r * 105 + elapsed * 240) % 360}, 96%, 72%, ${1 - p})`
+              : `rgba(${spec.rgb}, ${1 - p})`;
+            ctx.shadowColor = isUR ? '#fef08a' : spec.primary;
+            ctx.shadowBlur = 18 * dpr;
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+
+      // 5. Ambient Shooting Stars in Stage 2 & Stage 3
+      if (curStage === 'flipping' || curStage === 'results') {
+        ambientTimer += dt;
+        if (ambientTimer > 0.95) {
+          ambientTimer = 0;
+          const fromLeft = Math.random() > 0.5;
+          const startX = fromLeft ? -20 : cw + 20;
+          const startY = Math.random() * ch * 0.45;
+          const dirX = fromLeft ? 1 : -1;
+          shootingStars.push({
+            x: startX,
+            y: startY,
+            vx: dirX * (cw * (0.45 + Math.random() * 0.35)),
+            vy: ch * (0.12 + Math.random() * 0.16),
+            length: (42 + Math.random() * 44) * dpr,
+            width: 1.6 * dpr,
+            color: confettiPalette[Math.floor(Math.random() * confettiPalette.length)],
+            life: 0,
+            maxLife: 1.1,
+          });
+        }
+      }
+
+      // 6. Update & Draw Shooting Stars
+      for (let i = shootingStars.length - 1; i >= 0; i--) {
+        const s = shootingStars[i];
+        s.life += dt;
+        if (s.life >= s.maxLife) {
+          shootingStars.splice(i, 1);
+          continue;
+        }
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        const speed = Math.hypot(s.vx, s.vy) || 1;
+        const nx = s.vx / speed;
+        const ny = s.vy / speed;
+        const alpha = 1 - s.life / s.maxLife;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        const grad = ctx.createLinearGradient(
+          s.x,
+          s.y,
+          s.x - nx * s.length,
+          s.y - ny * s.length
+        );
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, s.color);
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = s.width;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(s.x - nx * s.length, s.y - ny * s.length);
+        ctx.stroke();
+
+        // Luminous head star
+        ctx.fillStyle = '#ffffff';
+        drawFourPointStar(ctx, s.x, s.y, s.width * 2.1);
+        ctx.restore();
+      }
+
+      // 7. Update & Draw Confetti & Crystal Shards
+      for (let i = confetti.length - 1; i >= 0; i--) {
+        const p = confetti[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          confetti.splice(i, 1);
+          continue;
+        }
+        const drag = Math.pow(0.28, dt);
+        p.vx *= drag;
+        p.vy = p.vy * drag + 42 * dpr * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.rot += p.vrot * dt;
+
+        const t = p.life / p.maxLife;
+        const alpha = t < 0.7 ? 0.95 : (1 - t) / 0.3;
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, alpha);
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+
+        if (p.shape === 'diamond') {
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size);
+          ctx.lineTo(p.size * 0.62, 0);
+          ctx.lineTo(0, p.size);
+          ctx.lineTo(-p.size * 0.62, 0);
+          ctx.closePath();
+          ctx.fill();
+        } else if (p.shape === 'ribbon') {
+          const flutter = Math.cos(p.life * 10 + i);
+          ctx.fillRect(-p.size * 0.7, -p.size * 0.3 * flutter, p.size * 1.4, Math.max(1.5, p.size * 0.55));
+        } else {
+          drawFourPointStar(ctx, 0, 0, p.size * 1.15);
+        }
+        ctx.restore();
       }
 
       rafId = requestAnimationFrame(draw);
@@ -427,7 +572,7 @@ const SummonFlipbookCanvas: React.FC<{
 
     rafId = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(rafId);
-  }, [rarity, elementColor]);
+  }, [highestRarity, burstSignalRef]);
 
   return (
     <canvas
@@ -438,373 +583,586 @@ const SummonFlipbookCanvas: React.FC<{
   );
 };
 
-export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete }) => {
-  // Determine highest rarity pulled to drive the cutscene tier
-  const headline = pulls.reduce(
-    (best, item) =>
-      RARITY_ORDER[item.rarity] > RARITY_ORDER[best.rarity] ? item : best,
-    pulls[0]
-  );
-  const rarity: RarityType = headline?.rarity ?? 'R';
-  const heroDef = HEROES[headline?.heroId ?? ''] ?? HEROES.FireDragonFighter;
-  const elem = ELEMENT_INFO[heroDef.element];
-  const rInfo = RARITY_INFO[rarity];
-  const roleKind = resolveHeroRoleKind(heroDef);
-  const roleInfo = HERO_ROLE_INFO[roleKind];
+// Ornate Central Mystic Tarot / Summon Card (Stage 1)
+const MysticTarotCard: React.FC<{
+  rarity: RarityType;
+  shattering: boolean;
+}> = ({ rarity, shattering }) => {
+  const spec = getRarityVisualSpec(rarity);
   const isUR = rarity === 'UR';
-
-  const [phase, setPhase] = useState<CutscenePhase>('ritual');
-
-  useEffect(() => {
-    soundFX.playSummonCutscene(rarity);
-
-    const timers: number[] = [];
-    const schedule = (ms: number, fn: () => void) => {
-      timers.push(window.setTimeout(fn, ms));
-    };
-
-    if (isUR) {
-      // Full 30-Frame UR Cinematic Reveal Sequence:
-      // 0ms    -> Phase 1: Convergence & Ritual (Frames 1-6)
-      // 480ms  -> Phase 2: UR Prismatic Burst + Floating Crystal (Frames 7-12)
-      // 1000ms -> Phase 3A: Element Crest Prelude (0.45s | Frames 14-15)
-      // 1450ms -> Phase 3B: Class/Role Diamond Badge Prelude (0.45s | Frame 16)
-      // 1900ms -> Phase 3C: Both Emblems Locked in Glowing Arcane Ring (0.35s | Frames 17-18)
-      // 2250ms -> Phase 4: Pure-Black Col 0 Silhouette + Prismatic Lightning Cracks (0.45s | Frames 19-22)
-      // 2700ms -> Phase 5: Full-Color Col 0 Reveal at 2.3x Scale inside Winged Gold Card Frame (Frames 23-30)
-      // 4600ms -> Complete
-      schedule(480, () => setPhase('burst'));
-      schedule(1000, () => {
-        soundFX.playUiClick();
-        setPhase('prelude_element');
-      });
-      schedule(1450, () => {
-        soundFX.playUiClick();
-        setPhase('prelude_class');
-      });
-      schedule(1900, () => {
-        soundFX.playConfirmChime();
-        setPhase('prelude_lock');
-      });
-      schedule(2250, () => setPhase('silhouette'));
-      schedule(2700, () => {
-        soundFX.playVictoryFanfare();
-        setPhase('reveal');
-      });
-      schedule(4700, () => onComplete());
-    } else if (rarity === 'SSR') {
-      // SSR Sequence (Skips UR-only Element & Class Prelude, keeps Silhouette -> 2.3x Winged Reveal)
-      schedule(420, () => setPhase('burst'));
-      schedule(880, () => setPhase('silhouette'));
-      schedule(1330, () => {
-        soundFX.playConfirmChime();
-        setPhase('reveal');
-      });
-      schedule(2950, () => onComplete());
-    } else {
-      // SR / R Fast Sequence (Ritual -> Burst -> 0.45s Silhouette -> Col 0 Full-Color Reveal)
-      schedule(360, () => setPhase('burst'));
-      schedule(740, () => setPhase('silhouette'));
-      schedule(1190, () => {
-        soundFX.playConfirmChime();
-        setPhase('reveal');
-      });
-      schedule(2450, () => onComplete());
-    }
-
-    return () => {
-      for (const id of timers) {
-        window.clearTimeout(id);
-      }
-    };
-  }, [rarity, isUR, onComplete]);
 
   return (
     <div
-      onClick={() => {
-        if (phase === 'reveal') {
-          onComplete();
+      className={`relative flex items-center justify-center ${
+        shattering ? 'gacha-tarot-shatter' : 'gacha-tarot-charge'
+      }`}
+    >
+      {/* Intense Radial Aura Behind Tarot Card */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -inset-12 rounded-full blur-3xl"
+        style={{
+          background: isUR
+            ? 'conic-gradient(from 0deg, rgba(244,63,94,0.7), rgba(251,191,36,0.75), rgba(74,222,128,0.65), rgba(56,189,248,0.72), rgba(168,85,247,0.75), rgba(244,63,94,0.7))'
+            : `radial-gradient(circle, rgba(${spec.rgb}, 0.78) 0%, rgba(${spec.rgb}, 0.28) 48%, transparent 74%)`,
+        }}
+      />
+
+      {/* Outer Card Frame */}
+      <div
+        className={`relative h-[220px] w-[144px] rounded-2xl p-[2.5px] sm:h-[268px] sm:w-[176px] ${
+          isUR ? 'gacha-prismatic-border' : ''
+        }`}
+        style={
+          isUR
+            ? {
+                boxShadow:
+                  '0 0 36px rgba(251,191,36,0.65), 0 0 64px rgba(168,85,247,0.55)',
+              }
+            : {
+                background: `linear-gradient(145deg, ${spec.bright}, ${spec.primary}, ${spec.deep})`,
+                boxShadow: `0 0 34px rgba(${spec.rgb}, 0.78), 0 0 64px rgba(${spec.rgb}, 0.42)`,
+              }
         }
-      }}
-      className={`fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#05070E] select-none ${
-        (rarity === 'SSR' || rarity === 'UR') && (phase === 'burst' || phase === 'silhouette')
+      >
+        <div
+          className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[14px]"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 50%, #1c2242 0%, #0d1226 58%, #070a16 100%)',
+          }}
+        >
+          {/* Ornate Celestial Tarot Filigree SVG */}
+          <svg
+            viewBox="0 0 180 272"
+            fill="none"
+            className="h-full w-full p-2"
+            aria-hidden="true"
+          >
+            {/* Outer & Inner Filigree Borders */}
+            <rect
+              x="6"
+              y="6"
+              width="168"
+              height="260"
+              rx="10"
+              stroke={spec.bright}
+              strokeOpacity="0.82"
+              strokeWidth="1.4"
+            />
+            <rect
+              x="13"
+              y="13"
+              width="154"
+              height="246"
+              rx="7"
+              stroke={spec.primary}
+              strokeOpacity="0.55"
+              strokeWidth="1"
+              strokeDasharray="4 3"
+            />
+
+            {/* Four Corner Diamonds */}
+            {[
+              [22, 22],
+              [158, 22],
+              [22, 250],
+              [158, 250],
+            ].map(([cx, cy], idx) => (
+              <polygon
+                key={idx}
+                points={`${cx},${cy - 5} ${cx + 5},${cy} ${cx},${cy + 5} ${cx - 5},${cy}`}
+                fill={spec.bright}
+                fillOpacity="0.85"
+              />
+            ))}
+
+            {/* Top & Bottom Celestial Crescents */}
+            <path
+              d="M78 38 A14 14 0 1 0 102 38 A10 10 0 1 1 78 38 Z"
+              fill={spec.bright}
+              fillOpacity="0.9"
+            />
+            <path
+              d="M78 234 A14 14 0 1 1 102 234 A10 10 0 1 0 78 234 Z"
+              fill={spec.bright}
+              fillOpacity="0.9"
+            />
+
+            {/* Vertical Axis Line */}
+            <line
+              x1="90"
+              y1="54"
+              x2="90"
+              y2="218"
+              stroke={spec.primary}
+              strokeOpacity="0.45"
+              strokeWidth="1.2"
+            />
+            <line
+              x1="34"
+              y1="136"
+              x2="146"
+              y2="136"
+              stroke={spec.primary}
+              strokeOpacity="0.45"
+              strokeWidth="1.2"
+            />
+
+            {/* Concentric Mystic Circles */}
+            <circle
+              cx="90"
+              cy="136"
+              r="52"
+              stroke={spec.bright}
+              strokeOpacity="0.72"
+              strokeWidth="1.4"
+            />
+            <circle
+              cx="90"
+              cy="136"
+              r="38"
+              stroke={spec.primary}
+              strokeOpacity="0.85"
+              strokeWidth="1.2"
+              strokeDasharray="5 4"
+            />
+
+            {/* 8-Point Celestial Starburst */}
+            <polygon
+              points="90,74 100,124 144,136 100,148 90,198 80,148 36,136 80,124"
+              fill={spec.primary}
+              fillOpacity="0.32"
+              stroke={spec.bright}
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+            <polygon
+              points="90,94 97,129 130,136 97,143 90,178 83,143 50,136 83,129"
+              fill="#ffffff"
+              fillOpacity="0.82"
+            />
+            <circle cx="90" cy="136" r="10" fill="#ffffff" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete }) => {
+  const isSingle = pulls.length === 1;
+
+  // Highest rarity in batch controls Stage 1 charge glow, energy rings, horizontal flare & burst
+  const highestRarity: RarityType = useMemo(() => {
+    if (!pulls.length) return 'R';
+    return pulls.reduce<RarityType>(
+      (best, item) => (RARITY_ORDER[item.rarity] > RARITY_ORDER[best] ? item.rarity : best),
+      pulls[0].rarity
+    );
+  }, [pulls]);
+
+  const highestSpec = useMemo(() => getRarityVisualSpec(highestRarity), [highestRarity]);
+
+  const [stage, setStage] = useState<SequenceStage>('charge');
+  const [showFlare, setShowFlare] = useState(false);
+  const [flippedCount, setFlippedCount] = useState(0);
+
+  const timersRef = useRef<number[]>([]);
+  const skippedRef = useRef(false);
+  const burstSignalRef = useRef<CanvasBurstSignal>({ shatterAt: 0, triggered: false });
+
+  const clearAllTimers = useCallback(() => {
+    for (const id of timersRef.current) {
+      window.clearTimeout(id);
+    }
+    timersRef.current = [];
+  }, []);
+
+  // Fast-forward/Skip straight to Stage 3 (All cards revealed + Results header + CONFIRM)
+  const fastForwardToResults = useCallback(() => {
+    if (skippedRef.current || stage === 'results') return;
+    skippedRef.current = true;
+    clearAllTimers();
+
+    if (!burstSignalRef.current.triggered) {
+      burstSignalRef.current.shatterAt = performance.now();
+    }
+    setShowFlare(false);
+    setStage('results');
+    setFlippedCount(pulls.length);
+
+    if (highestRarity === 'UR') {
+      soundFX.playVictoryFanfare();
+    } else if (highestRarity === 'SSR') {
+      soundFX.playConfirmChime();
+    } else {
+      soundFX.playCardFlipReveal(highestRarity, pulls.length - 1);
+    }
+  }, [stage, clearAllTimers, pulls.length, highestRarity]);
+
+  // Orchestrate exact 3-stage cinematic timeline:
+  // Stage 1 (0.0s – 1.2s): Central Mystic Card Charge -> Horizontal Flare -> Shatter Burst
+  // Stage 2 (1.2s – 3.5s): 10 Vertical Card Strips Sequential 3D Flip (120ms stagger L->R)
+  // Stage 3 (3.5s+): Fade in "10x Summon Results" / "Summon Result" + sparkling stars + CONFIRM
+  useEffect(() => {
+    skippedRef.current = false;
+    burstSignalRef.current = { shatterAt: 0, triggered: false };
+    setStage('charge');
+    setShowFlare(false);
+    setFlippedCount(0);
+
+    soundFX.playSummonCutscene(highestRarity);
+
+    const schedule = (ms: number, fn: () => void) => {
+      const id = window.setTimeout(fn, ms);
+      timersRef.current.push(id);
+    };
+
+    // Horizontal blinding flare builds right before shatter
+    schedule(760, () => {
+      setShowFlare(true);
+    });
+
+    // Shatter & cosmic starburst explosion
+    schedule(960, () => {
+      setStage('shatter');
+      burstSignalRef.current.shatterAt = performance.now();
+      soundFX.playSummonShatter(highestRarity);
+    });
+
+    // Stage 2: Show face-down vertical card strips at 1.20s
+    schedule(1200, () => {
+      setShowFlare(false);
+      setStage('flipping');
+    });
+
+    // Flip each card sequentially left-to-right (120ms stagger)
+    const firstFlipMs = 1380;
+    const staggerMs = 120;
+    pulls.forEach((pull, idx) => {
+      schedule(firstFlipMs + idx * staggerMs, () => {
+        setFlippedCount((prev) => Math.max(prev, idx + 1));
+        soundFX.playCardFlipReveal(pull.rarity, idx);
+      });
+    });
+
+    // Stage 3: Results header & CONFIRM button fade-in (~3.5s for 10x, ~2.1s for 1x)
+    const stage3Delay = isSingle ? 2100 : Math.max(3450, firstFlipMs + pulls.length * staggerMs + 720);
+    schedule(stage3Delay, () => {
+      setStage('results');
+      if (highestRarity === 'UR') {
+        soundFX.playVictoryFanfare();
+      } else if (highestRarity === 'SSR') {
+        soundFX.playConfirmChime();
+      }
+    });
+
+    return () => {
+      clearAllTimers();
+    };
+  }, [pulls, isSingle, highestRarity, clearAllTimers]);
+
+  const handleBackdropTap = () => {
+    if (stage !== 'results') {
+      fastForwardToResults();
+    }
+  };
+
+  return (
+    <div
+      onClick={handleBackdropTap}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isSingle ? 'Summon Result' : '10x Summon Results'}
+      className={`fixed inset-0 z-[70] flex h-dvh w-screen flex-col justify-between overflow-hidden bg-[#03050d] select-none ${
+        stage === 'shatter' && (highestRarity === 'SSR' || highestRarity === 'UR')
           ? 'animate-screen-shake'
           : ''
       }`}
     >
-      {/* 30-FPS Flipbook VFX Canvas Layer */}
-      <SummonFlipbookCanvas phase={phase} rarity={rarity} elementColor={elem.colorHex} />
+      {/* Continuous 60-FPS Dark Cosmic Starfield + Energy Rings + Shatter Starburst/Confetti */}
+      <CosmicGachaCanvas
+        highestRarity={highestRarity}
+        stage={stage}
+        burstSignalRef={burstSignalRef}
+      />
 
-      {/* Blinding White-Gold Flash on Reveal Transition */}
-      {phase === 'reveal' && (
-        <div className="animate-gacha-flash pointer-events-none absolute inset-0 z-40 bg-gradient-to-b from-[#FFF2CC] via-white to-[#E6C786]" />
+      {/* Stage 1 Blinding Horizontal Anamorphic Light Flare */}
+      {showFlare && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center"
+        >
+          <div
+            className="gacha-horizontal-flare h-24 w-full sm:h-32"
+            style={{
+              background:
+                highestRarity === 'UR'
+                  ? 'linear-gradient(90deg, transparent 0%, rgba(56,189,248,0.85) 18%, rgba(192,132,252,0.95) 36%, rgba(255,255,255,1) 50%, rgba(251,191,36,0.95) 64%, rgba(244,63,94,0.85) 82%, transparent 100%)'
+                  : `linear-gradient(90deg, transparent 0%, rgba(${highestSpec.rgb}, 0.55) 20%, ${highestSpec.bright} 44%, #ffffff 50%, ${highestSpec.bright} 56%, rgba(${highestSpec.rgb}, 0.55) 80%, transparent 100%)`,
+              filter: 'blur(6px)',
+            }}
+          />
+          <div
+            className="gacha-horizontal-flare absolute h-2.5 w-full bg-white"
+            style={{
+              boxShadow:
+                highestRarity === 'UR'
+                  ? '0 0 40px 14px rgba(254,240,138,0.95), 0 0 80px 24px rgba(232,121,249,0.85)'
+                  : `0 0 38px 12px ${highestSpec.primary}`,
+            }}
+          />
+        </div>
       )}
 
-      {/* Top-Right Chamfered Skip Button */}
-      <div
-        className="absolute top-5 right-5 z-50"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ChamferButton variant="cancel" innerClassName="px-4 py-2 text-xs" onClick={onComplete}>
-          <SkipForward className="h-4 w-4 text-[#E6C786]" />
-          <span>ข้าม (Skip)</span>
-        </ChamferButton>
+      {/* Brief Shatter Core Screen Flash */}
+      {stage === 'shatter' && (
+        <div
+          aria-hidden="true"
+          className="animate-gacha-flash pointer-events-none absolute inset-0 z-30"
+          style={{
+            background:
+              highestRarity === 'UR'
+                ? 'radial-gradient(circle, #ffffff 0%, rgba(254,240,138,0.92) 32%, rgba(232,121,249,0.65) 70%, transparent 100%)'
+                : `radial-gradient(circle, #ffffff 0%, ${highestSpec.bright}cc 38%, rgba(${highestSpec.rgb}, 0.45) 72%, transparent 100%)`,
+          }}
+        />
+      )}
+
+      {/* ==================== TOP HEADER SLOT (STAGE 3 RESULT TITLE) ==================== */}
+      <div className="relative z-20 flex h-12 shrink-0 items-center justify-center px-4 pt-2 sm:h-16 sm:pt-3">
+        {stage === 'results' && (
+          <div className="gacha-stage3-in flex items-center justify-center gap-2.5 sm:gap-3.5">
+            <StarFlare size={22} dramatic />
+            <h2
+              className="gui-float-text font-display text-lg font-extrabold tracking-wider text-white sm:text-2xl md:text-3xl"
+              style={{
+                textShadow:
+                  highestRarity === 'UR'
+                    ? '0 2px 0 rgba(0,0,0,0.95), 0 0 18px rgba(244,63,94,0.85), 0 0 32px rgba(251,191,36,0.75)'
+                    : `0 2px 0 rgba(0,0,0,0.95), 0 0 18px rgba(${highestSpec.rgb}, 0.85)`,
+              }}
+            >
+              {isSingle ? 'Summon Result' : '10x Summon Results'}
+            </h2>
+            <StarFlare size={22} dramatic delayMs={260} />
+          </div>
+        )}
       </div>
 
-      {/* ==================== CENTER CINEMATIC STAGE ==================== */}
-      <div className="relative z-20 flex w-full max-w-2xl flex-col items-center px-6 text-center">
-        {/* PHASE 1 & 2: RITUAL & PRISMATIC CRYSTAL BURST (Frames 1-12) */}
-        {(phase === 'ritual' || phase === 'burst') && (
-          <div className="flex flex-col items-center">
-            {phase === 'burst' ? (
-              <div className="animate-gacha-emblem relative flex h-40 w-40 items-center justify-center">
-                {/* Floating Prismatic Diamond Crystal (Frame 12) */}
-                <svg
-                  width="116"
-                  height="148"
-                  viewBox="0 0 116 148"
-                  fill="none"
-                  style={{
-                    filter: isUR
-                      ? 'drop-shadow(0 0 22px rgba(232,121,249,0.95)) drop-shadow(0 0 38px rgba(255,242,204,0.85))'
-                      : `drop-shadow(0 0 22px ${rInfo.colorHex})`,
-                  }}
-                >
-                  <defs>
-                    <linearGradient id="prismCrystal" x1="16" y1="8" x2="100" y2="140" gradientUnits="userSpaceOnUse">
-                      <stop offset="0%" stopColor="#FFFFFF" />
-                      <stop offset="28%" stopColor={isUR ? '#38BDF8' : rInfo.colorHex} />
-                      <stop offset="62%" stopColor={isUR ? '#E879F9' : '#FFF2CC'} />
-                      <stop offset="100%" stopColor={isUR ? '#FDE047' : rInfo.colorHex} />
-                    </linearGradient>
-                  </defs>
-                  <polygon
-                    points="58,4 104,54 58,144 12,54"
-                    fill="url(#prismCrystal)"
-                    stroke="#FFFFFF"
-                    strokeWidth="2.5"
-                  />
-                  <polygon points="58,4 82,54 58,144" fill="#FFFFFF" fillOpacity="0.28" />
-                  <polygon points="58,4 58,144 34,54" fill="#0B0E17" fillOpacity="0.16" />
-                </svg>
-                <StarFlare size={36} dramatic className="absolute -top-3 right-2" />
-              </div>
-            ) : (
-              <div className="flex h-36 w-36 items-center justify-center">
-                <StarFlare size={64} dramatic />
-              </div>
-            )}
-
-            <p className={`mt-4 font-display text-2xl font-bold tracking-wider ${rInfo.textClass} drop-shadow`}>
-              {isUR
-                ? phase === 'burst'
-                  ? 'ผลึกปริซึมระดับ UR แตกกระจาย!!'
-                  : 'วงเวทอัญเชิญจันทราทมิฬตื่นขึ้น...'
-                : rarity === 'SSR'
-                  ? 'ลำแสงสีทองระดับ SSR พุ่งทะยาน!'
-                  : rarity === 'SR'
-                    ? 'ปลุกพลังอัญเชิญระดับ SR...'
-                    : 'กำลังอัญเชิญฮีโร่...'}
-            </p>
-          </div>
+      {/* ==================== CENTER STAGE: STAGE 1 TAROT CARD OR STAGE 2–3 CARD STRIPS ==================== */}
+      <div className="relative z-20 flex min-h-0 flex-1 items-center justify-center px-2 py-1 sm:px-6 sm:py-2">
+        {/* STAGE 1: Central Mystic Tarot Card Charge & Burst */}
+        {(stage === 'charge' || stage === 'shatter') && (
+          <MysticTarotCard rarity={highestRarity} shattering={stage === 'shatter'} />
         )}
 
-        {/* PHASE 3A (UR+ ONLY, 0.45s): ELEMENT CREST PRELUDE (Frames 14-15) */}
-        {phase === 'prelude_element' && (
-          <div key="prelude_element" className="animate-gacha-emblem flex flex-col items-center">
-            <div className="relative flex h-44 w-44 items-center justify-center">
-              <div
-                className="absolute inset-0 rounded-full blur-2xl"
-                style={{ backgroundColor: `${elem.colorHex}66` }}
-              />
-              <div
-                className="cosmic-ring-cw absolute inset-2 rounded-full border-2 border-dashed"
-                style={{ borderColor: `${elem.colorHex}BB` }}
-              />
-              <GlowingElementOrb element={heroDef.element} size={116} />
-              <StarFlare size={28} dramatic className="absolute -top-2 -right-2" />
-            </div>
-            <div className="mt-5 font-mono text-xs font-black tracking-[0.28em] text-[#E6C786] uppercase">
-              {ELEMENT_EN[heroDef.element]} ELEMENT
-            </div>
-            <div
-              className="mt-1 font-display text-3xl font-bold tracking-wide drop-shadow"
-              style={{ color: elem.colorHex }}
-            >
-              ธาตุ{elem.nameThai}
-            </div>
-          </div>
-        )}
+        {/* STAGE 2 & STAGE 3: 10 Vertical Card Strips (or 1 Large Centered Card) */}
+        {(stage === 'flipping' || stage === 'results') && (
+          <div
+            className={
+              isSingle
+                ? 'flex h-[min(62dvh,360px)] w-[min(46vw,210px)] items-stretch justify-center'
+                : 'grid h-[min(60dvh,350px)] w-full max-w-6xl grid-cols-10 gap-1 sm:gap-1.5 md:gap-2'
+            }
+          >
+            {pulls.map((item, idx) => {
+              const isFlipped = idx < flippedCount;
+              const def = HEROES[item.heroId];
+              const elKey: ElementType = item.element ?? def?.element ?? 'Light';
+              const elInfo = ELEMENT_INFO[elKey];
+              const spec = getRarityVisualSpec(item.rarity);
+              const shardsTag = `+${item.shardsGained > 0 ? item.shardsGained : 10} เศษ`;
+              const isHighRarity = item.rarity === 'SSR' || item.rarity === 'UR';
 
-        {/* PHASE 3B (UR+ ONLY, 0.45s): CLASS / ROLE DIAMOND BADGE PRELUDE (Frame 16) */}
-        {phase === 'prelude_class' && (
-          <div key="prelude_class" className="animate-gacha-emblem flex flex-col items-center">
-            <div className="relative flex h-44 w-44 items-center justify-center">
-              <div className="absolute inset-0 rounded-full bg-[#E6C786]/35 blur-2xl" />
-              <div className="cosmic-ring-ccw absolute inset-2 rounded-full border-2 border-[#E6C786]/75" />
-              <RoleDiamondBadge role={roleKind} size={120} />
-              <StarFlare size={28} dramatic className="absolute -top-2 -left-2" />
-            </div>
-            <div className="mt-5 font-mono text-xs font-black tracking-[0.28em] text-[#E6C786] uppercase">
-              CLASS: {roleInfo.en}
-            </div>
-            <div className="mt-1 font-display text-3xl font-bold tracking-wide text-[#FFF2CC] drop-shadow">
-              {roleInfo.thai}
-            </div>
-          </div>
-        )}
-
-        {/* PHASE 3C (UR+ ONLY, 0.35s): BOTH EMBLEMS LOCKED IN ARCANE RING (Frames 17-18) */}
-        {phase === 'prelude_lock' && (
-          <div key="prelude_lock" className="animate-gacha-emblem flex flex-col items-center">
-            <div className="relative flex h-48 w-80 items-center justify-center">
-              {/* Glowing Arcane Ring Lock */}
-              <div className="absolute inset-x-4 top-1/2 h-24 -translate-y-1/2 rounded-full border-2 border-[#FFF2CC]/85 shadow-[0_0_28px_rgba(230,199,134,0.8)]" />
-              <div
-                className="absolute inset-x-8 top-1/2 h-16 -translate-y-1/2 rounded-full border border-[#E6C786]/75"
-                style={{ transform: 'translateY(-50%) rotate(-12deg)' }}
-              />
-              <StarFlare size={54} dramatic className="absolute z-10" />
-              <div className="relative z-20 flex items-center gap-6">
-                <GlowingElementOrb element={heroDef.element} size={86} />
-                <RoleDiamondBadge role={roleKind} size={86} />
-              </div>
-            </div>
-            <div className="mt-3 font-mono text-sm font-black tracking-[0.26em] text-[#FFF2CC] uppercase">
-              {ELEMENT_EN[heroDef.element]} · {roleInfo.en}
-            </div>
-          </div>
-        )}
-
-        {/* PHASE 4 (0.45s): PURE-BLACK COL 0 SILHOUETTE + PRISMATIC LIGHTNING CRACKS (Frames 19-22) */}
-        {phase === 'silhouette' && (
-          <div key="silhouette" className="animate-gacha-silhouette relative flex flex-col items-center">
-            <div className="relative flex h-64 w-64 items-center justify-center">
-              <div
-                className="absolute inset-4 rounded-full blur-3xl"
-                style={{
-                  background: isUR
-                    ? 'radial-gradient(circle, rgba(192,132,252,0.75) 0%, rgba(253,224,71,0.35) 55%, transparent 80%)'
-                    : `radial-gradient(circle, ${rInfo.colorHex}66 0%, transparent 78%)`,
-                }}
-              />
-              {/* Normal Standing Idle Frame (Col 0) rendered as Pure-Black Silhouette */}
-              <div className="relative z-10 scale-[1.5]">
-                <PixelHeroSprite
-                  heroId={heroDef.id}
-                  size={106}
-                  frameCol={SPRITE_COL.IDLE}
-                  silhouette
-                  silhouetteGlowColor={isUR ? '#C084FC' : rInfo.colorHex}
-                />
-              </div>
-              {/* Jagged Prismatic Lightning Cracks */}
-              <div className="relative z-20 pointer-events-none absolute inset-0">
-                <SilhouetteLightningCracks isUR={isUR} accentHex={rInfo.colorHex} />
-              </div>
-            </div>
-            <div className="mt-2 font-mono text-xs font-bold tracking-[0.26em] text-[#FFF2CC] uppercase">
-              {isUR ? 'UR AWAKENING · เผยโฉมราชันย์...' : 'กำลังเผยโฉมฮีโร่...'}
-            </div>
-          </div>
-        )}
-
-        {/* PHASE 5: FULL-COLOR COL 0 AT 2.3x SCALE INSIDE WINGED GOLD CARD FRAME (Frames 25-30) */}
-        {phase === 'reveal' && (
-          <div key="reveal" className="flex flex-col items-center">
-            {/* Winged Gold Card Assembly */}
-            <div className="relative flex items-center justify-center">
-              {/* Left & Right Golden Unfurling Wings */}
-              <div className="-mr-7 hidden sm:block">
-                <GoldenCardWing side="left" rarity={rarity} />
-              </div>
-
-              {/* Ornate Chamfered Gold Card Frame */}
-              <div
-                className={`ui-chamfer-card relative z-10 w-[240px] sm:w-[264px] ${
-                  isUR || rarity === 'SSR' ? 'ui-chamfer-card-gold' : ''
-                }`}
-                style={{
-                  boxShadow: isUR
-                    ? '0 0 42px rgba(230, 199, 134, 0.55), 0 0 72px rgba(168, 85, 247, 0.45)'
-                    : `0 0 32px ${rInfo.colorHex}66`,
-                }}
-              >
-                <StarFlare size={34} dramatic className="absolute -top-4 -left-4 z-30" />
-                <StarFlare size={24} className="absolute -right-3 -bottom-3 z-30" delayMs={320} />
-
+              return (
                 <div
-                  className="ui-chamfer-card-inner ui-gold-sheen relative flex h-[288px] flex-col items-center justify-between overflow-hidden px-4 py-4 sm:h-[304px]"
-                  style={{
-                    background: isUR
-                      ? 'radial-gradient(circle at 50% 44%, rgba(168,85,247,0.44) 0%, rgba(230,199,134,0.16) 44%, rgba(12,15,28,0.97) 82%)'
-                      : rarity === 'SSR'
-                        ? 'radial-gradient(circle at 50% 44%, rgba(245,158,11,0.38) 0%, rgba(16,18,32,0.97) 80%)'
-                        : `radial-gradient(circle at 50% 44%, ${rInfo.colorHex}33 0%, rgba(12,16,28,0.97) 82%)`,
-                  }}
+                  key={`${item.heroId}-${idx}`}
+                  className="gacha-card-scene relative h-full w-full"
                 >
-                  {/* Top Row: Rarity Badge + Element & Role Icons */}
-                  <div className="relative z-20 flex w-full items-center justify-between">
-                    <RarityBadge rarity={rarity} />
-                    <div className="flex items-center gap-1.5">
-                      <GlowingElementOrb element={heroDef.element} size={24} />
-                      <RoleDiamondBadge role={roleKind} size={24} />
-                    </div>
-                  </div>
+                  {/* Individual Vertical Light Pillar Behind Strip (Ignites Immediately on Flip) */}
+                  {isFlipped && (
+                    <div
+                      aria-hidden="true"
+                      className="gacha-pillar-ignite pointer-events-none absolute -top-24 -bottom-24 left-1/2 z-0 w-[138%] blur-[8px]"
+                      style={{ background: spec.pillarBg }}
+                    />
+                  )}
 
-                  {/* Center Hero Sprite: Strictly Normal Standing Idle Frame (Col 0) scaled to 2.3x */}
-                  <div className="relative z-10 flex flex-1 items-center justify-center">
-                    <div className="animate-gacha-hero-23x">
-                      <PixelHeroSprite
-                        heroId={heroDef.id}
-                        size={76}
-                        frameCol={SPRITE_COL.IDLE}
-                        facing="right"
-                      />
-                    </div>
-                  </div>
+                  {/* Intense Reveal Burst Flash on SSR / UR Flip */}
+                  {isFlipped && isHighRarity && (
+                    <div
+                      aria-hidden="true"
+                      className="gacha-reveal-flash pointer-events-none absolute -inset-4 z-30 rounded-2xl"
+                      style={{ background: spec.flashBg }}
+                    />
+                  )}
 
-                  {/* Bottom Card Plaque */}
-                  <div className="relative z-20 w-full border-t border-[#E6C786]/35 pt-2 text-center">
-                    <div className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#E6C786] uppercase">
-                      {ELEMENT_EN[heroDef.element]} · {roleInfo.en}
+                  {/* 3D Y-Axis Flipping Card Container */}
+                  <div className={`gacha-card-inner z-10 ${isFlipped ? 'is-flipped' : ''}`}>
+                    {/* ---------- FACE-DOWN BACK: Translucent Slate-Blue Tarot Strip ---------- */}
+                    <div
+                      className="gacha-card-face flex flex-col items-center justify-center overflow-hidden rounded-lg border border-sky-300/30 bg-gradient-to-b from-slate-700/75 via-slate-900/90 to-slate-950/95 shadow-[inset_0_1px_0_rgba(186,230,253,0.22),0_6px_18px_rgba(0,0,0,0.65)] backdrop-blur-sm sm:rounded-xl"
+                    >
+                      <div className="pointer-events-none absolute inset-1 rounded-md border border-sky-200/15 sm:rounded-lg" />
+                      <svg
+                        viewBox="0 0 48 120"
+                        fill="none"
+                        className="h-3/4 w-3/4 opacity-60"
+                        aria-hidden="true"
+                      >
+                        <line x1="24" y1="10" x2="24" y2="110" stroke="#7dd3fc" strokeOpacity="0.35" strokeWidth="1" />
+                        <polygon
+                          points="24,38 36,60 24,82 12,60"
+                          stroke="#bae6fd"
+                          strokeOpacity="0.7"
+                          strokeWidth="1.2"
+                          fill="#38bdf8"
+                          fillOpacity="0.14"
+                        />
+                        <circle cx="24" cy="60" r="4" fill="#e0f2fe" fillOpacity="0.8" />
+                      </svg>
+                    </div>
+
+                    {/* ---------- FACE-UP FRONT: Hero Reveal Strip ---------- */}
+                    <div
+                      className={`gacha-card-face gacha-card-front h-full w-full overflow-hidden rounded-lg sm:rounded-xl ${
+                        spec.isPrismatic
+                          ? 'gacha-prismatic-border p-[2px]'
+                          : 'border-[1.5px]'
+                      }`}
+                      style={spec.cardBorderStyle}
+                    >
+                      <div
+                        className="relative flex h-full w-full flex-col items-center justify-between overflow-hidden rounded-[6px] px-0.5 py-1.5 sm:rounded-[10px] sm:px-1.5 sm:py-2"
+                        style={{ background: spec.cardBg }}
+                      >
+                        {/* Inner Core Glow Behind Sprite */}
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0"
+                          style={{ background: spec.coreAura }}
+                        />
+
+                        {/* Rising Sparkles for SSR & UR */}
+                        {isHighRarity && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 overflow-hidden"
+                          >
+                            {[0, 1, 2, 3, 4].map((spIdx) => (
+                              <span
+                                key={spIdx}
+                                className="gacha-sparkle-particle absolute rounded-full"
+                                style={{
+                                  width: spIdx % 2 === 0 ? '4px' : '3px',
+                                  height: spIdx % 2 === 0 ? '4px' : '3px',
+                                  left: `${14 + ((spIdx * 19 + idx * 9) % 70)}%`,
+                                  bottom: `${6 + ((spIdx * 13) % 28)}%`,
+                                  backgroundColor:
+                                    spec.sparkleColors[spIdx % spec.sparkleColors.length],
+                                  boxShadow: `0 0 8px ${spec.sparkleColors[spIdx % spec.sparkleColors.length]}`,
+                                  animationDelay: `${(spIdx * 0.38 + idx * 0.11) % 2.1}s`,
+                                  animationDuration: `${1.85 + (spIdx % 3) * 0.4}s`,
+                                }}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Top Row: Top-Left Element Icon Badge + Top-Right NEW / +10 เศษ Tag */}
+                        <div className="relative z-10 flex w-full items-start justify-between gap-0.5 px-0.5">
+                          <div
+                            className="flex shrink-0 items-center justify-center rounded-full bg-slate-950/80 p-0.5 shadow"
+                            title={`ธาตุ${elInfo.nameThai}`}
+                          >
+                            <GlowingElementOrb
+                              element={elKey}
+                              size={isSingle ? 20 : 13}
+                            />
+                          </div>
+
+                          {item.isNew ? (
+                            <span
+                              className={`shrink-0 rounded px-1 py-[1px] font-mono font-extrabold tracking-tight text-emerald-200 bg-emerald-600/90 shadow-[0_0_8px_rgba(16,185,129,0.85)] ${
+                                isSingle ? 'text-[10px] px-1.5' : 'text-[7px] sm:text-[8.5px]'
+                              }`}
+                            >
+                              NEW
+                            </span>
+                          ) : (
+                            <span
+                              className={`max-w-[75%] truncate font-display font-bold text-amber-200 gui-float-text ${
+                                isSingle ? 'text-[11px]' : 'text-[7px] sm:text-[8.5px]'
+                              }`}
+                              title={shardsTag}
+                            >
+                              {shardsTag}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Center: Hero Pixel Sprite */}
+                        <div
+                          className="relative z-10 flex min-h-0 flex-1 items-center justify-center"
+                          style={{ filter: spec.spriteGlow }}
+                        >
+                          <PixelHeroSprite
+                            heroId={item.heroId}
+                            size={isSingle ? 116 : 54}
+                            facing="right"
+                            frameCol={SPRITE_COL.IDLE}
+                            className="animate-sprite-idle"
+                          />
+                        </div>
+
+                        {/* Bottom: Bold Rarity Label (R / SR / SSR / UR) + Hero Name */}
+                        <div className="relative z-10 flex w-full flex-col items-center text-center">
+                          <div
+                            className={`font-pixel-retro font-extrabold leading-none tracking-wider ${
+                              isSingle ? 'text-xl sm:text-2xl' : 'text-[11px] sm:text-sm md:text-base'
+                            } ${spec.labelClass}`}
+                          >
+                            {item.rarity}
+                          </div>
+                          <div
+                            className={`gui-float-text mt-1 w-full truncate px-0.5 font-display font-bold leading-tight text-slate-100 ${
+                              isSingle ? 'text-sm' : 'text-[8px] sm:text-[10px]'
+                            }`}
+                            title={item.nameThai}
+                          >
+                            {item.nameThai}
+                          </div>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-
-              <div className="-ml-7 hidden sm:block">
-                <GoldenCardWing side="right" rarity={rarity} />
-              </div>
-            </div>
-
-            {/* Hero Name, Rarity, Element & Class Details Plaque */}
-            <div className="ui-modal-pop mt-5 flex flex-col items-center">
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <RarityBadge rarity={rarity} />
-                <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-[#FFF2CC]">
-                  <GlowingElementOrb element={heroDef.element} size={18} />
-                  ธาตุ{elem.nameThai}
-                </span>
-                <span className="text-[#E6C786]/45">·</span>
-                <span className="inline-flex items-center gap-1 font-mono text-xs font-bold text-[#E6C786]">
-                  <RoleDiamondBadge role={roleKind} size={18} />
-                  {roleInfo.thai}
-                </span>
-              </div>
-
-              <h2 className="mt-1.5 font-display text-3xl font-bold tracking-wide text-white drop-shadow sm:text-4xl">
-                {heroDef.nameThai}
-              </h2>
-              <p className="mt-0.5 text-sm font-medium text-[#E6C786]">{heroDef.titleThai}</p>
-
-              <p className="mt-3 font-mono text-[11px] text-slate-400">
-                {pulls.length > 1
-                  ? `อัญเชิญ ${pulls.length} ครั้ง · แตะหน้าจอเพื่อดูสรุปผลทั้งหมด`
-                  : 'แตะหน้าจอเพื่อดำเนินการต่อ'}
-              </p>
-            </div>
+              );
+            })}
           </div>
+        )}
+      </div>
+
+      {/* ==================== BOTTOM FOOTER SLOT: TAP TO SKIP OR STAGE 3 CONFIRM PILL ==================== */}
+      <div className="relative z-20 flex h-14 shrink-0 items-center justify-center px-4 pb-2 sm:h-18 sm:pb-4">
+        {stage === 'results' ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              soundFX.playUiClick();
+              onComplete();
+            }}
+            className="gacha-stage3-in ui-spring-btn ui-gold-sheen flex items-center justify-center rounded-full border border-amber-200/80 bg-gradient-to-b from-slate-800/95 via-slate-900/95 to-slate-950 px-10 py-2 font-pixel-retro text-xs font-bold tracking-[0.18em] text-amber-100 shadow-[0_0_24px_rgba(251,191,36,0.38),inset_0_1px_0_rgba(255,255,255,0.28)] hover:border-amber-200 hover:text-white sm:px-12 sm:py-2.5 sm:text-sm"
+          >
+            CONFIRM
+          </button>
+        ) : (
+          <span className="gui-float-text pointer-events-none font-display text-[11px] font-semibold tracking-wide text-slate-300/80">
+            แตะหน้าจอเพื่อข้าม · Tap anywhere to skip
+          </span>
         )}
       </div>
     </div>

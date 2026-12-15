@@ -3,7 +3,7 @@
 // Level Cap Breakthrough (20/40/60 -> 80) with Elemental Stones, and Elemental Raid Mode.
 
 export type ElementType = 'Fire' | 'Water' | 'Wind' | 'Light' | 'Dark';
-export type RarityType = 'R' | 'SR' | 'SSR' | 'UR';
+export type RarityType = 'R' | 'SR' | 'SSR' | 'UR' | 'SECRET';
 export type AttackType = 'Melee' | 'Ranged';
 export type ProjectileStyle = 'None' | 'Arrow' | 'Fireball' | 'WindBlade' | 'EnergyOrb' | 'LightningBolt';
 export type UltimateVfxType =
@@ -22,11 +22,13 @@ export type UltimateVfxType =
   | 'RedHawkFlameBurst'
   | 'EmeraldDragonTornado'
   | 'RengokuFlameDragon'
-  | 'MalevolentShrineSlash';
+  | 'MalevolentShrineSlash'
+  | 'AbsoluteGeassSigil';
 
 import type { ItemSheetSliceKey } from './itemSheetTexture';
 
 export type GearSlot = 'Weapon' | 'Armor' | 'Relic';
+export type GearCategory = 'damage' | 'tank';
 export type GearRarity = 'N' | 'R' | 'SR' | 'SSR' | 'UR';
 export type GearSetId =
   | 'NoviceTraveler'
@@ -88,6 +90,8 @@ export interface OwnedHeroData {
   copies: number; // Legacy duplicate counter (kept for save migration)
   shards: number; // Hero Shards (ชิ้นส่วนฮีโร่: +10 per duplicate)
   traitId: string | null;
+  equippedDamageId?: string | null; // Slot 1: ช่องอุปกรณ์ดาเมจ
+  equippedTankId?: string | null; // Slot 2: ช่องอุปกรณ์แทงค์
 }
 
 export interface GearSetDefinition {
@@ -111,6 +115,7 @@ export interface GearTemplate {
   nameThai: string;
   descriptionThai: string;
   slot: GearSlot;
+  category: GearCategory;
   rarity: GearRarity;
   setId: GearSetId;
   iconSlice: ItemSheetSliceKey;
@@ -122,6 +127,8 @@ export interface GearTemplate {
   baseDEF: number;
   critRateAdd: number;
   critDmgAdd: number;
+  skillDmgPct?: number;
+  dmgReductionPct?: number;
   energyGainPct: number;
   spdPct: number;
 }
@@ -149,6 +156,7 @@ export const UI_ICON_URLS = {
   login7: '/assets/ui/icon_login7.png',
   redeem: '/assets/ui/icon_redeem.png',
   rank: '/assets/ui/icon_rank.png',
+  event: '/assets/ui/icon_event.png',
   gem: '/assets/ui/icon_gem.png',
   gold: '/assets/ui/icon_gold.png',
   audio: '/assets/ui/icon_audio.png',
@@ -224,6 +232,7 @@ export interface EffectiveHeroStats {
   critDamage: number;
   ultDmgBonus: number;
   ultStarMultiplier: number;
+  dmgReductionPct: number;
   energyRegenMult: number;
   combatPower: number;
   activeSetId: GearSetId | null;
@@ -297,6 +306,7 @@ export interface PlayerProfile {
   redeemedCodes: string[];
   loginDayCount: number; // 0..7 claimed days
   lastLoginClaimDate: string | null; // Local YYYY-MM-DD
+  eventLelouchClaimed: boolean; // Free Special Event SECRET hero claim flag
   settings: {
     speed: 1 | 2 | 3;
     autoBattle: boolean;
@@ -315,6 +325,7 @@ export const RARITY_ORDER: Record<RarityType, number> = {
   SR: 2,
   SSR: 3,
   UR: 4,
+  SECRET: 5,
 };
 
 export const LIMITED_UR_HERO_IDS: string[] = [
@@ -434,6 +445,24 @@ export const RARITY_INFO: Record<
     fragmentScale: 2.0,
     salvageSoulShards: 180,
     salvageStarFragments: 140,
+  },
+  SECRET: {
+    label: 'SECRET',
+    nameThai: 'ระดับ SECRET',
+    colorHex: '#F43F5E',
+    secondaryHex: '#C084FC',
+    borderClass: 'border-rose-500 shadow-[0_0_16px_rgba(244,63,94,0.48)]',
+    textClass: 'text-rose-300',
+    baseStars: 1,
+    levelGrowth: 0.16,
+    gachaRate: 0,
+    skillMultiplier: 6.5,
+    defIgnore: 0.35,
+    readyLabelThai: 'กีอัสพร้อม!',
+    skillCategoryThai: 'ท่าอัลติเมทลับ',
+    fragmentScale: 2.5,
+    salvageSoulShards: 320,
+    salvageStarFragments: 260,
   },
 };
 
@@ -965,11 +994,44 @@ export const RAID_DIFFICULTY_INFO: Record<
 
 
 export const GEAR_SLOTS: GearSlot[] = ['Weapon', 'Armor', 'Relic'];
+export const GEAR_CATEGORIES: GearCategory[] = ['damage', 'tank'];
+
+export const GEAR_CATEGORY_INFO: Record<
+  GearCategory,
+  {
+    nameThai: string;
+    shortThai: string;
+    slotTitleThai: string;
+    focusThai: string;
+    accentTextClass: string;
+    badgeClass: string;
+    slotBorderClass: string;
+  }
+> = {
+  damage: {
+    nameThai: 'อุปกรณ์ดาเมจ',
+    shortThai: 'ดาเมจ',
+    slotTitleThai: 'ช่องอุปกรณ์ดาเมจ',
+    focusThai: 'ATK · Crit Rate · Crit DMG · Skill DMG',
+    accentTextClass: 'text-rose-300',
+    badgeClass: 'border-rose-400/55 bg-rose-500/15 text-rose-200',
+    slotBorderClass: 'border-rose-400/45',
+  },
+  tank: {
+    nameThai: 'อุปกรณ์แทงค์',
+    shortThai: 'แทงค์',
+    slotTitleThai: 'ช่องอุปกรณ์แทงค์',
+    focusThai: 'HP · DEF · ลดดาเมจ',
+    accentTextClass: 'text-cyan-300',
+    badgeClass: 'border-cyan-400/55 bg-cyan-500/15 text-cyan-200',
+    slotBorderClass: 'border-cyan-400/45',
+  },
+};
 
 export const GEAR_SLOT_INFO: Record<GearSlot, { nameThai: string; shortThai: string; focusThai: string }> = {
   Weapon: { nameThai: 'อาวุธโจมตี', shortThai: 'อาวุธ', focusThai: 'ATK · ATK% · Crit Rate' },
   Armor: { nameThai: 'ชุดเกราะป้องกัน', shortThai: 'ชุดเกราะ', focusThai: 'HP · HP% · DEF' },
-  Relic: { nameThai: 'เครื่องประดับ', shortThai: 'เครื่องประดับ', focusThai: 'Energy% · ASPD% · Crit DMG%' },
+  Relic: { nameThai: 'เครื่องประดับ', shortThai: 'เครื่องประดับ', focusThai: 'Skill DMG / DEF · Energy%' },
 };
 
 export const MAX_GEAR_LEVEL = 10;
@@ -1995,6 +2057,34 @@ export const HEROES: Record<string, HeroDefinition> = {
     accentHex: '#A855F7',
     secondaryHex: '#E879F9',
   },
+
+  // ==================== EVENT EXCLUSIVE SECRET-RARITY HERO (Row 31) ====================
+  // Row 31: LelouchViBritannia (SECRET | Dark | Ranged | Standalone 4x5 Sprite Sheet | Absolute Geass 6.5x AoE + Stun + Team Buff)
+  LelouchViBritannia: {
+    id: 'LelouchViBritannia',
+    spriteRow: 31,
+    nameThai: 'ลูลูช วิทาเนีย',
+    titleThai: 'จักรพรรดิกบฏผู้ครอบครองกีอัส',
+    rarity: 'SECRET',
+    element: 'Dark',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ยิงไกล · จอมวางแผนบัฟทีม & สตั๊น 6.5x',
+    baseHP: 3820,
+    baseATK: 435,
+    baseDEF: 152,
+    baseSPD: 150,
+    critRate: 0.36,
+    critDamage: 2.25,
+    ultimateNameThai: 'บัญชาแห่งกีอัส - Absolute Geass',
+    ultimateDescThai:
+      'ปลดปล่อยสัญลักษณ์นกกีอัสสีแดงฉานครอบคลุมทั้งสมรภูมิ สร้างดาเมจธาตุมืด 650% ATK (เจาะเกราะ 35%) ทำให้ศัตรูทั้งหมดมึนงง/สตั๊น 2.2 วิ และเพิ่ม ATK +35% กับ Crit DMG +45% ให้ทั้งทีม 6 วิ',
+    ultimateMultiplier: 6.5,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'AbsoluteGeassSigil',
+    accentHex: '#F43F5E',
+    secondaryHex: '#C084FC',
+  },
 };
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
@@ -2046,8 +2136,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_novice_bronze: {
     templateId: 'wpn_novice_bronze',
     nameThai: 'ดาบสำริดนักผจญภัย',
-    descriptionThai: 'ดาบสำริดพื้นฐานสำหรับผู้เริ่มต้นไต่หอคอยไร้สิ้นสุด',
+    descriptionThai: 'ดาบสำริดพื้นฐานสายดาเมจ เพิ่มพลังโจมตี โอกาสคริติคอล และดาเมจสกิล',
     slot: 'Weapon',
+    category: 'damage',
     rarity: 'N',
     setId: 'NoviceTraveler',
     iconSlice: 'r_wpn_0',
@@ -2059,14 +2150,16 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 0,
     critRateAdd: 0.02,
     critDmgAdd: 0,
+    skillDmgPct: 0.04,
     energyGainPct: 0,
     spdPct: 0,
   },
   arm_novice_leather: {
     templateId: 'arm_novice_leather',
     nameThai: 'เสื้อเกราะหนังฝึกหัด',
-    descriptionThai: 'ชุดเกราะหนังน้ำหนักเบา ช่วยเพิ่ม HP และพลังป้องกันเบื้องต้น',
+    descriptionThai: 'ชุดเกราะหนังสายแทงค์ เพิ่ม HP พลังป้องกัน และลดดาเมจเบื้องต้น',
     slot: 'Armor',
+    category: 'tank',
     rarity: 'N',
     setId: 'NoviceTraveler',
     iconSlice: 'r_arm_0',
@@ -2078,25 +2171,28 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 15,
     critRateAdd: 0,
     critDmgAdd: 0,
+    dmgReductionPct: 0.02,
     energyGainPct: 0,
     spdPct: 0,
   },
   rel_novice_charm: {
     templateId: 'rel_novice_charm',
     nameThai: 'เครื่องรางไม้นักเดินทาง',
-    descriptionThai: 'เครื่องรางไม้แกะสลัก เพิ่มความเร็วโจมตีและพลังงานเล็กน้อย',
+    descriptionThai: 'เครื่องรางสายดาเมจ เพิ่ม ATK ดาเมจคริติคอล และดาเมจสกิลเบื้องต้น',
     slot: 'Relic',
+    category: 'damage',
     rarity: 'N',
     setId: 'NoviceTraveler',
     iconSlice: 'r_rel_0',
     iconUrl: '/assets/items/rel_novice_charm.png',
     baseHP: 0,
     hpPct: 0,
-    baseATK: 0,
-    atkPct: 0,
+    baseATK: 16,
+    atkPct: 0.02,
     baseDEF: 0,
-    critRateAdd: 0,
+    critRateAdd: 0.01,
     critDmgAdd: 0.06,
+    skillDmgPct: 0.05,
     energyGainPct: 0.04,
     spdPct: 0.03,
   },
@@ -2105,8 +2201,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_vanguard_iron: {
     templateId: 'wpn_vanguard_iron',
     nameThai: 'ดาบเหล็กอัศวินเริ่มต้น',
-    descriptionThai: 'ดาบเหล็กกล้าประจำเซ็ทอัศวินเริ่มต้น เพิ่มพลังโจมตีและโอกาสคริติคอล',
+    descriptionThai: 'ดาบเหล็กกล้าสายดาเมจ เพิ่มพลังโจมตี โอกาสคริติคอล และดาเมจสกิล',
     slot: 'Weapon',
+    category: 'damage',
     rarity: 'R',
     setId: 'VanguardIron',
     iconSlice: 'r_wpn_0',
@@ -2118,14 +2215,16 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 0,
     critRateAdd: 0.04,
     critDmgAdd: 0,
+    skillDmgPct: 0.06,
     energyGainPct: 0,
     spdPct: 0,
   },
   arm_vanguard_iron: {
     templateId: 'arm_vanguard_iron',
     nameThai: 'เกราะเหล็กอัศวินเริ่มต้น',
-    descriptionThai: 'เกราะอกเหล็กกล้าประจำเซ็ทอัศวินเริ่มต้น เพิ่มพลังชีวิตและเกราะป้องกัน',
+    descriptionThai: 'เกราะอกเหล็กกล้าสายแทงค์ เพิ่มพลังชีวิต พลังป้องกัน และลดดาเมจที่ได้รับ',
     slot: 'Armor',
+    category: 'tank',
     rarity: 'R',
     setId: 'VanguardIron',
     iconSlice: 'r_arm_0',
@@ -2137,35 +2236,39 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 28,
     critRateAdd: 0,
     critDmgAdd: 0,
+    dmgReductionPct: 0.04,
     energyGainPct: 0,
     spdPct: 0,
   },
   rel_vanguard_iron: {
     templateId: 'rel_vanguard_iron',
-    nameThai: 'ตราอัศวินเริ่มต้น',
-    descriptionThai: 'เครื่องประดับตราอัศวิน เร่งพลังงาน สปีด และดาเมจคริติคอล',
+    nameThai: 'ตราโล่อัศวินเริ่มต้น',
+    descriptionThai: 'ตราพิทักษ์สายแทงค์ เพิ่ม HP DEF ลดดาเมจ และเร่งการฟื้นพลังงาน',
     slot: 'Relic',
+    category: 'tank',
     rarity: 'R',
     setId: 'VanguardIron',
     iconSlice: 'r_rel_0',
     iconUrl: '/assets/items/rel_vanguard_iron.png',
-    baseHP: 0,
-    hpPct: 0,
+    baseHP: 180,
+    hpPct: 0.04,
     baseATK: 0,
     atkPct: 0,
-    baseDEF: 0,
+    baseDEF: 22,
     critRateAdd: 0,
-    critDmgAdd: 0.10,
+    critDmgAdd: 0,
+    dmgReductionPct: 0.05,
     energyGainPct: 0.08,
-    spdPct: 0.06,
+    spdPct: 0.04,
   },
 
   // ===== 2. ArcaneMystic (SR — Purple) =====
   wpn_arcane_mystic: {
     templateId: 'wpn_arcane_mystic',
     nameThai: 'คทาอาร์เคนลึกลับ',
-    descriptionThai: 'ศาสตราเวทมนตร์สีม่วงของเซ็ทจอมเวทลึกลับ เพิ่ม ATK และคริเรตสูง',
+    descriptionThai: 'ศาสตราเวทสีม่วงสายดาเมจ เพิ่ม ATK โอกาสคริ และดาเมจสกิลสูง',
     slot: 'Weapon',
+    category: 'damage',
     rarity: 'SR',
     setId: 'ArcaneMystic',
     iconSlice: 'sr_wpn_0',
@@ -2177,14 +2280,16 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 0,
     critRateAdd: 0.07,
     critDmgAdd: 0,
+    skillDmgPct: 0.10,
     energyGainPct: 0,
     spdPct: 0,
   },
   arm_arcane_mystic: {
     templateId: 'arm_arcane_mystic',
     nameThai: 'เสื้อคลุมจอมเวทลึกลับ',
-    descriptionThai: 'เสื้อคลุมอาคมทอด้วยด้ายพลังเวท ปกป้องผู้สวมใส่พร้อมเพิ่ม Max HP',
+    descriptionThai: 'เสื้อคลุมอาคมสายแทงค์ เพิ่ม Max HP DEF และม่านพลังลดดาเมจ',
     slot: 'Armor',
+    category: 'tank',
     rarity: 'SR',
     setId: 'ArcaneMystic',
     iconSlice: 'sr_arm_0',
@@ -2196,25 +2301,28 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 52,
     critRateAdd: 0,
     critDmgAdd: 0,
+    dmgReductionPct: 0.07,
     energyGainPct: 0,
     spdPct: 0,
   },
   rel_arcane_mystic: {
     templateId: 'rel_arcane_mystic',
     nameThai: 'คัมภีร์จอมเวทลึกลับ',
-    descriptionThai: 'เครื่องรางเวทโบราณที่เร่งความเร็วร่ายและฟื้นฟูพลังงานมหาศาล',
+    descriptionThai: 'คัมภีร์เวทสายดาเมจ เร่งพลังโจมตี ดาเมจคริติคอล ดาเมจสกิล และพลังงาน',
     slot: 'Relic',
+    category: 'damage',
     rarity: 'SR',
     setId: 'ArcaneMystic',
     iconSlice: 'sr_rel_0',
     iconUrl: '/assets/items/rel_arcane_mystic.png',
     baseHP: 0,
     hpPct: 0,
-    baseATK: 0,
-    atkPct: 0,
+    baseATK: 72,
+    atkPct: 0.07,
     baseDEF: 0,
-    critRateAdd: 0,
+    critRateAdd: 0.04,
     critDmgAdd: 0.18,
+    skillDmgPct: 0.14,
     energyGainPct: 0.15,
     spdPct: 0.10,
   },
@@ -2223,8 +2331,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_sunfire_paladin: {
     templateId: 'wpn_sunfire_paladin',
     nameThai: 'ดาบสุริยันพาลาดิน',
-    descriptionThai: 'ดาบศักดิ์สิทธิ์อาบเปลวเพลิงสุริยัน มอบพลังโจมตีและคริติคอลอันรุนแรง',
+    descriptionThai: 'ดาบศักดิ์สิทธิ์สายดาเมจ อาบเปลวเพลิงสุริยัน เพิ่ม ATK คริเรต และดาเมจสกิล',
     slot: 'Weapon',
+    category: 'damage',
     rarity: 'SSR',
     setId: 'SunfirePaladin',
     iconSlice: 'ssr_wpn_0',
@@ -2236,14 +2345,16 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 0,
     critRateAdd: 0.11,
     critDmgAdd: 0,
+    skillDmgPct: 0.14,
     energyGainPct: 0,
     spdPct: 0,
   },
   arm_sunfire_paladin: {
     templateId: 'arm_sunfire_paladin',
     nameThai: 'เกราะทองคำพาลาดินสุริยัน',
-    descriptionThai: 'เกราะอัศวินทองคำบริสุทธิ์ เสริมความอึดระดับแนวหน้าของสนามรบ',
+    descriptionThai: 'เกราะอัศวินทองคำสายแทงค์ เสริมพลังชีวิต เกราะ และลดความเสียหายระดับแนวหน้า',
     slot: 'Armor',
+    category: 'tank',
     rarity: 'SSR',
     setId: 'SunfirePaladin',
     iconSlice: 'ssr_arm_0',
@@ -2255,35 +2366,39 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 96,
     critRateAdd: 0,
     critDmgAdd: 0,
+    dmgReductionPct: 0.10,
     energyGainPct: 0,
     spdPct: 0,
   },
   rel_sunfire_paladin: {
     templateId: 'rel_sunfire_paladin',
     nameThai: 'แหวนเพลิงสุริยัน',
-    descriptionThai: 'เครื่องประดับทองคำแห่งพาลาดิน เร่งสปีด พลังงาน และความแรงคริติคอล',
+    descriptionThai: 'แหวนทองคำสายดาเมจ เสริม ATK คริติคอล ดาเมจสกิล และความเร็วโจมตี',
     slot: 'Relic',
+    category: 'damage',
     rarity: 'SSR',
     setId: 'SunfirePaladin',
     iconSlice: 'ssr_rel_0',
     iconUrl: '/assets/items/rel_sunfire_paladin.png',
     baseHP: 0,
     hpPct: 0,
-    baseATK: 0,
-    atkPct: 0,
+    baseATK: 145,
+    atkPct: 0.10,
     baseDEF: 0,
-    critRateAdd: 0,
+    critRateAdd: 0.06,
     critDmgAdd: 0.28,
-    energyGainPct: 0.22,
-    spdPct: 0.15,
+    skillDmgPct: 0.18,
+    energyGainPct: 0.18,
+    spdPct: 0.12,
   },
 
   // ===== 4. ShadowMonarch (UR — Prismatic) =====
   wpn_shadow_monarch: {
     templateId: 'wpn_shadow_monarch',
     nameThai: 'คมเขี้ยวราชันย์เงาทมิฬ',
-    descriptionThai: 'ศาสตราวุธระดับ UR แห่งจักรพรรดิเงาทมิฬ มอบ ATK และ Crit Rate ขั้นสุด',
+    descriptionThai: 'ศาสตราวุธระดับ UR สายดาเมจ มอบ ATK Crit Rate และดาเมจสกิลขั้นสุด',
     slot: 'Weapon',
+    category: 'damage',
     rarity: 'UR',
     setId: 'ShadowMonarch',
     iconSlice: 'ur_wpn_0',
@@ -2295,14 +2410,16 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 0,
     critRateAdd: 0.16,
     critDmgAdd: 0,
+    skillDmgPct: 0.20,
     energyGainPct: 0,
     spdPct: 0,
   },
   arm_shadow_monarch: {
     templateId: 'arm_shadow_monarch',
     nameThai: 'เกราะอเวจีจักรพรรดิเงา',
-    descriptionThai: 'เกราะเงาทมิฬระดับ UR ที่หลอมขึ้นจากออร่าวิญญาณราชันย์',
+    descriptionThai: 'เกราะเงาทมิฬระดับ UR สายแทงค์ เสริม HP DEF และลดดาเมจมหาศาล',
     slot: 'Armor',
+    category: 'tank',
     rarity: 'UR',
     setId: 'ShadowMonarch',
     iconSlice: 'ur_arm_0',
@@ -2314,35 +2431,39 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 165,
     critRateAdd: 0,
     critDmgAdd: 0,
+    dmgReductionPct: 0.14,
     energyGainPct: 0,
     spdPct: 0,
   },
   rel_shadow_monarch: {
     templateId: 'rel_shadow_monarch',
     nameThai: 'ศิลาวิญญาณจักรพรรดิเงา',
-    descriptionThai: 'เครื่องประดับระดับ UR เร่ง Energy Gain, ASPD และ Crit DMG มหาศาล',
+    descriptionThai: 'ศิลาอเวจีระดับ UR สายดาเมจ เร่ง ATK Crit DMG ดาเมจสกิล และพลังงานสูงสุด',
     slot: 'Relic',
+    category: 'damage',
     rarity: 'UR',
     setId: 'ShadowMonarch',
     iconSlice: 'ur_rel_0',
     iconUrl: '/assets/items/rel_shadow_monarch.png',
     baseHP: 0,
     hpPct: 0,
-    baseATK: 0,
-    atkPct: 0,
+    baseATK: 265,
+    atkPct: 0.16,
     baseDEF: 0,
-    critRateAdd: 0,
+    critRateAdd: 0.10,
     critDmgAdd: 0.40,
-    energyGainPct: 0.30,
-    spdPct: 0.20,
+    skillDmgPct: 0.24,
+    energyGainPct: 0.25,
+    spdPct: 0.16,
   },
 
   // ===== 5. CelestialArchangel (UR — Prismatic) =====
   wpn_celestial_archangel: {
     templateId: 'wpn_celestial_archangel',
     nameThai: 'หอกแสงเทวทูตสวรรค์',
-    descriptionThai: 'อาวุธศักดิ์สิทธิ์ระดับ UR แห่งสรวงสวรรค์ เปล่งแสงพิพากษา',
+    descriptionThai: 'หอกศักดิ์สิทธิ์ระดับ UR สายดาเมจ เปล่งแสงพิพากษา เพิ่ม ATK คริติคอล และดาเมจสกิล',
     slot: 'Weapon',
+    category: 'damage',
     rarity: 'UR',
     setId: 'CelestialArchangel',
     iconSlice: 'ur_wpn_2',
@@ -2354,14 +2475,16 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 0,
     critRateAdd: 0.14,
     critDmgAdd: 0,
+    skillDmgPct: 0.18,
     energyGainPct: 0,
     spdPct: 0,
   },
   arm_celestial_archangel: {
     templateId: 'arm_celestial_archangel',
     nameThai: 'เกราะปีกเทวทูตสวรรค์',
-    descriptionThai: 'เกราะศักดิ์สิทธิ์ระดับ UR มอบพลังชีวิตและค่าป้องกันสูงสุดในปฐพี',
+    descriptionThai: 'เกราะศักดิ์สิทธิ์ระดับ UR สายแทงค์ มอบพลังชีวิต ค่าป้องกัน และลดดาเมจสูงสุด',
     slot: 'Armor',
+    category: 'tank',
     rarity: 'UR',
     setId: 'CelestialArchangel',
     iconSlice: 'ur_arm_2',
@@ -2373,27 +2496,30 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
     baseDEF: 195,
     critRateAdd: 0,
     critDmgAdd: 0,
+    dmgReductionPct: 0.16,
     energyGainPct: 0,
     spdPct: 0,
   },
   rel_celestial_archangel: {
     templateId: 'rel_celestial_archangel',
     nameThai: 'มงกุฎเทวทูตสวรรค์',
-    descriptionThai: 'เครื่องประดับระดับ UR เร่งการฟื้นฟูพลังงานและคุ้มครองผู้สวมใส่',
+    descriptionThai: 'มงกุฎศักดิ์สิทธิ์ระดับ UR สายแทงค์ เพิ่ม HP DEF ลดความเสียหาย และพลังงาน',
     slot: 'Relic',
+    category: 'tank',
     rarity: 'UR',
     setId: 'CelestialArchangel',
     iconSlice: 'ur_rel_2',
     iconUrl: '/assets/items/rel_celestial_archangel.png',
-    baseHP: 0,
-    hpPct: 0,
+    baseHP: 1420,
+    hpPct: 0.18,
     baseATK: 0,
     atkPct: 0,
-    baseDEF: 0,
+    baseDEF: 160,
     critRateAdd: 0,
-    critDmgAdd: 0.35,
-    energyGainPct: 0.32,
-    spdPct: 0.18,
+    critDmgAdd: 0,
+    dmgReductionPct: 0.15,
+    energyGainPct: 0.25,
+    spdPct: 0.12,
   },
 };
 
@@ -2465,6 +2591,8 @@ export function getGearStats(gear: GearInstance) {
       def: 0,
       critRateAdd: 0,
       critDmgAdd: 0,
+      skillDmgPct: 0,
+      dmgReductionPct: 0,
       energyGainPct: 0,
       spdPct: 0,
     };
@@ -2479,6 +2607,8 @@ export function getGearStats(gear: GearInstance) {
     def: Math.floor(tpl.baseDEF * mult),
     critRateAdd: roundPct(tpl.critRateAdd),
     critDmgAdd: roundPct(tpl.critDmgAdd),
+    skillDmgPct: roundPct(tpl.skillDmgPct ?? 0),
+    dmgReductionPct: Math.min(0.45, roundPct(tpl.dmgReductionPct ?? 0)),
     energyGainPct: roundPct(tpl.energyGainPct),
     spdPct: roundPct(tpl.spdPct),
   };
@@ -2494,6 +2624,8 @@ export function getGearScore(gear: GearInstance): number {
       s.def * 1.8 +
       s.critRateAdd * 2200 +
       s.critDmgAdd * 900 +
+      s.skillDmgPct * 1600 +
+      s.dmgReductionPct * 2400 +
       s.energyGainPct * 1400 +
       s.spdPct * 1200
   );
@@ -2526,35 +2658,157 @@ export function countGearDuplicates(gear: GearInstance, gearInventory: GearInsta
   ).length;
 }
 
-export function getHeroGearSetStatus(
+export function getHeroEquippedDualGear(
   heroId: string,
+  gearInventory: GearInstance[],
+  ownedHero?: OwnedHeroData | null
+): {
+  damage: GearInstance | null;
+  tank: GearInstance | null;
+} {
+  let damage: GearInstance | null = null;
+  let tank: GearInstance | null = null;
+
+  if (ownedHero?.equippedDamageId) {
+    const found = gearInventory.find((g) => g.uid === ownedHero.equippedDamageId);
+    if (found && GEAR_TEMPLATES[found.templateId]?.category === 'damage') {
+      damage = found;
+    }
+  }
+  if (ownedHero?.equippedTankId) {
+    const found = gearInventory.find((g) => g.uid === ownedHero.equippedTankId);
+    if (found && GEAR_TEMPLATES[found.templateId]?.category === 'tank') {
+      tank = found;
+    }
+  }
+
+  // Fallback for legacy saves referencing gear.equippedHeroId
+  for (const gear of gearInventory) {
+    if (gear.equippedHeroId !== heroId) continue;
+    const tpl = GEAR_TEMPLATES[gear.templateId];
+    if (!tpl) continue;
+    if (tpl.category === 'damage' && !damage) damage = gear;
+    if (tpl.category === 'tank' && !tank) tank = gear;
+  }
+
+  return { damage, tank };
+}
+
+export function syncHeroEquipmentLinks(
+  ownedHeroes: Record<string, OwnedHeroData>,
   gearInventory: GearInstance[]
 ): {
+  ownedHeroes: Record<string, OwnedHeroData>;
+  gearInventory: GearInstance[];
+} {
+  const nextHeroes: Record<string, OwnedHeroData> = {};
+  for (const [id, h] of Object.entries(ownedHeroes)) {
+    nextHeroes[id] = {
+      ...h,
+      equippedDamageId: null,
+      equippedTankId: null,
+    };
+  }
+
+  const nextInventory = gearInventory.map((g) => ({ ...g }));
+  const claimedGearUids = new Set<string>();
+
+  // 1. Honor explicit hero slot links first (if valid & unclaimed)
+  for (const [heroId, rawHero] of Object.entries(ownedHeroes)) {
+    const hero = nextHeroes[heroId];
+    if (!hero) continue;
+
+    if (rawHero.equippedDamageId && !claimedGearUids.has(rawHero.equippedDamageId)) {
+      const g = nextInventory.find((item) => item.uid === rawHero.equippedDamageId);
+      const tpl = g ? GEAR_TEMPLATES[g.templateId] : null;
+      if (g && tpl && tpl.category === 'damage') {
+        hero.equippedDamageId = g.uid;
+        g.equippedHeroId = heroId;
+        claimedGearUids.add(g.uid);
+      }
+    }
+
+    if (rawHero.equippedTankId && !claimedGearUids.has(rawHero.equippedTankId)) {
+      const g = nextInventory.find((item) => item.uid === rawHero.equippedTankId);
+      const tpl = g ? GEAR_TEMPLATES[g.templateId] : null;
+      if (g && tpl && tpl.category === 'tank') {
+        hero.equippedTankId = g.uid;
+        g.equippedHeroId = heroId;
+        claimedGearUids.add(g.uid);
+      }
+    }
+  }
+
+  // 2. Migrate / sync any remaining gear.equippedHeroId links (highest score wins if duplicate category)
+  const candidates = nextInventory
+    .filter((g) => g.equippedHeroId && !claimedGearUids.has(g.uid))
+    .sort((a, b) => getGearScore(b) - getGearScore(a));
+
+  for (const g of candidates) {
+    const heroId = g.equippedHeroId;
+    const hero = heroId ? nextHeroes[heroId] : null;
+    const tpl = GEAR_TEMPLATES[g.templateId];
+    if (!hero || !tpl) {
+      g.equippedHeroId = null;
+      continue;
+    }
+    if (tpl.category === 'damage' && !hero.equippedDamageId) {
+      hero.equippedDamageId = g.uid;
+      claimedGearUids.add(g.uid);
+    } else if (tpl.category === 'tank' && !hero.equippedTankId) {
+      hero.equippedTankId = g.uid;
+      claimedGearUids.add(g.uid);
+    } else {
+      g.equippedHeroId = null;
+    }
+  }
+
+  // 3. Ensure unclaimed items have equippedHeroId === null
+  for (const g of nextInventory) {
+    if (!claimedGearUids.has(g.uid)) {
+      g.equippedHeroId = null;
+    }
+  }
+
+  return { ownedHeroes: nextHeroes, gearInventory: nextInventory };
+}
+
+export function getHeroGearSetStatus(
+  heroId: string,
+  gearInventory: GearInstance[],
+  ownedHero?: OwnedHeroData | null
+): {
+  categoryMap: Partial<Record<GearCategory, GearInstance>>;
   slotMap: Partial<Record<GearSlot, GearInstance>>;
   setCounts: Partial<Record<GearSetId, number>>;
   activeSetId: GearSetId | null;
   activeSet: GearSetDefinition | null;
 } {
+  const dual = getHeroEquippedDualGear(heroId, gearInventory, ownedHero);
+  const categoryMap: Partial<Record<GearCategory, GearInstance>> = {};
   const slotMap: Partial<Record<GearSlot, GearInstance>> = {};
   const setCounts: Partial<Record<GearSetId, number>> = {};
 
-  for (const gear of gearInventory) {
-    if (gear.equippedHeroId !== heroId) continue;
+  for (const gear of [dual.damage, dual.tank]) {
+    if (!gear) continue;
     const tpl = GEAR_TEMPLATES[gear.templateId];
     if (!tpl) continue;
+    categoryMap[tpl.category] = gear;
     slotMap[tpl.slot] = gear;
     setCounts[tpl.setId] = (setCounts[tpl.setId] ?? 0) + 1;
   }
 
+  // Dual-slot set bonus activates when both Damage + Tank slots belong to the same set (2/2)
   let activeSetId: GearSetId | null = null;
   for (const [setId, cnt] of Object.entries(setCounts) as [GearSetId, number][]) {
-    if (cnt >= 3) {
+    if (cnt >= 2) {
       activeSetId = setId;
       break;
     }
   }
 
   return {
+    categoryMap,
     slotMap,
     setCounts,
     activeSetId,
@@ -2624,6 +2878,7 @@ export function calculateHeroStats(
       critDamage: 1.5,
       ultDmgBonus: 0,
       ultStarMultiplier: 1,
+      dmgReductionPct: 0,
       energyRegenMult: 1,
       combatPower: 0,
       activeSetId: null,
@@ -2647,28 +2902,32 @@ export function calculateHeroStats(
   let critRate = def.critRate;
   let critDamage = def.critDamage;
   let ultDmgBonus = 0;
+  let dmgReductionPct = 0;
   let energyRegenMult = 1;
 
   let gearHpPct = 0;
   let gearAtkPct = 0;
   let gearSpdPct = 0;
 
-  for (const gear of gearInventory) {
-    if (gear.equippedHeroId === owned.id) {
-      const gs = getGearStats(gear);
-      hp += gs.hp;
-      atk += gs.atk;
-      defStat += gs.def;
-      gearHpPct += gs.hpPct;
-      gearAtkPct += gs.atkPct;
-      gearSpdPct += gs.spdPct;
-      critRate += gs.critRateAdd;
-      critDamage += gs.critDmgAdd;
-      energyRegenMult += gs.energyGainPct;
-    }
+  // Combine stats from BOTH equipped slots (Damage Slot + Tank Slot)
+  const dualGear = getHeroEquippedDualGear(owned.id, gearInventory, owned);
+  for (const gear of [dualGear.damage, dualGear.tank]) {
+    if (!gear) continue;
+    const gs = getGearStats(gear);
+    hp += gs.hp;
+    atk += gs.atk;
+    defStat += gs.def;
+    gearHpPct += gs.hpPct;
+    gearAtkPct += gs.atkPct;
+    gearSpdPct += gs.spdPct;
+    critRate += gs.critRateAdd;
+    critDamage += gs.critDmgAdd;
+    ultDmgBonus += gs.skillDmgPct;
+    dmgReductionPct += gs.dmgReductionPct;
+    energyRegenMult += gs.energyGainPct;
   }
 
-  const setStatus = getHeroGearSetStatus(owned.id, gearInventory);
+  const setStatus = getHeroGearSetStatus(owned.id, gearInventory, owned);
   const activeSet = setStatus.activeSet;
   const setDefPct = activeSet ? activeSet.defPct : 0;
   if (activeSet) {
@@ -2699,6 +2958,7 @@ export function calculateHeroStats(
   }
 
   critRate = Math.min(0.95, critRate);
+  dmgReductionPct = Math.min(0.55, Math.round(dmgReductionPct * 1000) / 1000);
 
   const combatPower = Math.floor(
     hp * 0.25 +
@@ -2708,6 +2968,7 @@ export function calculateHeroStats(
       (def.ultimateMultiplier * ultStarMultiplier + ultDmgBonus) * 120 +
       critRate * 400 +
       critDamage * 120 +
+      dmgReductionPct * 1800 +
       (activeSet ? 320 : 0)
   );
 
@@ -2720,6 +2981,7 @@ export function calculateHeroStats(
     critDamage,
     ultDmgBonus,
     ultStarMultiplier,
+    dmgReductionPct,
     energyRegenMult,
     combatPower,
     activeSetId: setStatus.activeSetId,
@@ -2729,64 +2991,67 @@ export function calculateHeroStats(
 export function autoEquipBestGearForHero(
   heroId: string,
   gearInventory: GearInstance[],
-  allowSwapFromOthers: boolean
-): { updatedInventory: GearInstance[]; changedCount: number } {
+  allowSwapFromOthers: boolean,
+  ownedHeroes?: Record<string, OwnedHeroData>
+): {
+  updatedInventory: GearInstance[];
+  updatedOwnedHeroes?: Record<string, OwnedHeroData>;
+  changedCount: number;
+} {
   const next = gearInventory.map((g) => ({ ...g }));
   let changedCount = 0;
 
-  // Evaluate complete 3-piece sets available vs pure best-per-slot
+  // Evaluate complete 2-piece sets (1 Damage + 1 Tank) vs pure best-per-category
   const usable = next.filter(
     (g) => g.equippedHeroId === null || g.equippedHeroId === heroId || allowSwapFromOthers
   );
 
-  let bestSetLoadout: Record<GearSlot, GearInstance> | null = null;
+  let bestSetLoadout: Record<GearCategory, GearInstance> | null = null;
   let bestSetTotalScore = -1;
 
   for (const setDef of GEAR_SET_LIST) {
-    const pickSlot = (slot: GearSlot): GearInstance | null => {
+    const pickCategory = (cat: GearCategory): GearInstance | null => {
       const cands = usable
         .filter((g) => {
           const tpl = GEAR_TEMPLATES[g.templateId];
-          return tpl && tpl.slot === slot && tpl.setId === setDef.id;
+          return tpl && tpl.category === cat && tpl.setId === setDef.id;
         })
         .sort((a, b) => getGearScore(b) - getGearScore(a));
       return cands[0] ?? null;
     };
-    const w = pickSlot('Weapon');
-    const a = pickSlot('Armor');
-    const r = pickSlot('Relic');
-    if (w && a && r) {
-      const setBonusScore =
-        getGearScore(w) + getGearScore(a) + getGearScore(r) + 950;
+    const dmg = pickCategory('damage');
+    const tnk = pickCategory('tank');
+    if (dmg && tnk) {
+      const setBonusScore = getGearScore(dmg) + getGearScore(tnk) + 850;
       if (setBonusScore > bestSetTotalScore) {
         bestSetTotalScore = setBonusScore;
-        bestSetLoadout = { Weapon: w, Armor: a, Relic: r };
+        bestSetLoadout = { damage: dmg, tank: tnk };
       }
     }
   }
 
-  // Also find highest pure score per slot
-  const bestPerSlot: Partial<Record<GearSlot, GearInstance>> = {};
+  // Also find highest pure score per category
+  const bestPerCategory: Partial<Record<GearCategory, GearInstance>> = {};
   let bestIndividualTotalScore = 0;
-  for (const slot of GEAR_SLOTS) {
+  for (const cat of GEAR_CATEGORIES) {
     const cands = usable
-      .filter((g) => GEAR_TEMPLATES[g.templateId]?.slot === slot)
+      .filter((g) => GEAR_TEMPLATES[g.templateId]?.category === cat)
       .sort((a, b) => getGearScore(b) - getGearScore(a));
     if (cands[0]) {
-      bestPerSlot[slot] = cands[0];
+      bestPerCategory[cat] = cands[0];
       bestIndividualTotalScore += getGearScore(cands[0]);
     }
   }
 
-  const chosenBySlot: Partial<Record<GearSlot, GearInstance>> =
+  const chosenByCat: Partial<Record<GearCategory, GearInstance>> =
     bestSetLoadout && bestSetTotalScore >= bestIndividualTotalScore
       ? bestSetLoadout
-      : bestPerSlot;
+      : bestPerCategory;
 
-  for (const slot of GEAR_SLOTS) {
-    const bestGear = chosenBySlot[slot];
+  for (const cat of GEAR_CATEGORIES) {
+    const bestGear = chosenByCat[cat];
     const currentEquipped =
-      next.find((g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.slot === slot) ??
+      next.find((g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.category === cat) ??
       null;
     if (bestGear && bestGear !== currentEquipped) {
       if (currentEquipped) currentEquipped.equippedHeroId = null;
@@ -2795,13 +3060,32 @@ export function autoEquipBestGearForHero(
     }
   }
 
+  if (ownedHeroes) {
+    // Re-sync hero equippedDamageId & equippedTankId cleanly from inventory truth
+    const clearedHeroes: Record<string, OwnedHeroData> = {};
+    for (const [id, h] of Object.entries(ownedHeroes)) {
+      clearedHeroes[id] = { ...h, equippedDamageId: null, equippedTankId: null };
+    }
+    const synced = syncHeroEquipmentLinks(clearedHeroes, next);
+    return {
+      updatedInventory: synced.gearInventory,
+      updatedOwnedHeroes: synced.ownedHeroes,
+      changedCount,
+    };
+  }
+
   return { updatedInventory: next, changedCount };
 }
 
 export function autoEquipBestTeam(
   ownedHeroes: Record<string, OwnedHeroData>,
   gearInventory: GearInstance[]
-): { bestSquad: string[]; updatedInventory: GearInstance[]; totalCP: number } {
+): {
+  bestSquad: string[];
+  updatedInventory: GearInstance[];
+  updatedOwnedHeroes: Record<string, OwnedHeroData>;
+  totalCP: number;
+} {
   const ranked = Object.values(ownedHeroes)
     .map((h) => ({
       id: h.id,
@@ -2817,13 +3101,24 @@ export function autoEquipBestTeam(
     inv = res.updatedInventory;
   }
 
+  const clearedHeroes: Record<string, OwnedHeroData> = {};
+  for (const [id, h] of Object.entries(ownedHeroes)) {
+    clearedHeroes[id] = { ...h, equippedDamageId: null, equippedTankId: null };
+  }
+  const synced = syncHeroEquipmentLinks(clearedHeroes, inv);
+
   let totalCP = 0;
   for (const heroId of bestSquad) {
-    const owned = ownedHeroes[heroId];
-    if (owned) totalCP += calculateHeroStats(owned, inv).combatPower;
+    const owned = synced.ownedHeroes[heroId];
+    if (owned) totalCP += calculateHeroStats(owned, synced.gearInventory).combatPower;
   }
 
-  return { bestSquad, updatedInventory: inv, totalCP };
+  return {
+    bestSquad,
+    updatedInventory: synced.gearInventory,
+    updatedOwnedHeroes: synced.ownedHeroes,
+    totalCP,
+  };
 }
 
 export function getExpNeeded(level: number): number {
@@ -3071,6 +3366,8 @@ export function createStarterProfile(): PlayerProfile {
         copies: 0,
         shards: 0,
         traitId: null,
+        equippedDamageId: null,
+        equippedTankId: null,
       },
     },
     gearInventory: [],
@@ -3079,6 +3376,7 @@ export function createStarterProfile(): PlayerProfile {
     redeemedCodes: [],
     loginDayCount: 0,
     lastLoginClaimDate: null,
+    eventLelouchClaimed: false,
     settings: {
       speed: 1,
       autoBattle: true,
@@ -3153,47 +3451,46 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
             copies: (prev?.copies ?? 0) + legacyCopies,
             shards: (prev?.shards ?? 0) + parsedShards,
             traitId: data.traitId && TRAITS[data.traitId] ? data.traitId : (prev?.traitId ?? null),
+            equippedDamageId:
+              typeof (data as Partial<OwnedHeroData>).equippedDamageId === 'string'
+                ? (data as Partial<OwnedHeroData>).equippedDamageId
+                : (prev?.equippedDamageId ?? null),
+            equippedTankId:
+              typeof (data as Partial<OwnedHeroData>).equippedTankId === 'string'
+                ? (data as Partial<OwnedHeroData>).equippedTankId
+                : (prev?.equippedTankId ?? null),
           };
         }
       }
     }
-    const ownedHeroes = Object.keys(validOwned).length > 0 ? validOwned : base.ownedHeroes;
+    const rawOwnedHeroes = Object.keys(validOwned).length > 0 ? validOwned : base.ownedHeroes;
 
     const validSquadSet = new Set<string>();
     const validSquad: string[] = [];
     if (Array.isArray(parsed.equippedSquad)) {
       for (const rawId of parsed.equippedSquad) {
         const id = resolveHeroId(String(rawId ?? ''));
-        if (id && ownedHeroes[id] && !validSquadSet.has(id) && validSquad.length < 4) {
+        if (id && rawOwnedHeroes[id] && !validSquadSet.has(id) && validSquad.length < 4) {
           validSquadSet.add(id);
           validSquad.push(id);
         }
       }
     }
-    const equippedSquad = validSquad.length > 0 ? validSquad : Object.keys(ownedHeroes).slice(0, 4);
+    const equippedSquad =
+      validSquad.length > 0 ? validSquad : Object.keys(rawOwnedHeroes).slice(0, 4);
 
-    // Migrate & deduplicate slot occupancy on gearInventory (max 1 piece per slot per hero)
-    const occupiedHeroSlots = new Set<string>();
-    const migratedGear: GearInstance[] = [];
+    // Migrate & deduplicate dual-slot occupancy (1 Damage + 1 Tank per hero, unique gear uid per hero)
+    const rawMigratedGear: GearInstance[] = [];
     if (Array.isArray(parsed.gearInventory)) {
       for (const g of parsed.gearInventory) {
         if (!g || typeof g !== 'object') continue;
         const tplId = resolveGearTemplateId(String(g?.templateId ?? ''));
         if (!tplId) continue;
-        const tpl = GEAR_TEMPLATES[tplId];
         const mappedHero = g.equippedHeroId ? resolveHeroId(String(g.equippedHeroId)) : null;
-        let finalHero: string | null =
-          mappedHero && ownedHeroes[mappedHero] ? mappedHero : null;
-        if (finalHero) {
-          const slotKey = `${finalHero}::${tpl.slot}`;
-          if (occupiedHeroSlots.has(slotKey)) {
-            finalHero = null;
-          } else {
-            occupiedHeroSlots.add(slotKey);
-          }
-        }
+        const finalHero: string | null =
+          mappedHero && rawOwnedHeroes[mappedHero] ? mappedHero : null;
         const lv = Math.max(0, Math.min(MAX_GEAR_LEVEL, Math.floor(Number(g.level) || 0)));
-        migratedGear.push({
+        rawMigratedGear.push({
           uid: typeof g.uid === 'string' && g.uid ? g.uid : `gear-${Math.random().toString(36).slice(2, 9)}`,
           templateId: tplId,
           level: lv,
@@ -3202,6 +3499,13 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         });
       }
     }
+
+    const syncedEquipment = syncHeroEquipmentLinks(
+      rawOwnedHeroes,
+      Array.isArray(parsed.gearInventory) ? rawMigratedGear : base.gearInventory
+    );
+    const ownedHeroes = syncedEquipment.ownedHeroes;
+    const migratedGear = syncedEquipment.gearInventory;
 
     const rawQuests = parsed.quests && typeof parsed.quests === 'object' ? parsed.quests : null;
     const normalizedQuests: QuestProgressState = {
@@ -3280,6 +3584,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       redeemedCodes: normalizedRedeemed,
       loginDayCount: normalizedLoginDayCount,
       lastLoginClaimDate: normalizedLastLoginDate,
+      eventLelouchClaimed: Boolean(parsed.eventLelouchClaimed),
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,
         autoBattle: parsed.settings?.autoBattle !== false,

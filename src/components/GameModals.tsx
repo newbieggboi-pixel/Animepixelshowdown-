@@ -85,7 +85,6 @@ import {
   SummonTicketIcon,
 } from './ModernUiKit';
 import { GachaCutscene } from './GachaCutscene';
-import { GachaResultOverlay } from './GachaResultOverlay';
 import { ModeSelectionModal } from './ModeSelectionModal';
 
 const GACHA_ALTAR_BG = '/src/assets/images/gacha_astral_altar_1796804545294.jpg';
@@ -126,7 +125,8 @@ export type GameTab =
   | 'Quests'
   | 'Redeem'
   | 'Login7'
-  | 'Leaderboard';
+  | 'Leaderboard'
+  | 'Events';
 type HeroSubTab = 'roster' | 'gear' | 'traits' | 'stars';
 
 function formatGearStatSummary(gear: GearInstance): string {
@@ -172,6 +172,7 @@ interface GameModalsProps {
   onClaimQuest: (category: QuestCategory, questId: string) => void;
   onRedeemCode: (rawCode: string) => RedeemCodeResult;
   onClaimLoginDay: () => LoginClaimResult | null;
+  onClaimEventLelouch: () => { ok: boolean; isDuplicate: boolean };
   authSession: CloudPlayerSession | null;
   leaderboardEntries: LeaderboardEntry[];
   leaderboardLoading: boolean;
@@ -207,6 +208,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onClaimQuest,
   onRedeemCode,
   onClaimLoginDay,
+  onClaimEventLelouch,
   authSession,
   leaderboardEntries,
   leaderboardLoading,
@@ -222,7 +224,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const [summonBanner, setSummonBanner] = useState<'limited' | 'standard'>('limited');
   const [pendingCutscenePulls, setPendingCutscenePulls] = useState<SummonPullResult[] | null>(null);
   const [lastPulls, setLastPulls] = useState<SummonPullResult[] | null>(null);
-  const [showResultSummary, setShowResultSummary] = useState(false);
   const [shakingGearUid, setShakingGearUid] = useState<string | null>(null);
   const [enhanceFeedback, setEnhanceFeedback] = useState<{
     uid: string;
@@ -234,6 +235,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const [redeemFeedback, setRedeemFeedback] = useState<RedeemCodeResult | null>(null);
   const [ssrCelebration, setSsrCelebration] = useState<{
     heroId: string;
+    isDuplicate: boolean;
+  } | null>(null);
+  const [secretCelebration, setSecretCelebration] = useState<{
     isDuplicate: boolean;
   } | null>(null);
   const [bannerNowMs, setBannerNowMs] = useState<number>(() => Date.now());
@@ -257,9 +261,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const handleCutsceneFinish = useCallback(() => {
     setLastPulls(pendingCutscenePulls);
     setPendingCutscenePulls(null);
-    if (pendingCutscenePulls && pendingCutscenePulls.length > 0) {
-      setShowResultSummary(true);
-    }
   }, [pendingCutscenePulls]);
 
   const handleTriggerEnhance = useCallback(
@@ -281,7 +282,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
     [onEnhanceGear]
   );
 
-  if (activeTab === 'Play' && !pendingCutscenePulls && !showResultSummary) return null;
+  if (activeTab === 'Play' && !pendingCutscenePulls) return null;
 
   const totalSquadCP = profile.equippedSquad.reduce((sum, heroId) => {
     const owned = profile.ownedHeroes[heroId];
@@ -306,7 +307,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const handleSummonClick = (count: 1 | 10) => {
     const res = onSummon(count, summonBanner);
     if (res && res.length > 0) {
-      setShowResultSummary(false);
       setLastPulls(null);
       setPendingCutscenePulls(res);
     }
@@ -326,16 +326,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
     <>
       {pendingCutscenePulls && (
         <GachaCutscene pulls={pendingCutscenePulls} onComplete={handleCutsceneFinish} />
-      )}
-
-      {showResultSummary && lastPulls && lastPulls.length > 0 && !pendingCutscenePulls && (
-        <GachaResultOverlay
-          pulls={lastPulls}
-          gems={profile.gems}
-          bannerLabel={summonBanner === 'limited' ? 'ตู้ลิมิเต็ด UR' : 'ตู้ปกติ'}
-          onClose={() => setShowResultSummary(false)}
-          onSummonAgain={handleSummonClick}
-        />
       )}
 
       {activeTab !== 'Play' && (
@@ -367,7 +357,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 ? UI_ICON_URLS.redeem
                                 : activeTab === 'Login7'
                                   ? UI_ICON_URLS.login7
-                                  : UI_ICON_URLS.rank
+                                  : activeTab === 'Events'
+                                    ? UI_ICON_URLS.event
+                                    : UI_ICON_URLS.rank
                   }
                   alt={activeTab}
                   size={24}
@@ -381,6 +373,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   {activeTab === 'Redeem' && 'แลกรหัสรับของรางวัล'}
                   {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
                   {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
+                  {activeTab === 'Events' && 'อีเว้นท์พิเศษ: จักรพรรดิกบฏ'}
                 </h2>
                 {activeTab === 'Heroes' && (
                   <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
@@ -437,6 +430,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 {activeTab === 'Leaderboard' && (
                   <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
                     Top 50 · สถิติของคุณ Wave {profile.highestWave}
+                  </span>
+                )}
+                {activeTab === 'Events' && (
+                  <span className="font-mono text-[11px] font-bold text-rose-300">
+                    Event Exclusive · แจกฟรีระดับ SECRET
                   </span>
                 )}
               </div>
@@ -622,11 +620,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 style={{ '--stagger-i': Math.min(heroIdx, 8) } as React.CSSProperties}
                                 className={`ui-card-stagger relative flex flex-col justify-between gap-1.5 rounded-xl border p-2 backdrop-blur-md transition-all ${
                                   inSquad
-                                    ? hero.rarity === 'UR'
-                                      ? 'border-amber-400/70 bg-gradient-to-b from-purple-950/75 via-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
-                                      : 'border-amber-400/50 bg-slate-900/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                                    ? hero.rarity === 'SECRET'
+                                      ? 'border-rose-500 bg-gradient-to-b from-rose-950/85 via-purple-950/85 to-slate-950/95 shadow-[0_0_18px_rgba(244,63,94,0.38)]'
+                                      : hero.rarity === 'UR'
+                                        ? 'border-amber-400/70 bg-gradient-to-b from-purple-950/75 via-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
+                                        : 'border-amber-400/50 bg-slate-900/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                                     : owned
-                                      ? 'border-white/10 bg-slate-900/65 hover:border-amber-400/35'
+                                      ? hero.rarity === 'SECRET'
+                                        ? 'border-rose-500/75 bg-gradient-to-b from-rose-950/55 via-purple-950/55 to-slate-950/90 hover:border-rose-400'
+                                        : 'border-white/10 bg-slate-900/65 hover:border-amber-400/35'
                                       : 'border-white/5 bg-slate-950/70 opacity-55'
                                 }`}
                               >
@@ -2318,11 +2320,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           type="button"
                           onClick={() => {
                             soundFX.playUiClick();
-                            setShowResultSummary(true);
+                            setPendingCutscenePulls(lastPulls);
                           }}
                           className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 font-display text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
                         >
-                          ดูแบนเนอร์เต็มจอ
+                          เล่นอนิเมชั่นซ้ำ
                         </button>
                       </div>
                       <div className="grid grid-cols-5 gap-1.5">
@@ -2968,6 +2970,194 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   </div>
                 );
               })()}
+
+              {/* ================= SPECIAL EVENT TAB (SECRET LELOUCH) ================= */}
+              {activeTab === 'Events' && (() => {
+                const lelouch = HEROES.LelouchViBritannia;
+                const claimed = Boolean(profile.eventLelouchClaimed);
+                const ownedLelouch = profile.ownedHeroes.LelouchViBritannia;
+
+                return (
+                  <div className="mx-auto max-w-4xl">
+                    <div
+                      className="relative overflow-hidden rounded-2xl border border-rose-500/65 bg-slate-950/90 p-3 shadow-[0_0_32px_rgba(244,63,94,0.26),0_0_24px_rgba(126,34,206,0.22)] sm:p-4"
+                      style={{
+                        backgroundImage:
+                          'radial-gradient(circle at 18% 35%, rgba(225,29,72,0.28), transparent 52%), radial-gradient(circle at 82% 24%, rgba(126,34,206,0.28), transparent 52%), radial-gradient(circle at 50% 90%, rgba(245,158,11,0.12), transparent 55%)',
+                      }}
+                    >
+                      <div className="grid grid-cols-1 items-stretch gap-3 md:grid-cols-[230px_1fr] md:gap-4">
+                        {/* Left Showcase: Animated Pixel Sprite & SECRET Imperial Aura */}
+                        <div className="relative flex flex-col items-center justify-between overflow-hidden rounded-xl border border-rose-500/55 bg-gradient-to-b from-[#2E071B]/95 via-[#180A26]/95 to-slate-950/95 p-3 text-center shadow-[inset_0_0_24px_rgba(244,63,94,0.22)]">
+                          <div className="flex w-full items-center justify-between gap-1.5">
+                            <RarityBadge rarity="SECRET" />
+                            <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/45 bg-purple-950/70 px-2 py-0.5 text-[10px] font-bold text-purple-200">
+                              <GlowingElementOrb element="Dark" size={14} />
+                              <span>ธาตุมืด</span>
+                            </span>
+                          </div>
+
+                          <div className="relative my-2 flex h-[126px] w-full items-center justify-center">
+                            <div
+                              className="pointer-events-none absolute h-28 w-28 animate-pulse rounded-full"
+                              style={{
+                                background:
+                                  'radial-gradient(circle, rgba(244,63,94,0.45) 0%, rgba(168,85,247,0.28) 48%, transparent 74%)',
+                              }}
+                            />
+                            <PixelHeroSprite
+                              heroId="LelouchViBritannia"
+                              size={114}
+                              facing="right"
+                              animated
+                            />
+                          </div>
+
+                          <div className="w-full space-y-0.5">
+                            <h3 className="bg-gradient-to-r from-rose-200 via-amber-200 to-purple-200 bg-clip-text font-display text-base font-black text-transparent drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                              {lelouch.nameThai}
+                            </h3>
+                            <p className="text-[11px] font-semibold text-rose-200/85">
+                              {lelouch.titleThai}
+                            </p>
+                            <div className="pt-1 text-[10px] font-bold text-amber-200/90">
+                              {lelouch.roleThai}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Right Column: Event Info, Stats, Ultimate Breakdown & Claim CTA */}
+                        <div className="flex flex-col justify-between gap-2.5">
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/55 bg-rose-950/65 px-2.5 py-0.5 text-[10px] font-bold text-rose-200">
+                                <Crown className="h-3.5 w-3.5 text-amber-300" />
+                                <span>Special Event: Emperor of Rebellion</span>
+                              </div>
+                              <span className="font-mono text-[10px] font-bold text-amber-300">
+                                เฉพาะอีเว้นท์ · ไม่มีในตู้กาชา
+                              </span>
+                            </div>
+
+                            <div>
+                              <h4 className="font-display text-sm font-extrabold text-[#FFF2CC] sm:text-base">
+                                อีเว้นท์พิเศษ: จักรพรรดิกบฏ — รับฟรีฮีโร่ระดับ SECRET!
+                              </h4>
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-300">
+                                ปลดล็อก <span className="font-bold text-rose-300">ลูลูช วิทาเนีย</span> ระดับสูงสุด{' '}
+                                <span className="font-bold text-amber-300">SECRET</span> ฟรีทันที!
+                                จอมวางแผนสายยิงไกลพลังจิตที่มีค่าสถานะพื้นฐานเหนือกว่าฮีโร่ระดับ UR
+                              </p>
+                            </div>
+
+                            {/* Superior Base Stats Grid */}
+                            <div className="grid grid-cols-4 gap-1.5">
+                              <div className="rounded-lg border border-white/10 bg-slate-900/75 px-2 py-1.5 text-center">
+                                <div className="text-[9px] font-bold text-slate-400">HP พื้นฐาน</div>
+                                <div className="font-mono text-xs font-extrabold text-emerald-300 tabular-nums">
+                                  {lelouch.baseHP.toLocaleString()}
+                                </div>
+                              </div>
+                              <div className="rounded-lg border border-rose-500/35 bg-rose-950/30 px-2 py-1.5 text-center">
+                                <div className="text-[9px] font-bold text-rose-200/80">ATK พื้นฐาน</div>
+                                <div className="font-mono text-xs font-extrabold text-rose-300 tabular-nums">
+                                  {lelouch.baseATK.toLocaleString()}
+                                </div>
+                              </div>
+                              <div className="rounded-lg border border-white/10 bg-slate-900/75 px-2 py-1.5 text-center">
+                                <div className="text-[9px] font-bold text-slate-400">DEF / SPD</div>
+                                <div className="font-mono text-xs font-extrabold text-sky-300 tabular-nums">
+                                  {lelouch.baseDEF}/{lelouch.baseSPD}
+                                </div>
+                              </div>
+                              <div className="rounded-lg border border-amber-400/30 bg-amber-950/25 px-2 py-1.5 text-center">
+                                <div className="text-[9px] font-bold text-amber-200/80">CRIT / DMG</div>
+                                <div className="font-mono text-xs font-extrabold text-amber-300 tabular-nums">
+                                  {Math.round(lelouch.critRate * 100)}%/{Math.round(lelouch.critDamage * 100)}%
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Signature Ultimate Skill Preview */}
+                            <div className="rounded-xl border border-rose-500/45 bg-gradient-to-r from-rose-950/45 via-purple-950/40 to-slate-900/70 p-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <div className="flex items-center gap-1.5">
+                                  <Zap className="h-3.5 w-3.5 text-amber-300" />
+                                  <span className="font-display text-xs font-extrabold text-amber-200">
+                                    {lelouch.ultimateNameThai}
+                                  </span>
+                                </div>
+                                <span className="rounded bg-rose-600/35 px-1.5 py-0.5 font-mono text-[10px] font-bold text-rose-200">
+                                  650% AoE · เจาะเกราะ 35%
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[11px] leading-snug text-slate-200">
+                                {lelouch.ultimateDescThai}
+                              </p>
+                              <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px] font-bold">
+                                <span className="rounded-md border border-rose-400/40 bg-rose-950/60 px-2 py-0.5 text-rose-200">
+                                  สตั๊นศัตรูทั้งสนาม 2.2 วิ
+                                </span>
+                                <span className="rounded-md border border-amber-400/40 bg-amber-950/50 px-2 py-0.5 text-amber-200">
+                                  บัฟทีม ATK +35% · Crit DMG +45% (6 วิ)
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Claim Action Bar */}
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            {!claimed ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = onClaimEventLelouch();
+                                  if (res.ok) {
+                                    soundFX.playSummonShatter('SECRET');
+                                    soundFX.playWaveClear();
+                                    setSecretCelebration({ isDuplicate: res.isDuplicate });
+                                  }
+                                }}
+                                className="ui-spring-btn relative flex flex-1 items-center justify-center gap-2 overflow-hidden rounded-xl border border-amber-300/80 px-4 py-2.5 font-display text-xs font-black tracking-wide text-amber-50 shadow-[0_0_24px_rgba(244,63,94,0.55),0_0_14px_rgba(168,85,247,0.45)] transition-all hover:brightness-110 sm:text-sm"
+                                style={{
+                                  background:
+                                    'linear-gradient(135deg, #9F1239 0%, #E11D48 35%, #7E22CE 72%, #D97706 100%)',
+                                }}
+                              >
+                                <Sparkles className="h-4 w-4 shrink-0 text-amber-200" />
+                                <span>กดรับฟรี! (Claim Free SECRET Hero)</span>
+                              </button>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled
+                                  className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-emerald-400/40 bg-emerald-950/45 px-4 py-2 font-display text-xs font-bold text-emerald-300 opacity-90 sm:text-sm"
+                                >
+                                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                                  <span>รับแล้ว (Claimed)</span>
+                                </button>
+                                {onSwitchTab && ownedLelouch && (
+                                  <ChamferButton
+                                    variant="confirm"
+                                    innerClassName="px-3.5 py-2 text-xs"
+                                    onClick={() => {
+                                      soundFX.playUiClick();
+                                      onSwitchTab('Heroes');
+                                    }}
+                                  >
+                                    <span>ไปจัดทีมในหน้าฮีโร่</span>
+                                  </ChamferButton>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </ChamferedModalFrame>
         </div>
@@ -3041,6 +3231,91 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 </div>
               </div>
             </ChamferedModalFrame>
+          </div>
+        );
+      })()}
+
+      {/* SECRET Event Free Claim Celebration Reveal Overlay */}
+      {secretCelebration && (() => {
+        const hero = HEROES.LelouchViBritannia;
+        const elem = ELEMENT_INFO[hero.element];
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#09030E]/90 p-3 backdrop-blur-md"
+            style={{
+              backgroundImage:
+                'radial-gradient(circle at 50% 45%, rgba(244,63,94,0.34), rgba(126,34,206,0.22) 45%, rgba(4,4,12,0.94) 78%)',
+            }}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="relative w-full max-w-sm overflow-hidden rounded-2xl border-2 border-rose-500 bg-gradient-to-b from-[#2B0619] via-[#150822] to-slate-950 p-4 text-center shadow-[0_0_42px_rgba(244,63,94,0.65),0_0_24px_rgba(168,85,247,0.55)]">
+              <div className="flex flex-col items-center gap-2.5">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/75 bg-gradient-to-r from-rose-900/80 via-purple-900/80 to-amber-900/70 px-3 py-0.5 font-display text-xs font-extrabold text-amber-200 shadow-[0_0_16px_rgba(244,63,94,0.5)]">
+                  <Crown className="h-3.5 w-3.5 text-amber-300" />
+                  <span>ปลดล็อกฮีโร่ระดับ SECRET สำเร็จ!</span>
+                </div>
+
+                <div className="relative mt-1 flex h-[126px] w-[126px] items-center justify-center rounded-2xl border-2 border-rose-400/90 bg-gradient-to-b from-rose-950/90 via-purple-950/85 to-slate-950 p-2 shadow-[0_0_32px_rgba(244,63,94,0.6)]">
+                  <PixelHeroSprite
+                    heroId="LelouchViBritannia"
+                    size={108}
+                    facing="right"
+                    attacking
+                    isUltimate
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-center gap-1.5">
+                    <RarityBadge rarity="SECRET" />
+                    <h3 className="bg-gradient-to-r from-rose-200 via-amber-200 to-purple-200 bg-clip-text font-display text-lg font-black text-transparent">
+                      {hero.nameThai}
+                    </h3>
+                  </div>
+                  <div className="text-[11px] font-semibold text-rose-200/90">
+                    {hero.titleThai} · ธาตุ{elem.nameThai}
+                  </div>
+                  <div className="text-[11px] text-amber-200/90">
+                    อัลติเมท: {hero.ultimateNameThai}
+                  </div>
+                  <div className="pt-1 font-mono text-xs font-bold text-emerald-300">
+                    {secretCelebration.isDuplicate
+                      ? 'ได้รับชิ้นส่วน ลูลูช วิทาเนีย +20 ชิ้น สำหรับอัปดาว!'
+                      : 'เข้าร่วมกองทัพของคุณแล้ว! (Lv.1 · SECRET)'}
+                  </div>
+                </div>
+
+                <div className="mt-2 flex w-full gap-2">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full py-2 text-xs"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      setSecretCelebration(null);
+                    }}
+                  >
+                    <span>ยอดเยี่ยม!</span>
+                  </ChamferButton>
+                  {onSwitchTab && (
+                    <ChamferButton
+                      variant="cancel"
+                      className="w-full"
+                      innerClassName="w-full py-2 text-xs"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setSecretCelebration(null);
+                        onSwitchTab('Heroes');
+                      }}
+                    >
+                      <span>จัดทีมเลย</span>
+                    </ChamferButton>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         );
       })()}

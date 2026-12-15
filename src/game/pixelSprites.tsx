@@ -175,19 +175,22 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
     const col: SpriteFrameCol =
       frameCol !== undefined ? frameCol : attacking ? SPRITE_COL.STRIKE : SPRITE_COL.IDLE;
     const accent = hero.accentHex;
+    const isSecret = hero.rarity === 'SECRET';
     const isUR = hero.rarity === 'UR';
     const isSSR = hero.rarity === 'SSR';
 
-    const glowCol = silhouetteGlowColor ?? (isUR ? '#C084FC' : '#F59E0B');
+    const glowCol = silhouetteGlowColor ?? (isSecret ? '#F43F5E' : isUR ? '#C084FC' : '#F59E0B');
     const filterStyle = silhouette
       ? `drop-shadow(0 0 6px ${glowCol}) drop-shadow(0 0 18px ${glowCol}cc)`
       : hitFlash
         ? 'none'
-        : isUR
-          ? `drop-shadow(0 0 8px ${accent}cc)`
-          : isSSR
-            ? `drop-shadow(0 0 5px ${accent}99)`
-            : 'drop-shadow(0 3px 2px rgba(5,7,14,0.75))';
+        : isSecret
+          ? `drop-shadow(0 0 10px rgba(244,63,94,0.9)) drop-shadow(0 0 16px rgba(192,132,252,0.75))`
+          : isUR
+            ? `drop-shadow(0 0 8px ${accent}cc)`
+            : isSSR
+              ? `drop-shadow(0 0 5px ${accent}99)`
+              : 'drop-shadow(0 3px 2px rgba(5,7,14,0.75))';
 
     return (
       <MasterSheetCanvas
@@ -273,32 +276,39 @@ export const RarityBadge: React.FC<{ rarity: RarityType; compact?: boolean }> = 
     const iconSize = compact ? 10 : 12;
 
     const bgStyle: React.CSSProperties =
-      rarity === 'UR'
+      rarity === 'SECRET'
         ? {
-            background: 'linear-gradient(135deg, #F43F5E 0%, #A855F7 55%, #E879F9 100%)',
-            borderColor: '#F5D0FE',
-            color: '#FFFFFF',
-            boxShadow: '0 0 10px rgba(244,63,94,0.65)',
+            background: 'linear-gradient(135deg, #4C0519 0%, #BE123C 38%, #7E22CE 74%, #F59E0B 100%)',
+            borderColor: '#FDA4AF',
+            color: '#FEF08A',
+            boxShadow: '0 0 14px rgba(244,63,94,0.8), 0 0 8px rgba(168,85,247,0.65)',
           }
-        : rarity === 'SSR'
+        : rarity === 'UR'
           ? {
-              background: 'linear-gradient(135deg, #D97706 0%, #F59E0B 50%, #FDE047 100%)',
-              borderColor: '#FEF08A',
-              color: '#1C1003',
-              boxShadow: '0 0 8px rgba(245,158,11,0.55)',
+              background: 'linear-gradient(135deg, #F43F5E 0%, #A855F7 55%, #E879F9 100%)',
+              borderColor: '#F5D0FE',
+              color: '#FFFFFF',
+              boxShadow: '0 0 10px rgba(244,63,94,0.65)',
             }
-          : rarity === 'SR'
+          : rarity === 'SSR'
             ? {
-                background: 'linear-gradient(135deg, #059669 0%, #10B981 55%, #38BDF8 100%)',
-                borderColor: '#6EE7B7',
-                color: '#041B15',
-                boxShadow: '0 0 7px rgba(16,185,129,0.45)',
+                background: 'linear-gradient(135deg, #D97706 0%, #F59E0B 50%, #FDE047 100%)',
+                borderColor: '#FEF08A',
+                color: '#1C1003',
+                boxShadow: '0 0 8px rgba(245,158,11,0.55)',
               }
-            : {
-                background: 'linear-gradient(135deg, #475569 0%, #94A3B8 100%)',
-                borderColor: '#CBD5E1',
-                color: '#0F172A',
-              };
+            : rarity === 'SR'
+              ? {
+                  background: 'linear-gradient(135deg, #059669 0%, #10B981 55%, #38BDF8 100%)',
+                  borderColor: '#6EE7B7',
+                  color: '#041B15',
+                  boxShadow: '0 0 7px rgba(16,185,129,0.45)',
+                }
+              : {
+                  background: 'linear-gradient(135deg, #475569 0%, #94A3B8 100%)',
+                  borderColor: '#CBD5E1',
+                  color: '#0F172A',
+                };
 
     return (
       <span
@@ -308,7 +318,12 @@ export const RarityBadge: React.FC<{ rarity: RarityType; compact?: boolean }> = 
         style={bgStyle}
       >
         <svg width={iconSize} height={iconSize} viewBox="0 0 16 16" aria-hidden="true">
-          {rarity === 'UR' ? (
+          {rarity === 'SECRET' ? (
+            <path
+              d="M1.5 12.5L3 4.5L6.5 7.8L8 2.2L9.5 7.8L13 4.5L14.5 12.5H1.5ZM3 13.8H13V15H3V13.8Z"
+              fill="currentColor"
+            />
+          ) : rarity === 'UR' ? (
             <polygon
               points="8,1 10.4,5.6 15.2,6.4 11.6,9.8 12.6,14.8 8,12.2 3.4,14.8 4.4,9.8 0.8,6.4 5.6,5.6"
               fill="currentColor"
@@ -362,6 +377,13 @@ const RARITY_FRAME_STYLE: Record<
     bg: 'radial-gradient(circle at 50% 35%, rgba(244,63,94,0.42), rgba(168,85,247,0.32) 48%, #14081E 82%)',
     rivet: '#F5D0FE',
     glow: '0 0 18px rgba(244,63,94,0.68), inset 0 0 10px rgba(168,85,247,0.5)',
+  },
+  SECRET: {
+    outer: 'linear-gradient(135deg, #F43F5E 0%, #F59E0B 35%, #7E22CE 70%, #BE123C 100%)',
+    inner: '#F43F5E',
+    bg: 'radial-gradient(circle at 50% 35%, rgba(225,29,72,0.52), rgba(126,34,206,0.38) 48%, #0E0514 84%)',
+    rivet: '#FDE047',
+    glow: '0 0 22px rgba(244,63,94,0.82), 0 0 12px rgba(168,85,247,0.65), inset 0 0 12px rgba(251,191,36,0.38)',
   },
 };
 

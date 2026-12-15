@@ -1705,6 +1705,54 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   };
 
+  const handleClaimEventLelouch = (): { ok: boolean; isDuplicate: boolean } => {
+    const cur = profileRef.current;
+    if (cur.eventLelouchClaimed) {
+      return { ok: false, isDuplicate: false };
+    }
+
+    const existing = cur.ownedHeroes.LelouchViBritannia;
+    const isDuplicate = Boolean(existing);
+    const nextOwned = { ...cur.ownedHeroes };
+
+    if (existing) {
+      nextOwned.LelouchViBritannia = {
+        ...existing,
+        shards: (existing.shards ?? 0) + 20,
+      };
+    } else {
+      nextOwned.LelouchViBritannia = {
+        id: 'LelouchViBritannia',
+        level: 1,
+        levelCap: 20,
+        stars: 0,
+        copies: 0,
+        shards: 0,
+        traitId: rollRandomTrait().id,
+        equippedDamageId: null,
+        equippedTankId: null,
+      };
+    }
+
+    const updated: PlayerProfile = {
+      ...cur,
+      eventLelouchClaimed: true,
+      ownedHeroes: nextOwned,
+    };
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    showToast(
+      isDuplicate
+        ? 'รับรางวัลอีเว้นท์สำเร็จ! ได้รับชิ้นส่วน ลูลูช วิทาเนีย (SECRET) +20 ชิ้น!'
+        : 'รับฟรีสำเร็จ! ลูลูช วิทาเนีย (SECRET) เข้าร่วมทีมของคุณแล้ว!'
+    );
+    return { ok: true, isDuplicate };
+  };
+
   const handleResetSave = () => {
     const fresh = createStarterProfile();
     skipNextCloudDebounceRef.current = true;
@@ -1905,7 +1953,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const hpPct = Math.max(0, Math.min(100, (liveUnit.hp / Math.max(1, liveUnit.maxHP)) * 100));
     const enPct = Math.max(0, Math.min(100, liveUnit.energy));
     const ultReady = enPct >= 100 && liveUnit.hp > 0;
-    const isUR = def.rarity === 'UR';
+    const isSecret = def.rarity === 'SECRET';
+    const isUR = def.rarity === 'UR' || isSecret;
     const rInfo = RARITY_INFO[def.rarity];
     const elem = ELEMENT_INFO[def.element];
     const starCount = Math.max(0, Math.min(MAX_HERO_STARS, owned.stars ?? 0));
@@ -1923,10 +1972,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           }}
           className={`ui-spring-btn min-h-0 h-full w-full overflow-hidden rounded-xl border text-left backdrop-blur-md transition-all ${
             ultReady
-              ? isUR
-                ? 'cursor-pointer border-amber-300/80 bg-gradient-to-br from-purple-950/90 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
-                : 'cursor-pointer border-amber-400/70 bg-gradient-to-br from-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
-              : 'cursor-default border-white/10 bg-slate-900/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+              ? isSecret
+                ? 'cursor-pointer border-rose-500 bg-gradient-to-br from-rose-950/95 via-purple-950/90 to-slate-950/95 shadow-[0_0_20px_rgba(244,63,94,0.52)]'
+                : isUR
+                  ? 'cursor-pointer border-amber-300/80 bg-gradient-to-br from-purple-950/90 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
+                  : 'cursor-pointer border-amber-400/70 bg-gradient-to-br from-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
+              : isSecret
+                ? 'cursor-default border-rose-500/55 bg-gradient-to-br from-rose-950/50 via-purple-950/45 to-slate-950/85 shadow-[inset_0_1px_0_rgba(253,164,175,0.22)]'
+                : 'cursor-default border-white/10 bg-slate-900/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
           }`}
         >
           <div className="relative flex h-full w-full items-center gap-1.5 overflow-hidden px-1.5 pr-2 py-1">
@@ -1985,18 +2038,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               {ultReady ? (
                 <div
                   className={`flex h-3.5 items-center justify-center rounded-full border text-[9px] font-bold tracking-wide whitespace-nowrap ${
-                    isUR
-                      ? 'border-amber-200/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
-                      : 'border-amber-400/75 bg-gradient-to-r from-amber-700/90 to-amber-500/85 text-amber-50'
+                    isSecret
+                      ? 'border-rose-300/90 bg-gradient-to-r from-rose-700 via-purple-700 to-amber-500 text-amber-50'
+                      : isUR
+                        ? 'border-amber-200/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
+                        : 'border-amber-400/75 bg-gradient-to-r from-amber-700/90 to-amber-500/85 text-amber-50'
                   }`}
                 >
-                  {isUR ? 'ULT พร้อมใช้!' : 'สกิลพร้อม!'}
+                  {isSecret ? 'GEASS พร้อมใช้!' : isUR ? 'ULT พร้อมใช้!' : 'สกิลพร้อม!'}
                 </div>
               ) : (
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950/90">
                   <div
                     className={`h-full transition-all duration-150 ${
-                      isUR ? 'bg-gradient-to-r from-purple-500 to-fuchsia-400' : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+                      isSecret
+                        ? 'bg-gradient-to-r from-rose-600 via-purple-500 to-amber-400'
+                        : isUR
+                          ? 'bg-gradient-to-r from-purple-500 to-fuchsia-400'
+                          : 'bg-gradient-to-r from-sky-500 to-cyan-300'
                     }`}
                     style={{ width: `${enPct}%` }}
                   />
@@ -2181,6 +2240,42 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               {profile.starFragments.toLocaleString()}
             </span>
           </div>
+
+          {/* Special Event: Free SECRET Hero (Frameless Pixel Icon + Pulsing Red ! Dot) */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setActiveTab('Events');
+            }}
+            title="อีเว้นท์พิเศษ: รับฟรีฮีโร่ SECRET ลูลูช วิทาเนีย"
+            className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
+              activeTab === 'Events' ? 'scale-105 text-rose-200' : 'text-white'
+            }`}
+          >
+            <span className="relative inline-flex shrink-0">
+              <PixelUiIcon
+                src={UI_ICON_URLS.event}
+                alt="อีเว้นท์"
+                size={isShortLandscape ? 20 : 24}
+                className={
+                  activeTab === 'Events'
+                    ? 'drop-shadow-[0_0_9px_rgba(244,63,94,0.95)]'
+                    : !profile.eventLelouchClaimed
+                      ? 'drop-shadow-[0_0_7px_rgba(244,63,94,0.75)]'
+                      : ''
+                }
+              />
+              {!profile.eventLelouchClaimed && (
+                <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                  !
+                </span>
+              )}
+            </span>
+            <span className="gui-float-text text-[11px] font-bold text-rose-200 whitespace-nowrap">
+              อีเว้นท์
+            </span>
+          </button>
 
           {/* Quests (Frameless Pixel Icon + Floating Red Badge) */}
           <button
@@ -3451,6 +3546,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onClaimQuest={handleClaimQuest}
             onRedeemCode={handleRedeemCode}
             onClaimLoginDay={handleClaimLoginDay}
+            onClaimEventLelouch={handleClaimEventLelouch}
             authSession={authSession}
             leaderboardEntries={leaderboardEntries}
             leaderboardLoading={leaderboardLoading}

@@ -35,6 +35,23 @@ interface StripVisualTheme {
 
 function getStripTheme(rarity: RarityType): StripVisualTheme {
   switch (rarity) {
+    case 'SECRET':
+      return {
+        borderClass:
+          'border-rose-500 shadow-[0_0_30px_rgba(244,63,94,0.65),0_0_18px_rgba(126,34,206,0.55),inset_0_1px_0_rgba(254,240,138,0.6)]',
+        bgGradient:
+          'linear-gradient(180deg, rgba(136,19,55,0.65) 0%, rgba(88,28,135,0.48) 44%, rgba(15,23,42,0.94) 86%, rgba(2,6,23,0.98) 100%)',
+        beamGradient:
+          'linear-gradient(180deg, rgba(254,240,138,0.96) 0%, rgba(244,63,94,0.85) 40%, rgba(168,85,247,0.7) 74%, rgba(244,63,94,0.14) 100%)',
+        coreGlow:
+          'radial-gradient(circle at 50% 44%, rgba(244,63,94,0.5) 0%, rgba(168,85,247,0.34) 40%, transparent 74%)',
+        topAccent: 'from-rose-400 via-amber-300 to-purple-500',
+        spriteGlow:
+          'drop-shadow(0 0 16px rgba(244,63,94,0.95)) drop-shadow(0 0 26px rgba(168,85,247,0.75))',
+        hasBeam: true,
+        hasParticles: true,
+        particleColors: ['#F43F5E', '#FDE047', '#C084FC', '#FFFFFF'],
+      };
     case 'UR':
       return {
         borderClass: 'border-rose-400/90 shadow-[0_0_26px_rgba(244,63,94,0.42),inset_0_1px_0_rgba(255,242,204,0.45)]',

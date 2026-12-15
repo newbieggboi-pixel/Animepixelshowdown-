@@ -198,6 +198,7 @@ export interface CombatUnit {
   critRate: number;
   critDamage: number;
   ultDmgBonus: number;
+  dmgReductionPct?: number;
   energyRegenMult: number;
   defIgnore: number;
   energy: number;
@@ -266,6 +267,10 @@ export interface CombatUnit {
   silenceTimer: number;
   defBreakTimer: number;
   antiHealTimer: number;
+  stunTimer: number;
+  atkBuffTimer: number;
+  atkBuffPct: number;
+  critDmgBuffAdd: number;
 }
 
 export interface ActiveProjectile {
@@ -508,6 +513,8 @@ function getUltimateSecondaryColor(vfx?: UltimateVfxType, fallback = '#FACC15'):
       return '#FDA4AF';
     case 'MalevolentShrineSlash':
       return '#FB923C';
+    case 'AbsoluteGeassSigil':
+      return '#C084FC';
     default:
       return fallback;
   }
@@ -556,6 +563,10 @@ function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
     silenceTimer: 0,
     defBreakTimer: 0,
     antiHealTimer: 0,
+    stunTimer: 0,
+    atkBuffTimer: 0,
+    atkBuffPct: 0,
+    critDmgBuffAdd: 0,
   };
 }
 
@@ -591,6 +602,7 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
         critRate: stats.critRate,
         critDamage: stats.critDamage,
         ultDmgBonus: stats.ultDmgBonus,
+        dmgReductionPct: stats.dmgReductionPct,
         energyRegenMult: stats.energyRegenMult,
         defIgnore: rarityInfo.defIgnore,
         energy: 45,
@@ -843,7 +855,11 @@ function computeDamage(
 ) {
   const { multiplier: elemMult, note } = getElementMultiplier(attacker.element, defender.element);
   const isCrit = Math.random() <= attacker.critRate;
-  const critMult = isCrit ? attacker.critDamage : 1.0;
+  const effectiveCritDmg =
+    attacker.critDamage + (attacker.atkBuffTimer > 0 ? attacker.critDmgBuffAdd : 0);
+  const critMult = isCrit ? effectiveCritDmg : 1.0;
+  const effectiveAtk =
+    attacker.atkBuffTimer > 0 ? attacker.atk * (1 + attacker.atkBuffPct) : attacker.atk;
 
   // ShadowMonarch 3-Piece Set Passive: Ignore 30% Target DEF
   const shadowIgnore = !attacker.isEnemy && attacker.activeGearSet === 'ShadowMonarch' ? 0.3 : 0;
@@ -855,15 +871,29 @@ function computeDamage(
   const mitigation = 100 / (100 + effectiveDef);
   const variance = 0.94 + Math.random() * 0.12;
 
-  // VanguardIron 3-Piece Set Passive: -10% damage taken during first 10s of each wave
+  // VanguardIron 2-Piece Set Passive: -10% damage taken during first 10s of each wave
   const vanguardDmgMult =
     !defender.isEnemy && defender.activeGearSet === 'VanguardIron' && world.waveElapsed <= 10
       ? 0.9
       : 1.0;
 
+  // Tank Gear Damage Reduction % (capped at 55%)
+  const gearDmgReductionMult = !defender.isEnemy
+    ? 1 - Math.min(0.55, Math.max(0, defender.dmgReductionPct ?? 0))
+    : 1.0;
+
   const damage = Math.max(
     1,
-    Math.floor(attacker.atk * skillMult * mitigation * elemMult * critMult * vanguardDmgMult * variance)
+    Math.floor(
+      effectiveAtk *
+        skillMult *
+        mitigation *
+        elemMult *
+        critMult *
+        vanguardDmgMult *
+        gearDmgReductionMult *
+        variance
+    )
   );
   return { damage, isCrit, note };
 }
@@ -1236,7 +1266,7 @@ function executeMassiveUltimateRelease(
   world.screenShakeIntensity = 6.2;
   soundFX.playMeleeSlash(true);
 
-  // Deal 5.5x AoE + 25% DEF Ignore + white hit-flash across ALL alive enemies!
+  // Deal True Ultimate AoE + DEF Ignore + white hit-flash across ALL alive enemies!
   for (const tgt of allAliveEnemies) {
     applyImpactDamage(
       world,
@@ -1246,8 +1276,33 @@ function executeMassiveUltimateRelease(
       'ULTIMATE',
       action.kind === 'MELEE_ULT',
       action.defIgnore,
-      null
+      vfxType === 'AbsoluteGeassSigil' ? 'สตั๊นกีอัส!' : null
     );
+    if (vfxType === 'AbsoluteGeassSigil' && tgt.hp > 0) {
+      tgt.stunTimer = Math.max(tgt.stunTimer, 2.2);
+    }
+  }
+
+  // Lelouch's Absolute Geass Tactical Command: Boost entire team's ATK +35% & Crit DMG +45% for 6s
+  if (vfxType === 'AbsoluteGeassSigil') {
+    const allies = unit.isEnemy ? world.enemies : world.heroes;
+    for (const ally of allies) {
+      if (ally.hp > 0) {
+        ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 6.0);
+        ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.35);
+        ally.critDmgBuffAdd = Math.max(ally.critDmgBuffAdd, 0.45);
+        spawnDamagePopup(
+          world,
+          ally.x,
+          ally.y - 8,
+          35,
+          false,
+          'ATK+35% คริ+45%',
+          true,
+          'บัญชาแห่งกีอัส!'
+        );
+      }
+    }
   }
 
   // Optional team heal for Rimuru (SlimeMonarch) — respects Anti-Heal (-50%) debuff!
@@ -1425,7 +1480,7 @@ export function triggerHeroUltimate(
   hero.busyElapsed = 0;
 
   // ==================== CASE A: < UR (R / SR / SSR) -> ACTIVE SKILL (0.60s) ====================
-  if (hero.rarity !== 'UR') {
+  if (hero.rarity !== 'UR' && hero.rarity !== 'SECRET') {
     hero.state = 'WINDUP';
     hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC; // 0.14s brief elemental spark (NO magic circle, NO dim, NO cut-in)
     hero.stateTimer = ACTIVE_SKILL_WINDUP_SEC;
@@ -1545,6 +1600,7 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
 
     const muzzle = getMuzzleCoordinate(unit);
     const ang = Math.atan2(primary.y - muzzle.y, primary.x - muzzle.x);
+    const isLelouch = unit.heroId === 'LelouchViBritannia';
     world.projectiles.push({
       id: world.nextVfxId++,
       attackerUnitId: unit.unitId,
@@ -1553,11 +1609,11 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
       x: muzzle.x,
       y: muzzle.y,
       angle: ang,
-      speed: 280,
-      radius: 4,
+      speed: isLelouch ? 310 : 280,
+      radius: isLelouch ? 5 : 4,
       style: unit.projectileStyle === 'None' ? 'EnergyOrb' : unit.projectileStyle,
-      color: elemColor,
-      coreColor: '#FFFFFF',
+      color: isLelouch ? '#E11D48' : elemColor,
+      coreColor: isLelouch ? '#FDE047' : '#FFFFFF',
       castKind: 'NORMAL',
       isUltimate: false,
       skillMult: action.skillMult,
@@ -1840,6 +1896,14 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
     if (unit.silenceTimer > 0) unit.silenceTimer = Math.max(0, unit.silenceTimer - dt);
     if (unit.defBreakTimer > 0) unit.defBreakTimer = Math.max(0, unit.defBreakTimer - dt);
     if (unit.antiHealTimer > 0) unit.antiHealTimer = Math.max(0, unit.antiHealTimer - dt);
+    if (unit.stunTimer > 0) unit.stunTimer = Math.max(0, unit.stunTimer - dt);
+    if (unit.atkBuffTimer > 0) {
+      unit.atkBuffTimer = Math.max(0, unit.atkBuffTimer - dt);
+      if (unit.atkBuffTimer === 0) {
+        unit.atkBuffPct = 0;
+        unit.critDmgBuffAdd = 0;
+      }
+    }
 
     // Anti-Freeze Watchdog: never allow a unit to remain stuck outside IDLE/VICTORY
     if (unit.state !== 'IDLE' && unit.state !== 'VICTORY') {
@@ -2241,10 +2305,10 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
   // 7. Advance Attack Cooldowns ONLY for units currently in IDLE state (never interrupt active cycles!)
   let urUltQueuedThisTick = world.ultDimTimer > 0.15;
   for (const hero of aliveHeroes) {
-    if (hero.state !== 'IDLE') continue;
+    if (hero.state !== 'IDLE' || hero.stunTimer > 0) continue;
 
     if (opts.autoBattle && hero.energy >= 100 && hero.silenceTimer <= 0) {
-      if (hero.rarity === 'UR') {
+      if (hero.rarity === 'UR' || hero.rarity === 'SECRET') {
         if (!urUltQueuedThisTick) {
           urUltQueuedThisTick = true;
           triggerHeroUltimate(world, hero.slotIndex, opts.onCutIn);
@@ -2285,7 +2349,7 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
   }
 
   for (const enemy of aliveEnemies) {
-    if (enemy.state !== 'IDLE') continue;
+    if (enemy.state !== 'IDLE' || enemy.stunTimer > 0) continue;
 
     // ==================== ELEMENTAL RAID BOSS 3-SKILL AI ====================
     if (enemy.isElementalRaidBoss && enemy.bossElement) {
