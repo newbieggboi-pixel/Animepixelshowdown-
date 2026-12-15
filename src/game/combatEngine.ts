@@ -178,6 +178,7 @@ export interface SmokeSparkParticle {
 export interface CombatUnit {
   unitId: string;
   heroId?: string;
+  stars?: number;
   rarity: RarityType;
   spriteRow: number; // Row 0-14 on the 15-Hero x 5-Frame Master Sprite Sheet
   slotIndex: number;
@@ -570,6 +571,7 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
       units.push({
         unitId: `hero_${idx}`,
         heroId,
+        stars: owned.stars,
         rarity: def.rarity,
         spriteRow: def.spriteRow,
         slotIndex: idx,
@@ -593,7 +595,7 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
         defIgnore: rarityInfo.defIgnore,
         energy: 45,
         attackTimer: 0.24 * idx,
-        ultimateMultiplier: def.ultimateMultiplier,
+        ultimateMultiplier: Number((def.ultimateMultiplier * stats.ultStarMultiplier).toFixed(2)),
         ultimateNameThai: def.ultimateNameThai,
         ultimateTargetType: def.ultimateTargetType,
         ultimateVfx: def.ultimateVfx,

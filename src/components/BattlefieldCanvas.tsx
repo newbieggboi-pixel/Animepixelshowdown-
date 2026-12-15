@@ -1605,7 +1605,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
             dCtx.fillRect(bx, by, Math.round(barW * hpPct), barH);
 
             const fontSize = Math.max(10, Math.round((unit.isBoss ? 5.0 : 4.0) * scale));
-            dCtx.font = `700 ${fontSize}px "Kanit", "Sarabun", sans-serif`;
+            dCtx.font = `700 ${fontSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
             const elem = ELEMENT_INFO[unit.element];
             const labelText = unit.isEnemy ? `[${elem.nameThai}] ${unit.nameThai}` : unit.nameThai;
             const textY = by - 3 * dpr;
@@ -1615,6 +1615,25 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
             dCtx.strokeText(labelText, sx, textY);
             dCtx.fillStyle = unit.isBoss ? '#FCD34D' : unit.isEnemy ? '#E2E8F0' : '#F8FAFC';
             dCtx.fillText(labelText, sx, textY);
+
+            // Glowing golden stars (★) above Hero battle nameplate
+            const heroStars = !unit.isEnemy ? Math.min(5, Math.max(0, unit.stars ?? 0)) : 0;
+            let nextOverheadY = textY - fontSize - 1;
+            if (heroStars > 0) {
+              const starFontSize = Math.max(9, Math.round(3.6 * scale));
+              const starsStr = '★'.repeat(heroStars);
+              dCtx.save();
+              dCtx.font = `800 ${starFontSize}px "Chakra Petch", sans-serif`;
+              dCtx.lineWidth = Math.max(2, Math.round(1.8 * dpr));
+              dCtx.strokeStyle = 'rgba(15, 10, 4, 0.95)';
+              dCtx.strokeText(starsStr, sx, nextOverheadY);
+              dCtx.shadowColor = 'rgba(251, 191, 36, 0.95)';
+              dCtx.shadowBlur = Math.max(4, Math.round(4 * dpr));
+              dCtx.fillStyle = '#FBBF24';
+              dCtx.fillText(starsStr, sx, nextOverheadY);
+              dCtx.restore();
+              nextOverheadY -= starFontSize + 1;
+            }
 
             // Compact active status-effect tags above heroes
             const statusTags: string[] = [];
@@ -1626,11 +1645,11 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
             if (unit.antiHealTimer > 0) statusTags.push('ตัดฮีล');
             if (statusTags.length > 0) {
               const tagSize = Math.max(8, Math.round(3.4 * scale));
-              dCtx.font = `800 ${tagSize}px "Kanit", sans-serif`;
+              dCtx.font = `800 ${tagSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
               const tagStr = statusTags.join('·');
-              dCtx.strokeText(tagStr, sx, textY - fontSize - 1);
+              dCtx.strokeText(tagStr, sx, nextOverheadY);
               dCtx.fillStyle = '#FB7185';
-              dCtx.fillText(tagStr, sx, textY - fontSize - 1);
+              dCtx.fillText(tagStr, sx, nextOverheadY);
             }
           }
 
@@ -1651,7 +1670,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
 
             if (pop.skillLabel) {
               const skillSize = Math.max(9, Math.round(4.4 * scale));
-              dCtx.font = `800 ${skillSize}px "Kanit", sans-serif`;
+              dCtx.font = `800 ${skillSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
               dCtx.lineWidth = Math.max(2, Math.round(2 * dpr));
               dCtx.strokeStyle = '#090C14';
               dCtx.strokeText(pop.skillLabel, sx, sy - dmgFontSize - 1);
@@ -1659,7 +1678,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               dCtx.fillText(pop.skillLabel, sx, sy - dmgFontSize - 1);
             }
 
-            dCtx.font = `800 ${dmgFontSize}px "JetBrains Mono", "Kanit", monospace`;
+            dCtx.font = `800 ${dmgFontSize}px "Silkscreen", "Chakra Petch", monospace`;
             const mainText = pop.isHeal
               ? `+${pop.damage}`
               : pop.isCrit
@@ -1678,7 +1697,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
 
             if (pop.elementNote) {
               const noteSize = Math.max(9, Math.round(4.0 * scale));
-              dCtx.font = `700 ${noteSize}px "Kanit", sans-serif`;
+              dCtx.font = `700 ${noteSize}px "Chakra Petch", "IBM Plex Sans Thai", sans-serif`;
               dCtx.strokeText(pop.elementNote, sx, sy + noteSize + 2);
               dCtx.fillStyle = '#E9D5FF';
               dCtx.fillText(pop.elementNote, sx, sy + noteSize + 2);

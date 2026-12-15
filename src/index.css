@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Pixelify Sans', 'Chakra Petch', 'IBM Plex Sans Thai', system-ui, sans-serif;
+  --font-display: 'Pixelify Sans', 'Chakra Petch', 'IBM Plex Sans Thai', sans-serif;
+  --font-mono: 'Silkscreen', 'Pixelify Sans', 'Chakra Petch', ui-monospace, monospace;
+}
+
 @layer base {
   :root {
     --bg-canvas: #0b0e17;
@@ -22,9 +28,10 @@
     overscroll-behavior: none;
     background-color: #09090b;
     color: var(--text-primary);
-    font-family: 'Noto Sans Thai', system-ui, -apple-system, sans-serif;
-    letter-spacing: 0.01em;
+    font-family: 'Pixelify Sans', 'Chakra Petch', 'IBM Plex Sans Thai', system-ui, sans-serif;
+    letter-spacing: 0.015em;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     touch-action: manipulation;
   }
 
@@ -45,19 +52,58 @@
   h2,
   h3,
   .font-display {
-    font-family: 'Kanit', 'Noto Sans Thai', sans-serif;
+    font-family: 'Pixelify Sans', 'Chakra Petch', 'IBM Plex Sans Thai', sans-serif;
+    text-shadow: 0 2px 0 rgba(0, 0, 0, 0.9);
   }
 
   code,
   pre,
   .font-mono {
-    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-family: 'Silkscreen', 'Pixelify Sans', 'Chakra Petch', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .font-pixel-retro {
+    font-family: 'Press Start 2P', 'Silkscreen', 'Chakra Petch', monospace;
+    font-variant-numeric: tabular-nums;
   }
 }
 
 .pixelated {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
+}
+
+/* ==================== FRAMELESS FLOATING PIXEL GUI UTILITIES ==================== */
+.gui-float-text {
+  text-shadow:
+    0 2px 0 rgba(0, 0, 0, 0.98),
+    0 -1px 0 rgba(0, 0, 0, 0.85),
+    1px 0 0 rgba(0, 0, 0, 0.85),
+    -1px 0 0 rgba(0, 0, 0, 0.85),
+    0 0 8px rgba(0, 0, 0, 0.92);
+}
+
+.gui-float-btn {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), filter 150ms ease;
+}
+
+.gui-float-btn:hover:not(:disabled) {
+  transform: translateY(-2px) scale(1.06);
+  filter: brightness(1.12);
+}
+
+.gui-float-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+.gui-pixel-icon {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.9)) drop-shadow(0 0 2px rgba(0, 0, 0, 0.85));
 }
 
 .pixel-border {
@@ -429,154 +475,86 @@
     0 0 26px rgba(230, 199, 134, 0.14);
 }
 
-/* ==================== CHAMFERED OCTAGONAL CUT-CORNER FRAMES (SECTION 1) ==================== */
+/* ==================== MODERN LUXURY DARK-GLASS FRAMES & SURFACES ==================== */
 .ui-chamfer-shell {
   position: relative;
-  filter:
-    drop-shadow(0 20px 42px rgba(2, 4, 12, 0.84))
-    drop-shadow(0 0 18px rgba(230, 199, 134, 0.18));
+  filter: drop-shadow(0 24px 48px rgba(2, 6, 23, 0.85));
 }
 
 .ui-chamfer-border {
   position: relative;
-  padding: 1.5px;
+  padding: 1px;
+  border-radius: 18px;
   background: linear-gradient(
-    135deg,
-    #fff2cc 0%,
-    #e6c786 24%,
-    rgba(138, 108, 56, 0.72) 52%,
-    #e6c786 82%,
-    #fff2cc 100%
+    145deg,
+    rgba(251, 191, 36, 0.42) 0%,
+    rgba(255, 255, 255, 0.14) 28%,
+    rgba(251, 191, 36, 0.18) 65%,
+    rgba(251, 191, 36, 0.36) 100%
   );
-  clip-path: polygon(
-    18px 0,
-    calc(100% - 18px) 0,
-    100% 18px,
-    100% calc(100% - 18px),
-    calc(100% - 18px) 100%,
-    18px 100%,
-    0 calc(100% - 18px),
-    0 18px
-  );
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 
 .ui-chamfer-surface {
   position: relative;
+  border-radius: 17px;
   background: linear-gradient(
-    160deg,
-    rgba(22, 29, 50, 0.90) 0%,
-    rgba(15, 20, 34, 0.88) 54%,
-    rgba(11, 14, 24, 0.92) 100%
+    165deg,
+    rgba(15, 23, 42, 0.90) 0%,
+    rgba(8, 12, 26, 0.92) 52%,
+    rgba(2, 6, 23, 0.95) 100%
   );
-  backdrop-filter: blur(10px);
-  clip-path: polygon(
-    17px 0,
-    calc(100% - 17px) 0,
-    100% 17px,
-    100% calc(100% - 17px),
-    calc(100% - 17px) 100%,
-    17px 100%,
-    0 calc(100% - 17px),
-    0 17px
-  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 -1px 0 rgba(251, 191, 36, 0.08);
 }
 
-/* Inner secondary champagne-gold chamfered hairline (double border) */
+/* Subtle luxury glass inner accent */
 .ui-chamfer-inner-line {
   pointer-events: none;
   position: absolute;
-  inset: 5px;
-  padding: 1px;
-  background: linear-gradient(
-    145deg,
-    rgba(255, 242, 204, 0.42) 0%,
-    rgba(230, 199, 134, 0.16) 48%,
-    rgba(230, 199, 134, 0.36) 100%
-  );
-  clip-path: polygon(
-    13px 0,
-    calc(100% - 13px) 0,
-    100% 13px,
-    100% calc(100% - 13px),
-    calc(100% - 13px) 100%,
-    13px 100%,
-    0 calc(100% - 13px),
-    0 13px
-  );
+  inset: 1px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
   z-index: 2;
 }
 
-.ui-chamfer-inner-line::after {
-  content: '';
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: transparent;
-  clip-path: polygon(
-    12px 0,
-    calc(100% - 12px) 0,
-    100% 12px,
-    100% calc(100% - 12px),
-    calc(100% - 12px) 100%,
-    12px 100%,
-    0 calc(100% - 12px),
-    0 12px
-  );
-}
-
-/* Compact chamfered card / slot (Section 1 / Section 6) */
+/* Sleek dark-glass card / slot */
 .ui-chamfer-card {
   position: relative;
-  padding: 1.5px;
+  padding: 1px;
+  border-radius: 12px;
   background: linear-gradient(
-    140deg,
-    rgba(255, 242, 204, 0.72) 0%,
-    rgba(230, 199, 134, 0.34) 45%,
-    rgba(130, 102, 54, 0.42) 100%
+    145deg,
+    rgba(251, 191, 36, 0.28) 0%,
+    rgba(255, 255, 255, 0.09) 48%,
+    rgba(251, 191, 36, 0.18) 100%
   );
-  clip-path: polygon(
-    11px 0,
-    calc(100% - 11px) 0,
-    100% 11px,
-    100% calc(100% - 11px),
-    calc(100% - 11px) 100%,
-    11px 100%,
-    0 calc(100% - 11px),
-    0 11px
-  );
+  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
 }
 
 .ui-chamfer-card-inner {
-  background: linear-gradient(160deg, rgba(19, 25, 44, 0.94) 0%, rgba(12, 16, 28, 0.95) 100%);
-  clip-path: polygon(
-    10px 0,
-    calc(100% - 10px) 0,
-    100% 10px,
-    100% calc(100% - 10px),
-    calc(100% - 10px) 100%,
-    10px 100%,
-    0 calc(100% - 10px),
-    0 10px
-  );
+  border-radius: 11px;
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.86) 0%, rgba(2, 6, 23, 0.92) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-/* ==================== POINTED HEXAGONAL BUTTONS & ULTIMATE BAR (SECTIONS 3 & 4) ==================== */
+/* ==================== MODERN LUXURY METALLIC BUTTONS & ULTIMATE BAR ==================== */
 .ui-hex-confirm {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5px;
-  background: linear-gradient(90deg, #fff2cc 0%, #e6c786 35%, #b58d46 70%, #fff2cc 100%);
-  clip-path: polygon(
-    12px 0,
-    calc(100% - 12px) 0,
-    100% 50%,
-    calc(100% - 12px) 100%,
-    12px 100%,
-    0 50%
-  );
-  filter: drop-shadow(0 0 12px rgba(230, 199, 134, 0.34));
+  padding: 1px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #fef08a 0%, #f59e0b 45%, #d97706 75%, #fde68a 100%);
+  box-shadow:
+    0 6px 20px rgba(245, 158, 11, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .ui-hex-confirm-inner {
@@ -586,15 +564,9 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  background: linear-gradient(180deg, #695537 0%, #443624 52%, #292017 100%);
-  clip-path: polygon(
-    11px 0,
-    calc(100% - 11px) 0,
-    100% 50%,
-    calc(100% - 11px) 100%,
-    11px 100%,
-    0 50%
-  );
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(180, 120, 32, 0.92) 0%, rgba(120, 74, 18, 0.96) 55%, rgba(68, 42, 12, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 251, 235, 0.28);
 }
 
 .ui-hex-cancel {
@@ -602,16 +574,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5px;
-  background: linear-gradient(90deg, rgba(230, 199, 134, 0.55) 0%, rgba(148, 163, 184, 0.45) 50%, rgba(230, 199, 134, 0.55) 100%);
-  clip-path: polygon(
-    12px 0,
-    calc(100% - 12px) 0,
-    100% 50%,
-    calc(100% - 12px) 100%,
-    12px 100%,
-    0 50%
-  );
+  padding: 1px;
+  border-radius: 11px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(148, 163, 184, 0.14) 55%, rgba(251, 191, 36, 0.22) 100%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
 
 .ui-hex-cancel-inner {
@@ -621,15 +587,9 @@
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
-  background: linear-gradient(180deg, rgba(28, 35, 58, 0.94) 0%, rgba(15, 20, 34, 0.96) 100%);
-  clip-path: polygon(
-    11px 0,
-    calc(100% - 11px) 0,
-    100% 50%,
-    calc(100% - 11px) 100%,
-    11px 100%,
-    0 50%
-  );
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.88) 0%, rgba(15, 23, 42, 0.94) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .ui-hex-ult {
@@ -637,17 +597,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1.5px;
-  background: linear-gradient(90deg, #e6c786 0%, #fff2cc 50%, #e6c786 100%);
-  clip-path: polygon(
-    10px 0,
-    calc(100% - 10px) 0,
-    100% 50%,
-    calc(100% - 10px) 100%,
-    10px 100%,
-    0 50%
-  );
-  filter: drop-shadow(0 0 10px rgba(230, 199, 134, 0.5));
+  padding: 1px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #f59e0b 0%, #fef08a 50%, #f59e0b 100%);
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.45);
 }
 
 .ui-hex-ult-inner {
@@ -656,57 +609,56 @@
   height: 100%;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #2b2435 0%, #14182a 55%, #0b0e17 100%);
-  clip-path: polygon(
-    9px 0,
-    calc(100% - 9px) 0,
-    100% 50%,
-    calc(100% - 9px) 100%,
-    9px 100%,
-    0 50%
-  );
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(45, 31, 66, 0.95) 0%, rgba(15, 23, 42, 0.98) 100%);
 }
 
-/* Header plaque floating at top of modal (Section 1: ELEMENTAL RAID) */
+/* Sleek glass pill plaque at top of modal */
 .ui-modal-plaque {
-  padding: 1.5px;
-  background: linear-gradient(90deg, #9c7938 0%, #fff2cc 50%, #9c7938 100%);
-  clip-path: polygon(
-    12px 0,
-    calc(100% - 12px) 0,
-    100% 50%,
-    calc(100% - 12px) 100%,
-    12px 100%,
-    0 50%
-  );
+  padding: 1px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.35) 0%, rgba(254, 240, 138, 0.75) 50%, rgba(251, 191, 36, 0.35) 100%);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
 .ui-modal-plaque-inner {
-  background: linear-gradient(180deg, #1b2238 0%, #101526 100%);
-  clip-path: polygon(
-    11px 0,
-    calc(100% - 11px) 0,
-    100% 50%,
-    calc(100% - 11px) 100%,
-    11px 100%,
-    0 50%
-  );
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.94) 0%, rgba(2, 6, 23, 0.96) 100%);
 }
 
 .ui-gold-bevel {
-  background: linear-gradient(180deg, rgba(230, 199, 134, 0.34) 0%, rgba(156, 121, 56, 0.28) 55%, rgba(28, 24, 18, 0.90) 100%);
-  border: 1px solid rgba(230, 199, 134, 0.85);
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.24) 0%, rgba(180, 83, 9, 0.22) 55%, rgba(15, 23, 42, 0.88) 100%);
+  border: 1px solid rgba(251, 191, 36, 0.48);
   box-shadow:
-    inset 0 1px 0 rgba(255, 242, 204, 0.45),
-    0 0 16px rgba(230, 199, 134, 0.26);
+    inset 0 1px 0 rgba(254, 243, 199, 0.22),
+    0 4px 14px rgba(245, 158, 11, 0.16);
 }
 
 .ui-obsidian-pill {
-  background: linear-gradient(180deg, rgba(22, 28, 48, 0.92) 0%, rgba(15, 20, 34, 0.94) 100%);
-  border: 1px solid rgba(230, 199, 134, 0.42);
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.84) 0%, rgba(2, 6, 23, 0.90) 100%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.10);
   box-shadow:
-    inset 0 1px 0 rgba(255, 242, 204, 0.14),
-    0 4px 12px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px rgba(0, 0, 0, 0.38);
+}
+
+.luxury-glass-panel {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.82) 0%, rgba(2, 6, 23, 0.88) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.star-glow-gold {
+  color: #fbbf24;
+  text-shadow:
+    0 0 6px rgba(251, 191, 36, 0.85),
+    0 0 14px rgba(245, 158, 11, 0.55);
 }
 
 /* Tactile Spring Bounce Button (0.90 press in 60ms -> elastic overshoot settle 240ms) */
@@ -1010,6 +962,67 @@
 
 .animate-gear-fail-shake {
   animation: gearFailShake 0.44s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+/* ==================== VERTICAL BANNER-STRIP GACHA SUMMARY ANIMATIONS ==================== */
+@keyframes gachaBannerStripIn {
+  0% {
+    opacity: 0;
+    transform: translateY(34px) scaleY(0.86);
+    filter: brightness(1.65);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-4px) scaleY(1.02);
+    filter: brightness(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+    filter: brightness(1);
+  }
+}
+
+@keyframes gachaLightBeamPulse {
+  0%, 100% {
+    opacity: 0.62;
+    transform: scaleX(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scaleX(1.08);
+  }
+}
+
+@keyframes gachaParticleRise {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.5);
+  }
+  25% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-130px) scale(1.15);
+  }
+}
+
+.gacha-banner-strip {
+  animation: gachaBannerStripIn 0.48s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation-delay: calc(var(--stagger-i, 0) * 60ms);
+  will-change: transform, opacity;
+}
+
+.gacha-light-beam {
+  animation: gachaLightBeamPulse 2.4s ease-in-out infinite;
+}
+
+.gacha-sparkle-particle {
+  animation: gachaParticleRise 2.6s ease-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

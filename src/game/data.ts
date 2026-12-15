@@ -84,8 +84,9 @@ export interface OwnedHeroData {
   id: string;
   level: number;
   levelCap: 20 | 40 | 60 | 80;
-  stars: number; // 0 to 6
-  copies: number; // Hero Awakening Copies (ร่างซ้ำสำหรับอัปดาว)
+  stars: number; // 0 to 5
+  copies: number; // Legacy duplicate counter (kept for save migration)
+  shards: number; // Hero Shards (ชิ้นส่วนฮีโร่: +10 per duplicate)
   traitId: string | null;
 }
 
@@ -136,6 +137,21 @@ export const ITEM_ICON_URLS = {
   Wind: '/assets/items/stone_wind.png',
   Light: '/assets/items/stone_light.png',
   Dark: '/assets/items/stone_dark.png',
+} as const;
+
+export const UI_ICON_URLS = {
+  battle: '/assets/ui/icon_battle.png',
+  heroes: '/assets/ui/icon_heroes.png',
+  bag: '/assets/ui/icon_bag.png',
+  summon: '/assets/ui/icon_summon.png',
+  stage: '/assets/ui/icon_stage.png',
+  quest: '/assets/ui/icon_quest.png',
+  login7: '/assets/ui/icon_login7.png',
+  redeem: '/assets/ui/icon_redeem.png',
+  rank: '/assets/ui/icon_rank.png',
+  gem: '/assets/ui/icon_gem.png',
+  gold: '/assets/ui/icon_gold.png',
+  audio: '/assets/ui/icon_audio.png',
 } as const;
 
 export const STAGE_BACKGROUNDS = {
@@ -207,6 +223,7 @@ export interface EffectiveHeroStats {
   critRate: number;
   critDamage: number;
   ultDmgBonus: number;
+  ultStarMultiplier: number;
   energyRegenMult: number;
   combatPower: number;
   activeSetId: GearSetId | null;
@@ -289,7 +306,9 @@ export interface PlayerProfile {
 
 export const UR_PITY_THRESHOLD = 150;
 export const SSR_PITY_THRESHOLD = 50;
-export const MAX_HERO_STARS = 6;
+export const MAX_HERO_STARS = 5;
+export const HERO_DUPLICATE_SHARDS = 10;
+export const HERO_STAR_BOOST_PER_LEVEL = 0.15; // +15% HP, ATK, DEF & Ultimate multiplier per star
 
 export const RARITY_ORDER: Record<RarityType, number> = {
   R: 1,
@@ -589,35 +608,33 @@ export function rollRandomTrait(): TraitDefinition {
   return pool[Math.floor(Math.random() * pool.length)] ?? TRAITS.strong;
 }
 
-// ==================== STAR LIMIT-BREAK (1★ -> 6★) ====================
+// ==================== STAR UPGRADE PROGRESSION (0★ -> 5★) ====================
 export interface StarUpgradeRequirement {
   nextStar: number;
-  copiesNeeded: number;
-  starFragmentsNeeded: number;
+  shardsNeeded: number;
+  goldCost: number;
 }
 
-const BASE_STAR_TABLE: Record<number, { copies: number; fragments: number }> = {
-  1: { copies: 1, fragments: 15 },
-  2: { copies: 1, fragments: 20 },
-  3: { copies: 1, fragments: 50 },
-  4: { copies: 2, fragments: 120 },
-  5: { copies: 3, fragments: 250 },
-  6: { copies: 4, fragments: 500 },
+const STAR_UPGRADE_TABLE: Record<number, { shards: number; gold: number }> = {
+  1: { shards: 10, gold: 500 },
+  2: { shards: 20, gold: 1500 },
+  3: { shards: 30, gold: 3500 },
+  4: { shards: 40, gold: 7000 },
+  5: { shards: 50, gold: 12000 },
 };
 
 export function getStarUpgradeRequirement(
   currentStars: number,
-  rarity: RarityType
+  _rarity?: RarityType
 ): StarUpgradeRequirement | null {
   if (currentStars >= MAX_HERO_STARS) return null;
-  const nextStar = currentStars + 1;
-  const base = BASE_STAR_TABLE[nextStar];
-  if (!base) return null;
-  const mult = RARITY_INFO[rarity].fragmentScale;
+  const nextStar = Math.max(1, Math.floor(currentStars) + 1);
+  const row = STAR_UPGRADE_TABLE[nextStar];
+  if (!row) return null;
   return {
     nextStar,
-    copiesNeeded: base.copies,
-    starFragmentsNeeded: Math.round(base.fragments * mult),
+    shardsNeeded: row.shards,
+    goldCost: row.gold,
   };
 }
 
@@ -2606,6 +2623,7 @@ export function calculateHeroStats(
       critRate: 0.05,
       critDamage: 1.5,
       ultDmgBonus: 0,
+      ultStarMultiplier: 1,
       energyRegenMult: 1,
       combatPower: 0,
       activeSetId: null,
@@ -2613,16 +2631,19 @@ export function calculateHeroStats(
   }
 
   const clampedLevel = Math.min(owned.levelCap, Math.max(1, owned.level));
+  const clampedStars = Math.max(0, Math.min(MAX_HERO_STARS, Math.floor(owned.stars || 0)));
   const breakthroughTier = owned.levelCap === 80 ? 3 : owned.levelCap === 60 ? 2 : owned.levelCap === 40 ? 1 : 0;
   const rarityGrowth = RARITY_INFO[def.rarity].levelGrowth; // R: 7%, SR: 8.5%, SSR: 10.5%, UR: 14%
   const levelMult = 1 + (clampedLevel - 1) * rarityGrowth + breakthroughTier * 0.14;
-  const starMult = 1 + (Math.max(1, owned.stars) - 1) * 0.22;
+  // Each Star permanently boosts HP, ATK, DEF and Ultimate Skill multiplier by +15%
+  const starMult = 1 + clampedStars * HERO_STAR_BOOST_PER_LEVEL;
+  const ultStarMultiplier = 1 + clampedStars * HERO_STAR_BOOST_PER_LEVEL;
   const totalMult = levelMult * starMult;
 
   let hp = Math.floor(def.baseHP * totalMult);
   let atk = Math.floor(def.baseATK * totalMult);
   let defStat = Math.floor(def.baseDEF * totalMult);
-  let spd = Math.floor(def.baseSPD * (1 + (Math.max(1, owned.stars) - 1) * 0.05));
+  let spd = Math.floor(def.baseSPD * (1 + clampedStars * 0.03));
   let critRate = def.critRate;
   let critDamage = def.critDamage;
   let ultDmgBonus = 0;
@@ -2684,7 +2705,7 @@ export function calculateHeroStats(
       atk * 2.4 +
       defStat * 1.6 +
       spd * 1.8 +
-      (def.ultimateMultiplier + ultDmgBonus) * 120 +
+      (def.ultimateMultiplier * ultStarMultiplier + ultDmgBonus) * 120 +
       critRate * 400 +
       critDamage * 120 +
       (activeSet ? 320 : 0)
@@ -2698,6 +2719,7 @@ export function calculateHeroStats(
     critRate,
     critDamage,
     ultDmgBonus,
+    ultStarMultiplier,
     energyRegenMult,
     combatPower,
     activeSetId: setStatus.activeSetId,
@@ -3047,6 +3069,7 @@ export function createStarterProfile(): PlayerProfile {
         levelCap: 20,
         stars: 0,
         copies: 0,
+        shards: 0,
         traitId: null,
       },
     },
@@ -3118,12 +3141,17 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
           const parsedStars = Number.isFinite(Number(data.stars))
             ? Math.max(0, Math.min(MAX_HERO_STARS, Math.floor(Number(data.stars))))
             : 0;
+          const legacyCopies = Math.max(0, Math.floor(Number(data.copies) || 0));
+          const parsedShards = Number.isFinite(Number((data as Partial<OwnedHeroData>).shards))
+            ? Math.max(0, Math.floor(Number((data as Partial<OwnedHeroData>).shards)))
+            : legacyCopies * HERO_DUPLICATE_SHARDS;
           validOwned[id] = {
             id,
             level: Math.max(prev?.level ?? 1, Math.min(cap, Math.max(1, Number(data.level) || 1))),
             levelCap: prev ? (Math.max(prev.levelCap, cap) as 20 | 40 | 60 | 80) : cap,
             stars: prev ? Math.max(prev.stars, parsedStars) : parsedStars,
-            copies: (prev?.copies ?? 0) + Math.max(0, Number(data.copies) || 0),
+            copies: (prev?.copies ?? 0) + legacyCopies,
+            shards: (prev?.shards ?? 0) + parsedShards,
             traitId: data.traitId && TRAITS[data.traitId] ? data.traitId : (prev?.traitId ?? null),
           };
         }

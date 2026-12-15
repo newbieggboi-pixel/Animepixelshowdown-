@@ -11,14 +11,10 @@ import {
   Gem,
   Sword,
   Zap,
-  ScrollText,
   Gift,
-  CalendarDays,
   CheckCircle2,
   Clock,
-  Ticket,
   Crown,
-  Trophy,
   RefreshCw,
   User,
   UserCheck,
@@ -34,6 +30,7 @@ import {
   HERO_LIST,
   GACHA_BANNER_RATES,
   ITEM_ICON_URLS,
+  UI_ICON_URLS,
   RARITY_INFO,
   ELEMENT_INFO,
   GEAR_SLOTS,
@@ -84,9 +81,11 @@ import {
   CurrencyKitIcon,
   GlowingElementOrb,
   ItemSheetIcon,
+  PixelUiIcon,
   SummonTicketIcon,
 } from './ModernUiKit';
 import { GachaCutscene } from './GachaCutscene';
+import { GachaResultOverlay } from './GachaResultOverlay';
 import { ModeSelectionModal } from './ModeSelectionModal';
 
 const GACHA_ALTAR_BG = '/src/assets/images/gacha_astral_altar_1796804545294.jpg';
@@ -97,9 +96,11 @@ export interface SummonPullResult {
   heroId: string;
   nameThai: string;
   rarity: RarityType;
+  element?: ElementType;
   isNew: boolean;
   keptAsCopy: boolean;
   wasSalvaged: boolean;
+  shardsGained: number;
   soulShardsGained: number;
   starFragmentsGained: number;
 }
@@ -221,6 +222,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const [summonBanner, setSummonBanner] = useState<'limited' | 'standard'>('limited');
   const [pendingCutscenePulls, setPendingCutscenePulls] = useState<SummonPullResult[] | null>(null);
   const [lastPulls, setLastPulls] = useState<SummonPullResult[] | null>(null);
+  const [showResultSummary, setShowResultSummary] = useState(false);
   const [shakingGearUid, setShakingGearUid] = useState<string | null>(null);
   const [enhanceFeedback, setEnhanceFeedback] = useState<{
     uid: string;
@@ -255,6 +257,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const handleCutsceneFinish = useCallback(() => {
     setLastPulls(pendingCutscenePulls);
     setPendingCutscenePulls(null);
+    if (pendingCutscenePulls && pendingCutscenePulls.length > 0) {
+      setShowResultSummary(true);
+    }
   }, [pendingCutscenePulls]);
 
   const handleTriggerEnhance = useCallback(
@@ -276,7 +281,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
     [onEnhanceGear]
   );
 
-  if (activeTab === 'Play' && !pendingCutscenePulls) return null;
+  if (activeTab === 'Play' && !pendingCutscenePulls && !showResultSummary) return null;
 
   const totalSquadCP = profile.equippedSquad.reduce((sum, heroId) => {
     const owned = profile.ownedHeroes[heroId];
@@ -289,9 +294,19 @@ export const GameModals: React.FC<GameModalsProps> = ({
     return cpB - cpA;
   });
 
+  const readyToStarUpCount = ownedHeroList.reduce((acc, hero) => {
+    const owned = profile.ownedHeroes[hero.id];
+    const req = owned ? getStarUpgradeRequirement(owned.stars, hero.rarity) : null;
+    if (req && (owned.shards ?? 0) >= req.shardsNeeded && profile.gold >= req.goldCost) {
+      return acc + 1;
+    }
+    return acc;
+  }, 0);
+
   const handleSummonClick = (count: 1 | 10) => {
     const res = onSummon(count, summonBanner);
     if (res && res.length > 0) {
+      setShowResultSummary(false);
       setLastPulls(null);
       setPendingCutscenePulls(res);
     }
@@ -313,6 +328,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
         <GachaCutscene pulls={pendingCutscenePulls} onComplete={handleCutsceneFinish} />
       )}
 
+      {showResultSummary && lastPulls && lastPulls.length > 0 && !pendingCutscenePulls && (
+        <GachaResultOverlay
+          pulls={lastPulls}
+          gems={profile.gems}
+          bannerLabel={summonBanner === 'limited' ? 'ตู้ลิมิเต็ด UR' : 'ตู้ปกติ'}
+          onClose={() => setShowResultSummary(false)}
+          onSummonAgain={handleSummonClick}
+        />
+      )}
+
       {activeTab !== 'Play' && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080F]/86 p-2 sm:p-3 backdrop-blur-xs"
@@ -323,24 +348,40 @@ export const GameModals: React.FC<GameModalsProps> = ({
             key={activeTab}
             className="flex max-h-[85dvh] w-full max-w-5xl flex-col"
           >
-            {/* Compact Chamfered Modal Header */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#E6C786]/28 bg-[#0E1324]/95 px-3 py-2 sm:px-4 sm:py-2.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-2 pl-1">
-                <div className="ui-modal-plaque">
-                  <div className="ui-modal-plaque-inner !px-2.5 !py-1">
-                    <span className="inline-block h-1.5 w-1.5 rotate-45 bg-[#FFF2CC] shadow-[0_0_6px_#E6C786]" />
-                    <h2 className="font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
-                      {activeTab === 'Heroes' && 'ทำเนียบฮีโร่ · นิสัย · อัปดาว'}
-                      {activeTab === 'Bag' && 'กระเป๋าอุปกรณ์ & ไอเทม'}
-                      {activeTab === 'Summon' && 'แท่นอัญเชิญจันทราทมิฬ'}
-                      {activeTab === 'Modes' && 'เลือกโหมดด่าน & บอสเรด'}
-                      {activeTab === 'Quests' && 'ภารกิจรายวัน & รายสัปดาห์'}
-                      {activeTab === 'Redeem' && 'แลกรหัสรับของรางวัล'}
-                      {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
-                      {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
-                    </h2>
-                  </div>
-                </div>
+            {/* Sleek Minimal Pixel Modal Header */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/90 px-3 py-2 sm:px-4 sm:py-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <PixelUiIcon
+                  src={
+                    activeTab === 'Heroes'
+                      ? UI_ICON_URLS.heroes
+                      : activeTab === 'Bag'
+                        ? UI_ICON_URLS.bag
+                        : activeTab === 'Summon'
+                          ? UI_ICON_URLS.summon
+                          : activeTab === 'Modes'
+                            ? UI_ICON_URLS.stage
+                            : activeTab === 'Quests'
+                              ? UI_ICON_URLS.quest
+                              : activeTab === 'Redeem'
+                                ? UI_ICON_URLS.redeem
+                                : activeTab === 'Login7'
+                                  ? UI_ICON_URLS.login7
+                                  : UI_ICON_URLS.rank
+                  }
+                  alt={activeTab}
+                  size={24}
+                />
+                <h2 className="gui-float-text font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
+                  {activeTab === 'Heroes' && 'ทำเนียบฮีโร่ · นิสัย · อัปดาว'}
+                  {activeTab === 'Bag' && 'กระเป๋าอุปกรณ์ & ไอเทม'}
+                  {activeTab === 'Summon' && 'แท่นอัญเชิญจันทราทมิฬ'}
+                  {activeTab === 'Modes' && 'เลือกโหมดด่าน & บอสเรด'}
+                  {activeTab === 'Quests' && 'ภารกิจรายวัน & รายสัปดาห์'}
+                  {activeTab === 'Redeem' && 'แลกรหัสรับของรางวัล'}
+                  {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
+                  {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
+                </h2>
                 {activeTab === 'Heroes' && (
                   <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
                     CP {totalSquadCP.toLocaleString()} · {Object.keys(profile.ownedHeroes).length}/{HERO_LIST.length}
@@ -399,17 +440,18 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   </span>
                 )}
               </div>
-              <ChamferButton
-                variant="cancel"
-                innerClassName="px-2.5 py-1 text-xs"
+              <button
+                type="button"
                 onClick={() => {
                   soundFX.playModalClose();
                   onClose();
                 }}
+                aria-label="ปิดหน้าต่าง"
+                className="gui-float-btn flex items-center gap-1 border-none bg-transparent px-1.5 py-0.5 text-xs font-bold text-slate-300 shadow-none hover:text-amber-200"
               >
-                <X className="h-3.5 w-3.5 text-[#E6C786]" />
-                <span>ปิด</span>
-              </ChamferButton>
+                <X className="h-4 w-4 text-amber-300" />
+                <span className="gui-float-text">ปิด</span>
+              </button>
             </div>
 
             {/* Compact Scrollable Modal Body */}
@@ -417,19 +459,19 @@ export const GameModals: React.FC<GameModalsProps> = ({
               {/* ================= HEROES TAB ================= */}
               {activeTab === 'Heroes' && (
                 <div className="space-y-2.5">
-                  {/* Slim Sub-Navigation & Auto-Equip */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6C786]/20 pb-2">
-                    <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-lg border border-[#E6C786]/25 bg-[#0B0E17] p-0.5">
+                  {/* Slim Hairline Sub-Navigation & Auto-Equip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                    <div className="no-scrollbar flex items-center gap-3 overflow-x-auto">
                       <button
                         type="button"
                         onClick={() => {
                           soundFX.playUiClick();
                           setHeroSubTab('roster');
                         }}
-                        className={`ui-spring-btn flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
                           heroSubTab === 'roster'
-                            ? 'ui-gold-bevel text-[#FFF2CC]'
-                            : 'text-slate-400 hover:text-slate-100'
+                            ? 'border-amber-400 text-amber-200'
+                            : 'border-transparent text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         <LockOpen className="h-3 w-3" />
@@ -441,10 +483,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           soundFX.playUiClick();
                           setHeroSubTab('gear');
                         }}
-                        className={`ui-spring-btn flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
                           heroSubTab === 'gear'
-                            ? 'ui-gold-bevel text-[#FFF2CC]'
-                            : 'text-slate-400 hover:text-slate-100'
+                            ? 'border-amber-400 text-amber-200'
+                            : 'border-transparent text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         <Sword className="h-3 w-3" />
@@ -456,10 +498,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           soundFX.playUiClick();
                           setHeroSubTab('traits');
                         }}
-                        className={`ui-spring-btn flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
                           heroSubTab === 'traits'
-                            ? 'ui-gold-bevel text-[#FFF2CC]'
-                            : 'text-slate-400 hover:text-slate-100'
+                            ? 'border-amber-400 text-amber-200'
+                            : 'border-transparent text-slate-400 hover:text-slate-100'
                         }`}
                       >
                         <Dices className="h-3 w-3" />
@@ -471,14 +513,14 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           soundFX.playUiClick();
                           setHeroSubTab('stars');
                         }}
-                        className={`ui-spring-btn flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
+                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
                           heroSubTab === 'stars'
-                            ? 'ui-gold-bevel text-[#FFF2CC]'
-                            : 'text-slate-400 hover:text-slate-100'
+                            ? 'border-amber-400 text-amber-200'
+                            : 'border-transparent text-slate-400 hover:text-slate-100'
                         }`}
                       >
-                        <Star className="h-3 w-3" />
-                        อัปดาว ({profile.starFragments})
+                        <Star className="h-3 w-3 text-amber-300" />
+                        อัปดาว{readyToStarUpCount > 0 ? ` (${readyToStarUpCount})` : ''}
                       </button>
                     </div>
 
@@ -561,19 +603,31 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 profile.gold >= btReq.goldCost &&
                                 ownedElemStones >= btReq.stonesCost
                             );
+                            const starReq = owned
+                              ? getStarUpgradeRequirement(owned.stars, hero.rarity)
+                              : null;
+                            const heroShards = owned?.shards ?? 0;
+                            const canStarUp = Boolean(
+                              starReq &&
+                                heroShards >= starReq.shardsNeeded &&
+                                profile.gold >= starReq.goldCost
+                            );
+                            const starCount = owned
+                              ? Math.max(0, Math.min(MAX_HERO_STARS, owned.stars))
+                              : 0;
 
                             return (
                               <div
                                 key={hero.id}
                                 style={{ '--stagger-i': Math.min(heroIdx, 8) } as React.CSSProperties}
-                                className={`ui-card-stagger relative flex flex-col justify-between gap-1.5 rounded-lg border p-1.5 transition-colors ${
+                                className={`ui-card-stagger relative flex flex-col justify-between gap-1.5 rounded-xl border p-2 backdrop-blur-md transition-all ${
                                   inSquad
                                     ? hero.rarity === 'UR'
-                                      ? 'border-[#E6C786] bg-gradient-to-b from-[#25153A] to-[#111526] shadow-[0_0_12px_rgba(230,199,134,0.22)]'
-                                      : 'border-[#E6C786]/75 bg-[#151B31]'
+                                      ? 'border-amber-400/70 bg-gradient-to-b from-purple-950/75 via-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
+                                      : 'border-amber-400/50 bg-slate-900/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                                     : owned
-                                      ? 'border-[#E6C786]/30 bg-[#101526]'
-                                      : 'border-slate-800/60 bg-[#0D101D] opacity-60'
+                                      ? 'border-white/10 bg-slate-900/65 hover:border-amber-400/35'
+                                      : 'border-white/5 bg-slate-950/70 opacity-55'
                                 }`}
                               >
                                 {/* Top: Sprite + Compact Identity */}
@@ -581,8 +635,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                   <div className="flex w-full items-center justify-between gap-1">
                                     <RarityBadge rarity={hero.rarity} compact />
                                     {owned ? (
-                                      <span className="font-mono text-[10px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
-                                        Lv.{owned.level} ★{owned.stars}
+                                      <span className="font-mono text-[10px] font-bold text-slate-200 tabular-nums whitespace-nowrap">
+                                        Lv.{owned.level}
                                       </span>
                                     ) : (
                                       <span className="font-mono text-[9px] text-slate-500">ล็อก</span>
@@ -592,6 +646,25 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                   <div className="my-1">
                                     <HeroPortraitFrame heroId={hero.id} size={44} showRarityTag={false} />
                                   </div>
+
+                                  {/* Glowing Golden Stars (0★..5★) */}
+                                  {owned && (
+                                    <div
+                                      className="mb-0.5 flex items-center justify-center gap-0.5 font-mono text-[10px] leading-none"
+                                      title={`ระดับดาว ${starCount}/${MAX_HERO_STARS} (+${starCount * 15}% พลัง & อัลติ)`}
+                                    >
+                                      {Array.from({ length: MAX_HERO_STARS }).map((_, sIdx) => (
+                                        <span
+                                          key={sIdx}
+                                          className={
+                                            sIdx < starCount ? 'star-glow-gold' : 'text-slate-700'
+                                          }
+                                        >
+                                          ★
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
 
                                   <h3
                                     className={`w-full truncate font-display text-[11px] font-bold leading-tight ${rarity.textClass}`}
@@ -610,6 +683,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                       <div className="truncate text-[9px] text-slate-400">
                                         CP {stats.combatPower.toLocaleString()} · เกียร์ {equippedCount}/3
                                       </div>
+                                      <div className="truncate text-[9px] text-amber-200/85">
+                                        ชิ้นส่วน {heroShards}
+                                        {starReq ? `/${starReq.shardsNeeded}` : ' · MAX 5★'}
+                                      </div>
                                     </div>
                                   ) : (
                                     <div className="mt-0.5 truncate text-[9px] text-slate-500">
@@ -620,16 +697,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                                 {/* Compact Action Buttons */}
                                 {owned && (
-                                  <div className="space-y-1 border-t border-slate-800/80 pt-1">
+                                  <div className="space-y-1 border-t border-white/10 pt-1.5">
                                     {!isAtCap ? (
                                       <button
                                         type="button"
                                         disabled={profile.gold < lvCost}
                                         onClick={() => onLevelUpHero(hero.id)}
-                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
+                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
                                           profile.gold >= lvCost
-                                            ? 'border-[#E6C786]/65 bg-amber-600/25 text-[#FFF2CC] hover:bg-amber-600/40'
-                                            : 'cursor-not-allowed border-slate-800 bg-slate-900/70 text-slate-500'
+                                            ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/35'
+                                            : 'cursor-not-allowed border-white/5 bg-slate-950/60 text-slate-500'
                                         }`}
                                       >
                                         <ArrowUpCircle className="h-3 w-3 shrink-0" />
@@ -639,10 +716,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => onBreakthroughHero(hero.id)}
-                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
+                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
                                           canBreakthrough
-                                            ? 'border-amber-400 bg-amber-600/35 text-amber-100'
-                                            : 'border-slate-700 bg-slate-900 text-slate-300'
+                                            ? 'border-amber-400 bg-amber-500/30 text-amber-100'
+                                            : 'border-white/10 bg-slate-900 text-slate-300'
                                         }`}
                                         title={`ปลดลิมิต Lv.${btReq.toCap} (${btReq.goldCost} ทอง + ${ownedElemStones}/${btReq.stonesCost} หิน${elem.nameThai})`}
                                       >
@@ -650,8 +727,31 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                         <span className="truncate">ปลด Lv.{btReq.toCap}</span>
                                       </button>
                                     ) : (
-                                      <div className="py-0.5 text-center font-mono text-[9px] font-bold text-[#E6C786]">
+                                      <div className="py-0.5 text-center font-mono text-[9px] font-bold text-amber-300">
                                         MAX Lv.80
+                                      </div>
+                                    )}
+
+                                    {/* Inline Star-Up Button (อัปดาว) */}
+                                    {starReq ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => onUpgradeHeroStar(hero.id)}
+                                        title={`อัปดาว ★${starReq.nextStar} (ใช้ ${starReq.shardsNeeded} ชิ้นส่วน + ${starReq.goldCost.toLocaleString()} ทอง · เพิ่มพลังและอัลติ +15%)`}
+                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
+                                          canStarUp
+                                            ? 'border-amber-300/85 bg-gradient-to-r from-amber-600/70 to-yellow-500/55 text-amber-50 shadow-[0_0_10px_rgba(251,191,36,0.3)]'
+                                            : 'border-white/10 bg-slate-950/70 text-slate-400 hover:border-amber-400/35 hover:text-amber-200'
+                                        }`}
+                                      >
+                                        <Star className="h-2.5 w-2.5 shrink-0 text-amber-300" />
+                                        <span className="truncate">
+                                          อัปดาว ★{starReq.nextStar} ({heroShards}/{starReq.shardsNeeded})
+                                        </span>
+                                      </button>
+                                    ) : (
+                                      <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 py-0.5 text-center font-mono text-[9px] font-bold text-amber-300">
+                                        ★★★★★ MAX
                                       </div>
                                     )}
 
@@ -663,7 +763,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                           setSelectedTraitHeroId(hero.id);
                                           setHeroSubTab('gear');
                                         }}
-                                        className="ui-spring-btn flex items-center justify-center gap-0.5 rounded border border-sky-500/40 bg-sky-950/50 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-400"
+                                        className="ui-spring-btn flex items-center justify-center gap-0.5 rounded-lg border border-sky-400/35 bg-sky-950/50 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-400"
                                         title="จัดการอุปกรณ์สวมใส่ 3 ช่อง"
                                       >
                                         <Sword className="h-2.5 w-2.5 shrink-0" />
@@ -675,10 +775,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                           soundFX.playUiClick();
                                           onToggleHeroInSquad(hero.id);
                                         }}
-                                        className={`ui-spring-btn flex items-center justify-center gap-0.5 rounded border py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                                        className={`ui-spring-btn flex items-center justify-center gap-0.5 rounded-lg border py-0.5 text-[10px] font-bold whitespace-nowrap ${
                                           inSquad
-                                            ? 'border-emerald-400/70 bg-emerald-600/30 text-emerald-200 hover:border-rose-400 hover:bg-rose-600/35 hover:text-white'
-                                            : 'border-slate-600 bg-slate-800 text-slate-200 hover:border-emerald-400 hover:bg-emerald-600 hover:text-white'
+                                            ? 'border-emerald-400/65 bg-emerald-600/25 text-emerald-200 hover:border-rose-400 hover:bg-rose-600/35 hover:text-white'
+                                            : 'border-white/15 bg-slate-800/80 text-slate-200 hover:border-emerald-400 hover:bg-emerald-600 hover:text-white'
                                         }`}
                                       >
                                         {inSquad ? (
@@ -1282,32 +1382,25 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     </div>
                   )}
 
-                  {/* ---------- SUB-TAB 3: COMPACT STAR LIMIT-BREAK (1★ -> 6★) ---------- */}
+                  {/* ---------- SUB-TAB 3: HERO STAR-UP PROGRESSION (0★ -> 5★) ---------- */}
                   {heroSubTab === 'stars' && (
                     <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#0F1322] px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
-                          <span className="text-amber-300">
-                            เศษดาว: <strong>{profile.starFragments.toLocaleString()}</strong>
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/20 bg-slate-900/75 px-3 py-2 backdrop-blur-sm">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-200">
+                          <span className="inline-flex items-center gap-1 font-display font-bold text-amber-200">
+                            <Star className="h-3.5 w-3.5 text-amber-400" />
+                            อัปดาว 0★ → 5★
                           </span>
-                          <span className="text-slate-600">|</span>
-                          <span className="text-purple-300">
-                            เศษวิญญาณ: <strong>{profile.soulShards.toLocaleString()}</strong>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-slate-300">
+                            เพิ่ม <strong className="text-emerald-300">+15% HP / ATK / DEF & สกิลไม้ตาย</strong> ต่อดาว · ตัวซ้ำแปลงเป็นชิ้นส่วน <strong className="text-amber-300">+10</strong> อัตโนมัติ
                           </span>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={onToggleAutoSalvage}
-                          className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 ${
-                            profile.settings.autoSalvageRSR
-                              ? 'border-emerald-400/70 bg-emerald-600/25 text-emerald-200'
-                              : 'border-slate-700 bg-[#181E34] text-slate-300'
-                          }`}
-                        >
-                          <Recycle className="h-3 w-3" />
-                          ย่อยซ้ำ R/SR: {profile.settings.autoSalvageRSR ? 'เปิด' : 'ปิด'}
-                        </button>
+                        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] font-bold text-amber-200 tabular-nums">
+                          <CurrencyKitIcon kind="gold" size={14} />
+                          <span>{profile.gold.toLocaleString()}</span>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
@@ -1315,74 +1408,104 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           const owned = profile.ownedHeroes[hero.id];
                           const rInfo = RARITY_INFO[hero.rarity];
                           const req = getStarUpgradeRequirement(owned.stars, hero.rarity);
+                          const curShards = owned.shards ?? 0;
                           const canUpgrade = Boolean(
                             req &&
-                              owned.copies >= req.copiesNeeded &&
-                              profile.starFragments >= req.starFragmentsNeeded
+                              curShards >= req.shardsNeeded &&
+                              profile.gold >= req.goldCost
                           );
+                          const starCount = Math.max(0, Math.min(MAX_HERO_STARS, owned.stars));
+                          const shardPct = req
+                            ? Math.min(100, Math.round((curShards / Math.max(1, req.shardsNeeded)) * 100))
+                            : 100;
 
                           return (
                             <div
                               key={hero.id}
-                              className="flex flex-col justify-between gap-1.5 rounded-lg border border-slate-800 bg-[#151B30] p-2"
+                              className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 backdrop-blur-sm transition-all ${
+                                canUpgrade
+                                  ? 'border-amber-400/70 bg-gradient-to-b from-amber-950/35 to-slate-900/90 shadow-[0_0_16px_rgba(251,191,36,0.16)]'
+                                  : 'border-white/10 bg-slate-900/75'
+                              }`}
                             >
                               <div className="flex items-center gap-2">
-                                <HeroPortraitFrame heroId={hero.id} size={40} showRarityTag={false} />
+                                <HeroPortraitFrame heroId={hero.id} size={42} showRarityTag={false} />
                                 <div className="min-w-0 flex-1">
-                                  <h3
-                                    className={`truncate font-display text-xs font-bold ${rInfo.textClass}`}
-                                  >
-                                    {hero.nameThai}
-                                  </h3>
-                                  <div className="font-mono text-[10px] font-bold text-amber-300 tabular-nums">
-                                    {'★'.repeat(owned.stars)}
-                                    {'☆'.repeat(Math.max(0, MAX_HERO_STARS - owned.stars))}
+                                  <div className="flex items-center gap-1">
+                                    <RarityBadge rarity={hero.rarity} compact />
+                                    <h3
+                                      className={`truncate font-display text-xs font-bold ${rInfo.textClass}`}
+                                    >
+                                      {hero.nameThai}
+                                    </h3>
                                   </div>
-                                  <div className="font-mono text-[10px] text-slate-300 tabular-nums">
-                                    ซ้ำ <strong className="text-sky-300">{owned.copies}</strong>
-                                    {req ? (
-                                      <span className="text-slate-400">
-                                        {' '}· ใช้ {req.copiesNeeded} ซ้ำ / {req.starFragmentsNeeded} ดาว
+                                  <div className="mt-0.5 flex items-center gap-0.5 font-mono text-xs leading-none">
+                                    {Array.from({ length: MAX_HERO_STARS }).map((_, sIdx) => (
+                                      <span
+                                        key={sIdx}
+                                        className={
+                                          sIdx < starCount ? 'star-glow-gold' : 'text-slate-700'
+                                        }
+                                      >
+                                        ★
                                       </span>
-                                    ) : (
-                                      <span className="text-amber-300"> · MAX 6★</span>
-                                    )}
+                                    ))}
+                                  </div>
+                                  <div className="mt-1 font-mono text-[10px] text-emerald-300 tabular-nums">
+                                    โบนัสดาว: +{starCount * 15}%
+                                    {req ? (
+                                      <span className="text-amber-300"> → +{req.nextStar * 15}%</span>
+                                    ) : null}
                                   </div>
                                 </div>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-1 border-t border-slate-800/80 pt-1.5">
-                                <button
-                                  type="button"
-                                  disabled={owned.copies < 1}
-                                  onClick={() => onSalvageHeroCopy(hero.id)}
-                                  className={`flex items-center justify-center gap-0.5 rounded border py-0.5 text-[10px] font-medium whitespace-nowrap tabular-nums ${
-                                    owned.copies >= 1
-                                      ? 'border-slate-700 bg-[#111629] text-slate-200 hover:border-purple-400'
-                                      : 'cursor-not-allowed border-slate-800 bg-slate-900/60 text-slate-600'
-                                  }`}
-                                >
-                                  <Recycle className="h-2.5 w-2.5" />
-                                  ย่อย (+{rInfo.salvageStarFragments})
-                                </button>
+                              {/* Shard Progress Bar */}
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between font-mono text-[10px] tabular-nums">
+                                  <span className="text-slate-300">
+                                    ชิ้นส่วน:{' '}
+                                    <strong className={req && curShards >= req.shardsNeeded ? 'text-emerald-300' : 'text-sky-300'}>
+                                      {curShards}
+                                    </strong>
+                                    {req ? `/${req.shardsNeeded}` : ' (MAX)'}
+                                  </span>
+                                  {req && (
+                                    <span
+                                      className={
+                                        profile.gold >= req.goldCost ? 'text-amber-200' : 'text-rose-300'
+                                      }
+                                    >
+                                      {req.goldCost.toLocaleString()} ทอง
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                                  <div
+                                    className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-200 transition-all duration-200"
+                                    style={{ width: `${shardPct}%` }}
+                                  />
+                                </div>
+                              </div>
 
+                              <div className="border-t border-white/10 pt-1.5">
                                 {req ? (
                                   <button
                                     type="button"
                                     disabled={!canUpgrade}
                                     onClick={() => onUpgradeHeroStar(hero.id)}
-                                    className={`flex items-center justify-center gap-0.5 rounded border py-0.5 text-[10px] font-bold whitespace-nowrap ${
+                                    className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-1 font-display text-[11px] font-bold whitespace-nowrap ${
                                       canUpgrade
-                                        ? 'border-[#E6C786]/75 bg-amber-600/35 text-[#FFF2CC] hover:bg-amber-600/50'
-                                        : 'cursor-not-allowed border-slate-800 bg-slate-900/60 text-slate-500'
+                                        ? 'border-amber-300/85 bg-gradient-to-r from-amber-600/80 to-yellow-500/65 text-amber-50 shadow-[0_0_12px_rgba(251,191,36,0.3)] hover:brightness-110'
+                                        : 'cursor-not-allowed border-white/10 bg-slate-950/70 text-slate-500'
                                     }`}
                                   >
-                                    <Star className="h-2.5 w-2.5" />
-                                    อัป ★{req.nextStar}
+                                    <Star className="h-3 w-3 text-amber-300" />
+                                    <span>อัปดาว ★{req.nextStar}</span>
                                   </button>
                                 ) : (
-                                  <div className="flex items-center justify-center font-mono text-[10px] font-bold text-amber-300">
-                                    MAX
+                                  <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 py-1 text-center font-mono text-[10px] font-bold text-amber-300">
+                                    ★★★★★ MAX STAR
                                   </div>
                                 )}
                               </div>
@@ -2186,17 +2309,29 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   </div>
 
                   {lastPulls && lastPulls.length > 0 && (
-                    <div className="space-y-1.5 border-t border-slate-800 pt-2.5">
-                      <h4 className="font-display text-xs font-semibold text-slate-200">
-                        ผลการอัญเชิญล่าสุด ({lastPulls.length} ตัว)
-                      </h4>
+                    <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-display text-xs font-semibold text-slate-200">
+                          ผลการอัญเชิญล่าสุด ({lastPulls.length} ตัว)
+                        </h4>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setShowResultSummary(true);
+                          }}
+                          className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-0.5 font-display text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
+                        >
+                          ดูแบนเนอร์เต็มจอ
+                        </button>
+                      </div>
                       <div className="grid grid-cols-5 gap-1.5">
                         {lastPulls.map((item, idx) => {
                           const rInfo = RARITY_INFO[item.rarity];
                           return (
                             <div
                               key={`${item.heroId}-${idx}`}
-                              className={`flex flex-col items-center rounded-lg border bg-[#111526] p-1.5 text-center ${rInfo.borderClass}`}
+                              className={`flex flex-col items-center rounded-xl border bg-slate-900/80 p-1.5 text-center ${rInfo.borderClass}`}
                             >
                               <HeroPortraitFrame heroId={item.heroId} size={38} showRarityTag={false} />
                               <div className="mt-1">
@@ -2207,13 +2342,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               </div>
                               <div className="w-full truncate font-mono text-[9px] font-semibold">
                                 {item.isNew ? (
-                                  <span className="text-amber-300">ใหม่!</span>
-                                ) : item.wasSalvaged ? (
-                                  <span className="text-emerald-300">
-                                    +{item.starFragmentsGained} ดาว
-                                  </span>
+                                  <span className="text-emerald-300">NEW!</span>
                                 ) : (
-                                  <span className="text-sky-300">ซ้ำ +1</span>
+                                  <span className="text-amber-300">
+                                    ชิ้นส่วน +{item.shardsGained || 10}
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -2267,22 +2400,22 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                 return (
                   <div className="space-y-2.5">
-                    {/* Sub-tabs: Daily / Weekly */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6C786]/20 pb-2">
-                      <div className="flex items-center gap-1 rounded-lg border border-[#E6C786]/25 bg-[#0B0E17] p-0.5">
+                    {/* Sub-tabs: Daily / Weekly (Clean Hairline Tabs) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+                      <div className="flex items-center gap-4">
                         <button
                           type="button"
                           onClick={() => {
                             soundFX.playUiClick();
                             setQuestTab('daily');
                           }}
-                          className={`ui-spring-btn relative flex items-center gap-1.5 rounded px-3 py-1 text-xs font-bold whitespace-nowrap ${
+                          className={`gui-float-btn relative flex items-center gap-1.5 border-b-2 bg-transparent pb-1 text-xs font-bold whitespace-nowrap shadow-none ${
                             questTab === 'daily'
-                              ? 'ui-gold-bevel text-[#FFF2CC]'
-                              : 'text-slate-400 hover:text-slate-100'
+                              ? 'border-amber-400 text-amber-200'
+                              : 'border-transparent text-slate-400 hover:text-slate-100'
                           }`}
                         >
-                          <ScrollText className="h-3.5 w-3.5" />
+                          <PixelUiIcon src={UI_ICON_URLS.quest} alt="เควสรายวัน" size={16} />
                           <span>เควสรายวัน</span>
                           {dailyClaimable > 0 && (
                             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
@@ -2297,13 +2430,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             soundFX.playUiClick();
                             setQuestTab('weekly');
                           }}
-                          className={`ui-spring-btn relative flex items-center gap-1.5 rounded px-3 py-1 text-xs font-bold whitespace-nowrap ${
+                          className={`gui-float-btn relative flex items-center gap-1.5 border-b-2 bg-transparent pb-1 text-xs font-bold whitespace-nowrap shadow-none ${
                             questTab === 'weekly'
-                              ? 'ui-gold-bevel text-[#FFF2CC]'
-                              : 'text-slate-400 hover:text-slate-100'
+                              ? 'border-amber-400 text-amber-200'
+                              : 'border-transparent text-slate-400 hover:text-slate-100'
                           }`}
                         >
-                          <Crown className="h-3.5 w-3.5" />
+                          <Crown className="h-3.5 w-3.5 text-amber-300" />
                           <span>เควสสัปดาห์</span>
                           {weeklyClaimable > 0 && (
                             <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
@@ -2419,10 +2552,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
               {activeTab === 'Redeem' && (
                 <div className="mx-auto max-w-lg space-y-3 py-1">
                   <div className="rounded-xl border border-[#E6C786]/35 bg-gradient-to-br from-[#171C35] to-[#0E1324] p-3.5">
-                    <div className="flex items-center gap-2">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#E6C786]/50 bg-[#231D3A]">
-                        <Ticket className="h-4 w-4 text-[#E6C786]" />
-                      </div>
+                    <div className="flex items-center gap-2.5">
+                      <PixelUiIcon src={UI_ICON_URLS.redeem} alt="แลกโค้ด" size={32} />
                       <div>
                         <h3 className="font-display text-sm font-bold text-[#FFF2CC]">
                           ใส่รหัสแลกรับของรางวัล (Redeem Code)
@@ -2529,8 +2660,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     {/* Top Action Strip */}
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6C786]/35 bg-[#0F1426] px-3 py-2">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
-                          <CalendarDays className="h-4 w-4 text-[#E6C786]" />
+                        <div className="flex items-center gap-2 font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                          <PixelUiIcon src={UI_ICON_URLS.login7} alt="ล็อกอิน 7 วัน" size={22} />
                           <span>เช็คอินรับรางวัลต่อเนื่อง 7 วัน</span>
                         </div>
                         <p className="text-[11px] text-slate-400">
@@ -2681,9 +2812,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     {/* Compact Personal Summary + Refresh Bar */}
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6C786]/40 bg-gradient-to-r from-[#1A1D35] via-[#13182B] to-[#111526] px-3 py-2">
                       <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E6C786]/65 bg-[#1F2542]">
-                          <Trophy className="h-4.5 w-4.5 text-[#E6C786]" />
-                        </div>
+                        <PixelUiIcon src={UI_ICON_URLS.rank} alt="อันดับ" size={34} />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             {identity.isGuest ? (

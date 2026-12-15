@@ -1,5 +1,11 @@
 import React, { memo, useEffect, useRef } from 'react';
-import { ELEMENT_INFO, type ElementType, type GearSlot, type HeroDefinition } from '../game/data';
+import {
+  ELEMENT_INFO,
+  UI_ICON_URLS,
+  type ElementType,
+  type GearSlot,
+  type HeroDefinition,
+} from '../game/data';
 import {
   DEFAULT_UI_KIT_URL,
   UI_KIT_REF_H,
@@ -141,7 +147,7 @@ export const StarFlare: React.FC<{
 ));
 StarFlare.displayName = 'StarFlare';
 
-// ==================== 1B. CHAMFERED OCTAGONAL CUT-CORNER MODAL FRAME (SECTION 1) ====================
+// ==================== 1B. MODERN LUXURY DARK-GLASS MODAL FRAME ====================
 export const ChamferedModalFrame: React.FC<{
   children: React.ReactNode;
   className?: string;
@@ -153,59 +159,35 @@ export const ChamferedModalFrame: React.FC<{
   className = '',
   surfaceClassName = '',
   showCornerFlare = true,
-  showBottomGem = true,
 }) => (
   <div className={`ui-chamfer-shell ui-modal-pop flex flex-col ${className}`}>
-    {/* Dramatic 4-point star flare pinned directly to the top-left chamfered corner (Section 1) */}
     {showCornerFlare && (
       <StarFlare
-        size={44}
-        dramatic
-        className="absolute -top-4 -left-4 z-30"
+        size={28}
+        className="absolute -top-3 -left-3 z-30 opacity-85"
         delayMs={0}
       />
     )}
 
     <div className="ui-chamfer-border flex min-h-0 w-full flex-1 flex-col">
       <div className={`ui-chamfer-surface flex min-h-0 w-full flex-1 flex-col overflow-hidden ${surfaceClassName}`}>
-        {/* Crisp secondary inner champagne-gold hairline double border */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-[5px] z-10 h-[calc(100%-10px)] w-[calc(100%-10px)]"
-        >
-          <polygon
-            points="2.2,0.5 97.8,0.5 99.5,2.8 99.5,97.2 97.8,99.5 2.2,99.5 0.5,97.2 0.5,2.8"
-            fill="none"
-            stroke="#E6C786"
-            strokeOpacity="0.34"
-            strokeWidth="1"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
-
-        {/* Subtle top-left & bottom-right diagonal light veil like Section 1 */}
+        {/* Subtle metallic top specular sheen */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-0 opacity-65"
+          className="pointer-events-none absolute inset-x-6 top-0 z-10 h-px bg-gradient-to-r from-transparent via-amber-300/45 to-transparent"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-0 opacity-60"
           style={{
             background:
-              'radial-gradient(circle at 6% 8%, rgba(255, 242, 204, 0.14), transparent 36%), radial-gradient(circle at 92% 94%, rgba(230, 199, 134, 0.14), transparent 34%)',
+              'radial-gradient(ellipse at 12% 0%, rgba(251, 191, 36, 0.09), transparent 46%), radial-gradient(ellipse at 88% 100%, rgba(56, 189, 248, 0.07), transparent 44%)',
           }}
         />
 
         <div className="relative z-20 flex min-h-0 flex-1 flex-col">{children}</div>
       </div>
     </div>
-
-    {/* Bottom-center diamond clasp like Section 1 VictoryModal */}
-    {showBottomGem && (
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-1.5 left-1/2 z-30 h-3 w-3 -translate-x-1/2 rotate-45 border border-[#FFF2CC] bg-[#171E35] shadow-[0_0_10px_rgba(230,199,134,0.8)]"
-      />
-    )}
   </div>
 );
 
@@ -352,7 +334,25 @@ export const WaveOrbitalGauge: React.FC<{
 });
 WaveOrbitalGauge.displayName = 'WaveOrbitalGauge';
 
-// ==================== 4. DIRECT-SLICED COSMIC 4-POINT STAR SUMMON BUTTON (SECTION 3) ====================
+// ==================== 4. FRAMELESS PIXEL-ART COSMIC SUMMON BUTTON ====================
+export const PixelUiIcon: React.FC<{
+  src: string;
+  size?: number;
+  alt: string;
+  className?: string;
+}> = memo(({ src, size = 32, alt, className = '' }) => (
+  <img
+    src={src}
+    alt={alt}
+    width={size}
+    height={size}
+    referrerPolicy="no-referrer"
+    style={{ width: size, height: size, imageRendering: 'pixelated' }}
+    className={`gui-pixel-icon block shrink-0 object-contain select-none ${className}`}
+  />
+));
+PixelUiIcon.displayName = 'PixelUiIcon';
+
 export const CosmicSummonButton: React.FC<{
   gems: number;
   onClick: () => void;
@@ -363,25 +363,19 @@ export const CosmicSummonButton: React.FC<{
       <button
         type="button"
         onClick={onClick}
-        className="ui-spring-btn group relative flex w-16 flex-col items-center justify-center gap-0.5 py-1 text-center sm:w-18"
+        className="gui-float-btn group relative flex w-14 flex-col items-center justify-center gap-0.5 py-0.5 text-center"
         title={`อัญเชิญ (SUMMON) · ${gems.toLocaleString()} เพชร`}
       >
         <div
-          className="relative flex h-14 w-14 items-center justify-center transition-transform duration-300 group-hover:scale-110"
+          className="relative flex items-center justify-center transition-transform duration-200 group-hover:scale-110"
           style={{
-            filter: 'drop-shadow(0 0 12px rgba(167, 139, 250, 0.72))',
+            filter: 'drop-shadow(0 0 10px rgba(167, 139, 250, 0.85))',
           }}
         >
-          <UiKitSlice
-            slice="cosmicSummonEmblem"
-            width={58}
-            height={52}
-            fit="contain"
-            alt="Summon Emblem"
-          />
-          <StarFlare size={12} className="absolute -top-0.5 right-0" delayMs={250} />
+          <PixelUiIcon src={UI_ICON_URLS.summon} size={38} alt="อัญเชิญ" />
+          <StarFlare size={11} className="absolute -top-1 -right-1" delayMs={250} />
         </div>
-        <span className="font-display text-[11px] font-bold tracking-wide text-[#FFF2CC] drop-shadow whitespace-nowrap">
+        <span className="gui-float-text font-display text-[11px] font-bold tracking-wide text-amber-100 whitespace-nowrap">
           อัญเชิญ
         </span>
       </button>
@@ -392,43 +386,27 @@ export const CosmicSummonButton: React.FC<{
     <button
       type="button"
       onClick={onClick}
-      className="ui-spring-btn group relative flex h-full w-36 shrink-0 flex-col items-center justify-center px-2 py-1 text-white sm:w-44"
+      className="gui-float-btn group relative flex h-full w-28 shrink-0 flex-col items-center justify-center gap-0.5 px-1 py-1 text-white sm:w-32"
+      title={`อัญเชิญ · ${gems.toLocaleString()} เพชร`}
     >
-      {/* Chamfered obsidian backdrop with subtle cosmic aura */}
-      <div className="ui-chamfer-card absolute inset-0">
-        <div
-          className="ui-chamfer-card-inner h-full w-full"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 42%, rgba(139, 92, 246, 0.34), rgba(230, 199, 134, 0.12) 48%, rgba(11, 14, 23, 0.96) 80%)',
-          }}
-        />
-      </div>
-
-      {/* Direct-Sliced Cosmic 4-Point Star Emblem from Section 3 */}
       <div
-        className="relative z-10 flex items-center justify-center transition-transform duration-300 group-hover:scale-108"
+        className="relative z-10 flex items-center justify-center transition-transform duration-200 group-hover:scale-110"
         style={{
-          filter: 'drop-shadow(0 0 14px rgba(196, 181, 253, 0.75))',
+          filter: 'drop-shadow(0 0 14px rgba(196, 181, 253, 0.85)) drop-shadow(0 3px 4px rgba(0,0,0,0.9))',
         }}
       >
-        <UiKitSlice
-          slice="cosmicSummonEmblem"
-          width={86}
-          height={68}
-          fit="contain"
-          alt="Cosmic Star Summon Emblem"
-        />
-        <StarFlare size={13} className="absolute -top-1 right-1" delayMs={150} />
-        <StarFlare size={10} className="absolute bottom-0 left-1" delayMs={750} />
+        <PixelUiIcon src={UI_ICON_URLS.summon} size={52} alt="อัญเชิญ" />
+        <StarFlare size={12} className="absolute -top-1 right-0" delayMs={150} />
+        <StarFlare size={10} className="absolute bottom-0 left-0" delayMs={750} />
       </div>
 
-      <div className="relative z-10 -mt-0.5 flex flex-col items-center leading-tight">
-        <span className="font-display text-xs font-bold tracking-[0.14em] text-[#FFF2CC] uppercase">
-          SUMMON · อัญเชิญ
+      <div className="relative z-10 flex flex-col items-center leading-tight">
+        <span className="gui-float-text font-display text-xs font-bold tracking-wide text-amber-100 whitespace-nowrap">
+          อัญเชิญ
         </span>
-        <span className="font-mono text-[10px] font-semibold text-sky-200 tabular-nums whitespace-nowrap">
-          {gems.toLocaleString()} เพชร
+        <span className="gui-float-text inline-flex items-center gap-1 font-mono text-[10px] font-bold text-sky-200 tabular-nums whitespace-nowrap">
+          <PixelUiIcon src={UI_ICON_URLS.gem} size={13} alt="เพชร" />
+          {gems.toLocaleString()}
         </span>
       </div>
     </button>
@@ -559,14 +537,26 @@ export const CurrencyKitIcon: React.FC<{
   kind: CurrencyKitKind;
   size?: number;
   className?: string;
-}> = memo(({ kind, size = 20, className = '' }) => (
-  <span
-    className={`inline-flex shrink-0 items-center justify-center ${className}`}
-    style={{ width: size, height: size }}
-  >
-    <UiKitSlice slice={CURRENCY_SLICE_MAP[kind]} width={size} height={size} fit="contain" />
-  </span>
-));
+}> = memo(({ kind, size = 20, className = '' }) => {
+  if (kind === 'gem' || kind === 'gold') {
+    return (
+      <PixelUiIcon
+        src={kind === 'gem' ? UI_ICON_URLS.gem : UI_ICON_URLS.gold}
+        size={size}
+        alt={kind === 'gem' ? 'เพชร' : 'ทอง'}
+        className={className}
+      />
+    );
+  }
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center ${className}`}
+      style={{ width: size, height: size }}
+    >
+      <UiKitSlice slice={CURRENCY_SLICE_MAP[kind]} width={size} height={size} fit="contain" />
+    </span>
+  );
+});
 CurrencyKitIcon.displayName = 'CurrencyKitIcon';
 
 export type ItemKitKind = 'potion' | 'crystal' | 'scroll' | 'book' | 'ring' | 'chest';

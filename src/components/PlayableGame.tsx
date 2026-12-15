@@ -4,12 +4,7 @@ import {
   Pause,
   FastForward,
   Bot,
-  Swords,
-  Users,
-  Briefcase,
   Flag,
-  Volume2,
-  VolumeX,
   Crown,
   AlertTriangle,
   Upload,
@@ -25,13 +20,8 @@ import {
   Code2,
   BookOpen,
   Archive,
-  Sparkles,
   User,
   UserCheck,
-  ScrollText,
-  CalendarDays,
-  Ticket,
-  Trophy,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
@@ -54,6 +44,7 @@ import {
   HERO_LIST,
   GACHA_BANNER_RATES,
   ITEM_ICON_URLS,
+  UI_ICON_URLS,
   RARITY_INFO,
   ELEMENT_INFO,
   GAME_MODES,
@@ -64,6 +55,7 @@ import {
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
   MAX_HERO_STARS,
+  HERO_DUPLICATE_SHARDS,
   resolveStageBackground,
   DAILY_QUESTS,
   WEEKLY_QUESTS,
@@ -157,10 +149,10 @@ import {
   GlowingElementOrb,
   ItemKitIcon,
   ItemSheetIcon,
+  PixelUiIcon,
   RoleDiamondBadge,
   StarFlare,
   UltimateReadyBar,
-  WaveOrbitalGauge,
   WingedVictoryBanner,
   resolveHeroRoleKind,
 } from './ModernUiKit';
@@ -1275,55 +1267,51 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           id: picked.id,
           level: Math.min(20, Math.max(1, profile.level)),
           levelCap: 20,
-          stars: rInfo.baseStars,
+          stars: 0,
           copies: 0,
+          shards: 0,
           traitId: rolledTrait.id,
         };
         results.push({
           heroId: picked.id,
           nameThai: picked.nameThai,
           rarity: resolvedRarity,
+          element: picked.element,
           isNew: true,
           keptAsCopy: false,
           wasSalvaged: false,
+          shardsGained: 0,
           soulShardsGained: 0,
           starFragmentsGained: 0,
         });
       } else {
         const isMaxStar = existing.stars >= MAX_HERO_STARS;
-        const shouldAutoSalvage =
-          isMaxStar ||
-          (autoSalvage && (resolvedRarity === 'R' || resolvedRarity === 'SR') && existing.copies >= 1);
+        const gainedHeroShards = HERO_DUPLICATE_SHARDS;
+        nextOwned[picked.id] = {
+          ...existing,
+          shards: (existing.shards ?? 0) + gainedHeroShards,
+        };
+        const bonusSoul = isMaxStar || (autoSalvage && (resolvedRarity === 'R' || resolvedRarity === 'SR'))
+          ? rInfo.salvageSoulShards
+          : 0;
+        const bonusFrag = isMaxStar || (autoSalvage && (resolvedRarity === 'R' || resolvedRarity === 'SR'))
+          ? rInfo.salvageStarFragments
+          : 0;
+        soulShards += bonusSoul;
+        starFragments += bonusFrag;
 
-        if (shouldAutoSalvage) {
-          soulShards += rInfo.salvageSoulShards;
-          starFragments += rInfo.salvageStarFragments;
-          results.push({
-            heroId: picked.id,
-            nameThai: picked.nameThai,
-            rarity: resolvedRarity,
-            isNew: false,
-            keptAsCopy: false,
-            wasSalvaged: true,
-            soulShardsGained: rInfo.salvageSoulShards,
-            starFragmentsGained: rInfo.salvageStarFragments,
-          });
-        } else {
-          nextOwned[picked.id] = {
-            ...existing,
-            copies: existing.copies + 1,
-          };
-          results.push({
-            heroId: picked.id,
-            nameThai: picked.nameThai,
-            rarity: resolvedRarity,
-            isNew: false,
-            keptAsCopy: true,
-            wasSalvaged: false,
-            soulShardsGained: 0,
-            starFragmentsGained: 0,
-          });
-        }
+        results.push({
+          heroId: picked.id,
+          nameThai: picked.nameThai,
+          rarity: resolvedRarity,
+          element: picked.element,
+          isNew: false,
+          keptAsCopy: true,
+          wasSalvaged: false,
+          shardsGained: gainedHeroShards,
+          soulShardsGained: bonusSoul,
+          starFragmentsGained: bonusFrag,
+        });
       }
     }
 
@@ -1384,27 +1372,28 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     if (!owned || !def) return;
     const req = getStarUpgradeRequirement(owned.stars, def.rarity);
     if (!req) {
-      showToast('ฮีโร่ตัวนี้อัปดาวถึงระดับสูงสุด 6★ แล้ว!');
+      showToast(`ฮีโร่ตัวนี้อัปดาวถึงระดับสูงสุด ${MAX_HERO_STARS}★ แล้ว!`);
       return;
     }
-    if (owned.copies < req.copiesNeeded) {
-      showToast(`ร่างซ้ำไม่พอ (ต้องการ ${req.copiesNeeded} ร่างซ้ำ มีอยู่ ${owned.copies})`);
+    const curShards = owned.shards ?? 0;
+    if (curShards < req.shardsNeeded) {
+      showToast(`ชิ้นส่วนฮีโร่ไม่พอ (ต้องการ ${req.shardsNeeded} ชิ้น มีอยู่ ${curShards} ชิ้น)`);
       return;
     }
-    if (profile.starFragments < req.starFragmentsNeeded) {
-      showToast(`เศษดาวไม่พอ (ต้องการ ${req.starFragmentsNeeded.toLocaleString()} เศษดาว)`);
+    if (profile.gold < req.goldCost) {
+      showToast(`ทองไม่พอ (ต้องการ ${req.goldCost.toLocaleString()} ทอง)`);
       return;
     }
     const updated = incrementQuestMetrics(
       {
         ...profile,
-        starFragments: profile.starFragments - req.starFragmentsNeeded,
+        gold: profile.gold - req.goldCost,
         ownedHeroes: {
           ...profile.ownedHeroes,
           [heroId]: {
             ...owned,
             stars: req.nextStar,
-            copies: owned.copies - req.copiesNeeded,
+            shards: curShards - req.shardsNeeded,
           },
         },
       },
@@ -1416,7 +1405,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
-    showToast(`อัปดาว ${def.nameThai} ขึ้นสู่ระดับ ★${req.nextStar} สำเร็จ!`);
+    showToast(
+      `อัปดาว ${def.nameThai} ขึ้นสู่ ${'★'.repeat(req.nextStar)} สำเร็จ! (+${req.nextStar * 15}% พลัง & อัลติ)`
+    );
   };
 
   const handleSalvageHeroCopy = (heroId: string) => {
@@ -1680,14 +1671,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         const nextOwned = { ...cur.ownedHeroes };
         if (existing) {
           isDuplicate = true;
-          nextOwned[picked.id] = { ...existing, copies: existing.copies + 1 };
+          nextOwned[picked.id] = {
+            ...existing,
+            shards: (existing.shards ?? 0) + HERO_DUPLICATE_SHARDS,
+          };
         } else {
           nextOwned[picked.id] = {
             id: picked.id,
             level: 1,
             levelCap: 20,
-            stars: 1,
+            stars: 0,
             copies: 0,
+            shards: 0,
             traitId: rollRandomTrait().id,
           };
         }
@@ -1868,17 +1863,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
   };
 
-  const sidebarItems: { key: GameTab; label: string; icon?: React.ReactNode; badge?: number }[] = [
-    { key: 'Play', label: 'เล่น', icon: <Swords className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} /> },
-    { key: 'Heroes', label: 'ฮีโร่', icon: <Users className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} /> },
+  const sidebarItems: { key: GameTab; label: string; iconUrl: string; badge?: number }[] = [
+    { key: 'Play', label: 'เล่น', iconUrl: UI_ICON_URLS.battle },
+    { key: 'Heroes', label: 'ฮีโร่', iconUrl: UI_ICON_URLS.heroes },
     {
       key: 'Bag',
       label: 'กระเป๋า',
-      icon: <Briefcase className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} />,
+      iconUrl: UI_ICON_URLS.bag,
       badge: unequippedGearBadge,
     },
-    ...(isLandscape ? [] : [{ key: 'Summon' as GameTab, label: 'อัญเชิญ', badge: summonBadge }]),
-    { key: 'Modes', label: 'โหมดด่าน', icon: <Flag className={isShortLandscape ? 'h-4 w-4' : 'h-5 w-5'} /> },
+    ...(isLandscape
+      ? []
+      : [{ key: 'Summon' as GameTab, label: 'อัญเชิญ', iconUrl: UI_ICON_URLS.summon, badge: summonBadge }]),
+    { key: 'Modes', label: 'โหมดด่าน', iconUrl: UI_ICON_URLS.stage },
   ];
 
   const renderSquadCard = (slot: number, compactLandscapeCard: boolean) => {
@@ -1896,7 +1893,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             soundFX.playModalOpen();
             setActiveTab('Heroes');
           }}
-          className={`ui-spring-btn flex min-h-0 items-center justify-center rounded-xl border border-dashed border-[#E6C786]/35 bg-[#0E1322] text-xs text-slate-400 hover:border-[#E6C786] hover:text-[#FFF2CC] ${
+          className={`ui-spring-btn flex min-h-0 items-center justify-center rounded-xl border border-dashed border-white/15 bg-slate-900/45 text-xs text-slate-400 backdrop-blur-sm transition-colors hover:border-amber-400/50 hover:bg-slate-900/75 hover:text-amber-100 ${
             compactLandscapeCard ? 'h-full px-2 py-1 text-[11px]' : 'p-3'
           }`}
         >
@@ -1911,6 +1908,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const isUR = def.rarity === 'UR';
     const rInfo = RARITY_INFO[def.rarity];
     const elem = ELEMENT_INFO[def.element];
+    const starCount = Math.max(0, Math.min(MAX_HERO_STARS, owned.stars ?? 0));
 
     if (compactLandscapeCard) {
       return (
@@ -1923,12 +1921,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               castUltimate(slot);
             }
           }}
-          className={`ui-spring-btn min-h-0 h-full w-full overflow-hidden rounded-lg border text-left transition-colors ${
+          className={`ui-spring-btn min-h-0 h-full w-full overflow-hidden rounded-xl border text-left backdrop-blur-md transition-all ${
             ultReady
               ? isUR
-                ? 'cursor-pointer border-[#E6C786] bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424] shadow-[0_0_12px_rgba(230,199,134,0.34)]'
-                : 'cursor-pointer border-[#E6C786] bg-[#161D35] shadow-[0_0_12px_rgba(230,199,134,0.28)]'
-              : 'cursor-default border-[#E6C786]/30 bg-[#111629]'
+                ? 'cursor-pointer border-amber-300/80 bg-gradient-to-br from-purple-950/90 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.3)]'
+                : 'cursor-pointer border-amber-400/70 bg-gradient-to-br from-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
+              : 'cursor-default border-white/10 bg-slate-900/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
           }`}
         >
           <div className="relative flex h-full w-full items-center gap-1.5 overflow-hidden px-1.5 pr-2 py-1">
@@ -1959,22 +1957,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 </span>
               </div>
 
-              {/* Row 2: Element + Stars (non-short landscape) */}
-              {!isShortLandscape && (
-                <div className="flex min-w-0 items-center justify-between gap-1 text-[9px] leading-none text-slate-400">
-                  <span className="min-w-0 flex-1 truncate">
-                    {elem.nameThai}
-                    {owned.traitId && TRAITS[owned.traitId] ? ` · ${TRAITS[owned.traitId].nameThai}` : ''}
-                  </span>
-                  <span className="shrink-0 font-mono text-[9px] text-[#E6C786] tabular-nums whitespace-nowrap">
-                    ★{owned.stars}
-                  </span>
-                </div>
-              )}
+              {/* Row 2: Element + Glowing Golden Stars (visible in all landscape sizes) */}
+              <div className="flex min-w-0 items-center justify-between gap-1 text-[9px] leading-none text-slate-400">
+                <span className="min-w-0 flex-1 truncate">
+                  {elem.nameThai}
+                  {!isShortLandscape && owned.traitId && TRAITS[owned.traitId]
+                    ? ` · ${TRAITS[owned.traitId].nameThai}`
+                    : ''}
+                </span>
+                <span
+                  className={`shrink-0 font-mono text-[10px] leading-none tracking-tighter whitespace-nowrap ${
+                    starCount > 0 ? 'star-glow-gold' : 'text-slate-600'
+                  }`}
+                  title={`${starCount}/${MAX_HERO_STARS} ดาว`}
+                >
+                  {starCount > 0 ? '★'.repeat(starCount) : '☆0'}
+                </span>
+              </div>
 
-              <div className="h-1.5 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+              <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950/90">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
+                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-150"
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
@@ -1983,17 +1986,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 <div
                   className={`flex h-3.5 items-center justify-center rounded-full border text-[9px] font-bold tracking-wide whitespace-nowrap ${
                     isUR
-                      ? 'border-[#FFF2CC]/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
-                      : 'border-[#E6C786]/80 bg-gradient-to-r from-amber-700/90 to-amber-500/80 text-[#FFF2CC]'
+                      ? 'border-amber-200/80 bg-gradient-to-r from-purple-700 via-fuchsia-600 to-amber-500 text-white'
+                      : 'border-amber-400/75 bg-gradient-to-r from-amber-700/90 to-amber-500/85 text-amber-50'
                   }`}
                 >
                   {isUR ? 'ULT พร้อมใช้!' : 'สกิลพร้อม!'}
                 </div>
               ) : (
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950/90">
                   <div
                     className={`h-full transition-all duration-150 ${
-                      isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
+                      isUR ? 'bg-gradient-to-r from-purple-500 to-fuchsia-400' : 'bg-gradient-to-r from-sky-500 to-cyan-300'
                     }`}
                     style={{ width: `${enPct}%` }}
                   />
@@ -2005,7 +2008,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       );
     }
 
-    // Portrait stacked hero card (cleanly sized with zero name/level clipping)
+    // Portrait stacked hero card (luxury dark-glass with glowing golden stars)
     return (
       <button
         key={slot}
@@ -2020,13 +2023,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       >
         <div
           className={`ui-chamfer-card h-full w-full ${
-            ultReady ? 'ui-chamfer-card-gold shadow-[0_0_20px_rgba(230,199,134,0.36)]' : ''
+            ultReady ? 'shadow-[0_0_20px_rgba(251,191,36,0.32)]' : ''
           }`}
         >
           <div
             className={`ui-chamfer-card-inner relative flex h-full items-center gap-2 p-2 ${
               ultReady && isUR
-                ? 'bg-gradient-to-br from-[#2B153A] via-[#1C1634] to-[#101424]'
+                ? 'bg-gradient-to-br from-purple-950/90 via-slate-900/95 to-slate-950'
                 : ''
             }`}
           >
@@ -2046,8 +2049,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     {def.nameThai}
                   </span>
                 </div>
-                <span className="shrink-0 font-mono text-[10px] text-[#E6C786] tabular-nums whitespace-nowrap">
-                  ★{owned.stars}
+                <span
+                  className={`shrink-0 font-mono text-[11px] tracking-tighter whitespace-nowrap ${
+                    starCount > 0 ? 'star-glow-gold' : 'text-slate-600'
+                  }`}
+                >
+                  {starCount > 0 ? '★'.repeat(starCount) : '☆0'}
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-1 text-[11px] text-slate-300">
@@ -2057,9 +2064,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 </span>
               </div>
 
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#080B14]">
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-150"
+                  className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-150"
                   style={{ width: `${hpPct}%` }}
                 />
               </div>
@@ -2071,10 +2078,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   label={isUR ? 'ULTIMATE READY' : rInfo.readyLabelThai}
                 />
               ) : (
-                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#080B14]">
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
                   <div
                     className={`h-full transition-all duration-150 ${
-                      isUR ? 'bg-purple-400/85' : 'bg-sky-400/85'
+                      isUR ? 'bg-gradient-to-r from-purple-500 to-fuchsia-400' : 'bg-gradient-to-r from-sky-500 to-cyan-300'
                     }`}
                     style={{ width: `${enPct}%` }}
                   />
@@ -2088,69 +2095,61 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   return (
-    <div className="safe-landscape-pad relative flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] select-none portrait:h-full portrait:w-full">
-      {/* ==================== 1. COMPACT SINGLE-ROW TOP HUD ==================== */}
+    <div className="safe-landscape-pad relative flex h-dvh w-screen flex-col overflow-hidden bg-slate-950 select-none portrait:h-full portrait:w-full">
+      {/* ==================== 1. FRAMELESS FLOATING PIXEL TOP HUD ==================== */}
       <div
-        className={`z-20 flex shrink-0 items-center justify-between gap-1.5 border-b border-[#E6C786]/30 bg-gradient-to-b from-[#13182B] to-[#09090b] px-2.5 ${
+        className={`pointer-events-none absolute top-0 left-0 z-30 flex items-center justify-between gap-2 border-none bg-gradient-to-b from-black/60 via-black/20 to-transparent px-2.5 shadow-none ${
+          isLandscape ? 'right-56 sm:right-60' : 'right-0'
+        } ${
           isLandscape
             ? isShortLandscape
               ? 'h-10 flex-nowrap overflow-x-auto no-scrollbar py-0.5'
               : 'h-12 flex-nowrap overflow-x-auto no-scrollbar py-1 sm:px-3.5'
-            : 'flex-wrap py-2 sm:px-4'
+            : 'flex-wrap py-1.5 sm:px-4'
         }`}
       >
-        {/* Level & EXP Bar */}
-        <div className="ui-obsidian-pill flex shrink-0 items-center gap-2 rounded-lg px-2 py-1">
-          <div
-            className={`flex shrink-0 items-center justify-center rounded-full border border-[#E6C786]/65 bg-[#191E35] ${
-              isShortLandscape ? 'h-6 w-6' : 'h-7 w-7'
-            }`}
-          >
-            <Crown className={isShortLandscape ? 'h-3.5 w-3.5 text-[#E6C786]' : 'h-4 w-4 text-[#E6C786]'} />
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="font-display text-xs font-bold text-[#FFF2CC] whitespace-nowrap">
-                Lv.{profile.level}
-              </span>
-              <span className="hidden font-mono text-[10px] font-semibold text-slate-300 tabular-nums whitespace-nowrap md:inline">
-                {profile.exp}/{expNeeded}
-              </span>
-            </div>
-            <div className="mt-0.5 h-1.5 w-16 overflow-hidden rounded-full border border-[#E6C786]/25 bg-[#070910] sm:w-24">
-              <div
-                className="h-full bg-gradient-to-r from-[#B08B45] via-[#E6C786] to-[#FFF2CC] transition-all duration-200"
-                style={{ width: `${expPct}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Center Wave Counter */}
-        <div
-          className={`ui-obsidian-pill flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-0.5 ${
-            isBossWave ? 'border-rose-400/75 shadow-[0_0_12px_rgba(244,63,94,0.28)]' : ''
-          }`}
-        >
-          {!isShortLandscape && (
-            <WaveOrbitalGauge
-              wave={wave}
-              totalCycle={20}
-              isBossWave={isBossWave}
-              isRaidMode={isRaidMode}
+        {/* Left Cluster: Level + EXP Bar & Wave Counter (100% Frameless Floating Text) */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-3">
+          {/* Level & Slim EXP Bar */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Crown
+              className={`shrink-0 text-amber-300 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)] ${
+                isShortLandscape ? 'h-4 w-4' : 'h-4.5 w-4.5'
+              }`}
             />
-          )}
-          <div className="flex items-center gap-2 whitespace-nowrap">
-            <span className="font-display text-xs font-bold tracking-wide text-[#FFF2CC] tabular-nums sm:text-sm">
-              {isRaidMode ? `RAID W.${wave}` : `WAVE ${wave}`}
-            </span>
-            <span className="text-[#E6C786]/35">·</span>
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-1.5">
+                <span className="gui-float-text font-pixel-retro text-[11px] font-bold text-amber-200 whitespace-nowrap sm:text-xs">
+                  LV.{profile.level}
+                </span>
+                <span className="gui-float-text hidden font-mono text-[10px] font-bold text-slate-200 tabular-nums whitespace-nowrap md:inline">
+                  {profile.exp}/{expNeeded}
+                </span>
+              </div>
+              <div className="mt-0.5 h-1.5 w-14 overflow-hidden rounded-full bg-black/70 sm:w-20">
+                <div
+                  className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-200 transition-all duration-200"
+                  style={{ width: `${expPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Wave Counter */}
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
             <span
-              className={`flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
-                isBossWave ? 'text-rose-300' : 'text-[#E6C786]'
+              className={`gui-float-text font-pixel-retro text-[11px] font-bold tracking-wide tabular-nums sm:text-xs ${
+                isBossWave ? 'text-rose-300' : 'text-[#FFF2CC]'
               }`}
             >
-              <AlertTriangle className="h-3 w-3 shrink-0" />
+              {isRaidMode ? `RAID W.${wave}` : `WAVE ${wave}`}
+            </span>
+            <span
+              className={`gui-float-text flex items-center gap-1 text-[11px] font-bold tabular-nums ${
+                isBossWave ? 'text-rose-300' : 'text-amber-200/90'
+              }`}
+            >
+              {isBossWave && <AlertTriangle className="h-3 w-3 shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />}
               {isRaidMode
                 ? raidEnrageTier > 0
                   ? `Enrage ${raidEnrageTier}`
@@ -2162,22 +2161,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           </div>
         </div>
 
-        {/* Right: Gems / Gold + Compact Tactical Controls + Fullscreen Landscape + Dev/Assets */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          {/* Currencies */}
-          <div className="ui-obsidian-pill flex shrink-0 items-center gap-2 rounded-full px-2.5 py-1 font-mono text-[11px] font-bold tabular-nums sm:gap-2.5 sm:text-xs">
-            <span className="flex items-center gap-1 text-sky-200 whitespace-nowrap">
-              <CurrencyKitIcon kind="gem" size={isShortLandscape ? 15 : 18} />
+        {/* Right Cluster: Frameless Currencies + Custom Pixel Feature Icons + Tactical Controls */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2 sm:gap-2.5">
+          {/* Currencies (Frameless Pixel Icons + Crisp Floating Numbers) */}
+          <div className="flex shrink-0 items-center gap-2.5 font-mono text-[11px] font-bold tabular-nums sm:text-xs">
+            <span className="gui-float-text flex items-center gap-1 text-sky-200 whitespace-nowrap">
+              <PixelUiIcon src={UI_ICON_URLS.gem} alt="เพชร" size={isShortLandscape ? 18 : 21} />
               {profile.gems.toLocaleString()}
             </span>
-            <span className="text-[#E6C786]/35">|</span>
-            <span className="flex items-center gap-1 text-[#FFF2CC] whitespace-nowrap">
-              <CurrencyKitIcon kind="gold" size={isShortLandscape ? 15 : 18} />
+            <span className="gui-float-text flex items-center gap-1 text-amber-200 whitespace-nowrap">
+              <PixelUiIcon src={UI_ICON_URLS.gold} alt="ทอง" size={isShortLandscape ? 18 : 21} />
               {profile.gold.toLocaleString()}
             </span>
-            <span className="hidden text-[#E6C786]/35 xl:inline">|</span>
             <span
-              className="hidden items-center gap-1 text-purple-200 whitespace-nowrap xl:flex"
+              className="gui-float-text hidden items-center gap-1 text-purple-200 whitespace-nowrap xl:flex"
               title="เศษดาว (Star Fragments)"
             >
               <CurrencyKitIcon kind="shard" size={16} />
@@ -2185,7 +2182,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </span>
           </div>
 
-          {/* Quests Button (with red claimable badge) */}
+          {/* Quests (Frameless Pixel Icon + Floating Red Badge) */}
           <button
             type="button"
             onClick={() => {
@@ -2193,24 +2190,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               setActiveTab('Quests');
             }}
             title="เควสรายวันและเควสสัปดาห์"
-            className={`ui-spring-btn relative flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              activeTab === 'Quests'
-                ? 'ui-gold-bevel text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
+              activeTab === 'Quests' ? 'scale-105 text-amber-200' : 'text-white'
             }`}
           >
-            <ScrollText className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
-            <span>เควส</span>
-            {claimableQuestCount > 0 && (
-              <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-[#FFF2CC]/80 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums shadow">
-                {claimableQuestCount}
-              </span>
-            )}
+            <span className="relative inline-flex shrink-0">
+              <PixelUiIcon
+                src={UI_ICON_URLS.quest}
+                alt="เควส"
+                size={isShortLandscape ? 20 : 24}
+                className={activeTab === 'Quests' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
+              />
+              {claimableQuestCount > 0 && (
+                <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white tabular-nums shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                  {claimableQuestCount}
+                </span>
+              )}
+            </span>
+            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap">เควส</span>
           </button>
 
-          {/* 7-Day Login Button (with red badge when today is unclaimed) */}
+          {/* 7-Day Login (Frameless Pixel Icon + Floating Red Dot) */}
           <button
             type="button"
             onClick={() => {
@@ -2218,25 +2218,32 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               setActiveTab('Login7');
             }}
             title="รางวัลล็อกอิน 7 วัน (รีเซ็ต 00:00 น.)"
-            className={`ui-spring-btn relative flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              activeTab === 'Login7'
-                ? 'ui-gold-bevel text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
+              activeTab === 'Login7' ? 'scale-105 text-amber-200' : 'text-white'
             }`}
           >
-            <CalendarDays className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-            <span className="hidden sm:inline">ล็อกอิน 7 วัน</span>
-            <span className="sm:hidden">7 วัน</span>
-            {canClaimLoginToday && (
-              <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 animate-pulse items-center justify-center rounded-full border border-[#FFF2CC]/80 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white shadow">
-                !
-              </span>
-            )}
+            <span className="relative inline-flex shrink-0">
+              <PixelUiIcon
+                src={UI_ICON_URLS.login7}
+                alt="ล็อกอิน 7 วัน"
+                size={isShortLandscape ? 20 : 24}
+                className={activeTab === 'Login7' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
+              />
+              {canClaimLoginToday && (
+                <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                  !
+                </span>
+              )}
+            </span>
+            <span className="gui-float-text hidden text-[11px] font-bold whitespace-nowrap sm:inline">
+              ล็อกอิน 7 วัน
+            </span>
+            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap sm:hidden">
+              7 วัน
+            </span>
           </button>
 
-          {/* Wave Leaderboard Button */}
+          {/* Wave Leaderboard (Frameless Pixel Icon) */}
           <button
             type="button"
             onClick={() => {
@@ -2244,19 +2251,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               setActiveTab('Leaderboard');
             }}
             title="ลีดเดอร์บอร์ดจัดอันดับ Wave สูงสุด"
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              activeTab === 'Leaderboard'
-                ? 'ui-gold-bevel text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            className={`gui-float-btn flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
+              activeTab === 'Leaderboard' ? 'scale-105 text-amber-200' : 'text-white'
             }`}
           >
-            <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-            <span>อันดับ</span>
+            <PixelUiIcon
+              src={UI_ICON_URLS.rank}
+              alt="อันดับ"
+              size={isShortLandscape ? 20 : 24}
+              className={activeTab === 'Leaderboard' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
+            />
+            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap">อันดับ</span>
           </button>
 
-          {/* Redeem Code Button */}
+          {/* Redeem Code (Frameless Pixel Icon) */}
           <button
             type="button"
             onClick={() => {
@@ -2264,20 +2272,25 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               setActiveTab('Redeem');
             }}
             title="ใส่รหัสแลกรับของรางวัล"
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              activeTab === 'Redeem'
-                ? 'ui-gold-bevel text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            className={`gui-float-btn flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
+              activeTab === 'Redeem' ? 'scale-105 text-amber-200' : 'text-white'
             }`}
           >
-            <Ticket className="h-3.5 w-3.5 shrink-0 text-sky-300" />
-            <span className="hidden md:inline">แลกโค้ด</span>
-            <span className="md:hidden">โค้ด</span>
+            <PixelUiIcon
+              src={UI_ICON_URLS.redeem}
+              alt="แลกโค้ด"
+              size={isShortLandscape ? 20 : 24}
+              className={activeTab === 'Redeem' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
+            />
+            <span className="gui-float-text hidden text-[11px] font-bold whitespace-nowrap md:inline">
+              แลกโค้ด
+            </span>
+            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap md:hidden">
+              โค้ด
+            </span>
           </button>
 
-          {/* Pause / Play */}
+          {/* Pause / Play (Frameless Floating Control) */}
           <button
             type="button"
             onClick={() => {
@@ -2286,23 +2299,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             }}
             title={isPaused ? 'เล่นต่อ' : 'หยุดชั่วคราว'}
             aria-label={isPaused ? 'เล่นต่อ' : 'หยุดชั่วคราว'}
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              isPaused
-                ? 'border-[#E6C786] bg-[#E6C786]/20 text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-slate-200'
+            className={`gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 shadow-none ${
+              isPaused ? 'text-amber-300' : 'text-slate-100'
             }`}
           >
             {isPaused ? (
-              <Play className="h-3.5 w-3.5 text-[#E6C786]" />
+              <Play className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             ) : (
-              <Pause className="h-3.5 w-3.5 text-[#E6C786]" />
+              <Pause className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             )}
-            <span className="hidden lg:inline">{isPaused ? 'เล่นต่อ' : 'หยุด'}</span>
+            <span className="gui-float-text hidden text-[11px] font-bold whitespace-nowrap lg:inline">
+              {isPaused ? 'เล่นต่อ' : 'หยุด'}
+            </span>
           </button>
 
-          {/* Speed 1x / 2x / 3x */}
+          {/* Speed 1x / 2x / 3x (Frameless Floating Control) */}
           <button
             type="button"
             onClick={() => {
@@ -2316,15 +2327,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }));
             }}
             title="เปลี่ยนความเร็วการต่อสู้"
-            className={`ui-spring-btn ui-obsidian-pill flex items-center gap-1 rounded-full px-2 font-mono text-[11px] font-bold text-[#FFF2CC] whitespace-nowrap shrink-0 tabular-nums ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            }`}
+            className="gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 font-mono text-[11px] font-bold text-amber-200 tabular-nums whitespace-nowrap shadow-none"
           >
-            <span>{profile.settings.speed}x</span>
-            <FastForward className="h-3 w-3 text-[#E6C786]" />
+            <span className="gui-float-text">{profile.settings.speed}x</span>
+            <FastForward className="h-3.5 w-3.5 text-amber-300 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
           </button>
 
-          {/* Auto Toggle */}
+          {/* Auto Toggle (Frameless Floating Control) */}
           <button
             type="button"
             onClick={() => {
@@ -2335,41 +2344,35 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }));
             }}
             title="เปิด/ปิดระบบต่อสู้อัตโนมัติ"
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              profile.settings.autoBattle
-                ? 'border-[#E6C786]/80 bg-[#181D33] text-[#FFF2CC]'
-                : 'border-slate-700 bg-[#0F1322] text-slate-400'
+            className={`gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[11px] font-bold whitespace-nowrap shadow-none ${
+              profile.settings.autoBattle ? 'text-emerald-300' : 'text-slate-400 opacity-75'
             }`}
           >
-            <Bot className="h-3.5 w-3.5 text-[#E6C786]" />
-            <span>Auto</span>
+            <Bot className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+            <span className="gui-float-text">Auto</span>
           </button>
 
-          {/* Fullscreen Landscape Lock Button */}
+          {/* Fullscreen Landscape Lock Button (Frameless) */}
           <button
             type="button"
             onClick={handleToggleFullscreenLandscape}
             title="เต็มจอแนวนอน"
             aria-label="เต็มจอแนวนอน"
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              isFullscreen
-                ? 'border-emerald-400/75 bg-emerald-600/25 text-emerald-100'
-                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            className={`gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[11px] font-bold whitespace-nowrap shadow-none ${
+              isFullscreen ? 'text-emerald-300' : 'text-amber-200'
             }`}
           >
             {isFullscreen ? (
-              <Minimize2 className="h-3.5 w-3.5 text-emerald-300" />
+              <Minimize2 className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             ) : (
-              <Maximize2 className="h-3.5 w-3.5 text-[#E6C786]" />
+              <Maximize2 className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             )}
-            <span className="hidden xl:inline">{isFullscreen ? 'ออกเต็มจอ' : 'เต็มจอแนวนอน'}</span>
+            <span className="gui-float-text hidden xl:inline">
+              {isFullscreen ? 'ออกเต็มจอ' : 'เต็มจอ'}
+            </span>
           </button>
 
-          {/* Account / Cloud Save Button */}
+          {/* Account / Cloud Save Button (Frameless) */}
           <button
             type="button"
             onClick={() => {
@@ -2381,29 +2384,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 ? `บัญชี: ${authSession.username} (Cloud Save)`
                 : 'เข้าสู่ระบบ / สมัครบัญชีเพื่อบันทึกเซฟบนคลาวด์'
             }
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
-              authSession
-                ? 'border-emerald-400/75 bg-emerald-950/55 text-emerald-100 hover:border-emerald-300'
-                : 'ui-obsidian-pill border-[#E6C786]/45 text-[#FFF2CC] hover:border-[#E6C786]'
+            className={`gui-float-btn flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 text-[11px] font-bold whitespace-nowrap shadow-none ${
+              authSession ? 'text-emerald-300' : 'text-amber-100'
             }`}
           >
             {authSession ? (
               <>
-                <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
-                <span className="max-w-[92px] truncate">{authSession.username}</span>
+                <UserCheck className="h-4 w-4 shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+                <span className="gui-float-text max-w-[82px] truncate">{authSession.username}</span>
               </>
             ) : (
               <>
-                <User className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
-                <span className="hidden sm:inline">เข้าสู่ระบบ / สมัครบัญชี</span>
-                <span className="sm:hidden">เข้าสู่ระบบ</span>
+                <User className="h-4 w-4 shrink-0 text-amber-300 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+                <span className="gui-float-text hidden sm:inline">บัญชี</span>
               </>
             )}
           </button>
 
-          {/* Collapsible Dev / Assets Drawer Trigger */}
+          {/* Collapsible Dev / Assets Drawer Trigger (Frameless) */}
           <button
             type="button"
             onClick={() => {
@@ -2412,16 +2410,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             }}
             title="เครื่องมือ Dev / Assets และโค้ด Roblox"
             aria-label="เปิดเมนู Dev / Assets"
-            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
-              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
-            } ${
+            className={`gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[11px] font-bold whitespace-nowrap shadow-none ${
               devDrawerOpen || spriteSnap.isCustomUpload || uiKitSnap.isCustomUpload || itemSheetSnap.isCustom
-                ? 'ui-gold-bevel text-[#FFF2CC]'
-                : 'ui-obsidian-pill text-slate-200 hover:border-[#E6C786]'
+                ? 'text-amber-300'
+                : 'text-slate-200'
             }`}
           >
-            <Wrench className="h-3.5 w-3.5 text-[#E6C786]" />
-            <span className="hidden md:inline">Dev / Assets</span>
+            <Wrench className="h-3.5 w-3.5 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+            <span className="gui-float-text hidden lg:inline">Dev</span>
           </button>
         </div>
       </div>
@@ -2962,122 +2958,105 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         </div>
       )}
 
-      {/* ==================== 2. MIDDLE: 3-COLUMN LANDSCAPE (LEFT NAV + CENTER ARENA + RIGHT SQUAD) / PORTRAIT STACK ==================== */}
+      {/* ==================== 2. FULL-BLEED ARENA + FRAMELESS FLOATING LEFT NAV + RIGHT SQUAD ==================== */}
       <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
-        <aside
-          className={`z-20 flex shrink-0 flex-col items-center justify-between border-r border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#09090b] ${
-            isLandscape
-              ? isShortLandscape
-                ? 'w-14 py-1.5'
-                : 'w-16 py-2.5 sm:w-[72px]'
-              : 'w-20 py-3 sm:w-24'
-          }`}
-        >
-          <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1' : 'gap-2'}`}>
-            {sidebarItems.map((item) => {
-              const active = activeTab === item.key;
-
-              // Portrait mode Summon sidebar emblem
-              if (item.key === 'Summon') {
-                return (
-                  <div key={item.key} className="relative">
-                    <CosmicSummonButton
-                      compact
-                      gems={profile.gems}
-                      onClick={() => {
-                        soundFX.playConfirmChime();
-                        setActiveTab('Summon');
-                      }}
-                    />
-                    {item.badge !== undefined && item.badge > 0 && (
-                      <span className="pointer-events-none absolute -top-0.5 right-0 flex h-5 min-w-5 items-center justify-center rounded-full border border-[#FFF2CC]/75 bg-rose-600 px-1 font-mono text-[10px] font-bold text-white tabular-nums shadow">
-                        {item.badge > 99 ? '99+' : item.badge}
-                      </span>
-                    )}
-                  </div>
-                );
-              }
-
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    if (item.key === 'Play') {
-                      soundFX.playUiClick();
-                    } else {
-                      soundFX.playModalOpen();
-                    }
-                    setActiveTab(item.key);
-                  }}
-                  className={`ui-spring-btn relative ${
-                    isLandscape
-                      ? isShortLandscape
-                        ? 'h-11 w-11'
-                        : 'h-13 w-13 sm:w-14'
-                      : 'h-15 w-16 sm:w-18'
-                  }`}
-                >
-                  <div
-                    className={`ui-chamfer-card h-full w-full ${
-                      active ? 'ui-chamfer-card-gold shadow-[0_0_16px_rgba(230,199,134,0.35)]' : ''
-                    }`}
-                  >
-                    <div
-                      className={`ui-chamfer-card-inner flex h-full w-full flex-col items-center justify-center gap-0.5 font-bold ${
-                        isShortLandscape ? 'text-[10px]' : 'text-[11px] sm:text-xs'
-                      } ${
-                        active
-                          ? 'bg-gradient-to-b from-[#3A2D1C] to-[#1A1624] text-[#FFF2CC]'
-                          : 'text-slate-300 hover:text-[#FFF2CC]'
-                      }`}
-                    >
-                      <span className={active ? 'text-[#FFF2CC]' : 'text-[#E6C786]/85'}>
-                        {item.icon}
-                      </span>
-                      <span className="whitespace-nowrap leading-none">{item.label}</span>
-                    </div>
-                  </div>
-                  {item.badge !== undefined && item.badge > 0 && (
-                    <span className="pointer-events-none absolute -top-1 -right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border border-[#FFF2CC]/60 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
-                      {item.badge > 99 ? '99+' : item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Dedicated Speaker Mute / Unmute Toggle */}
-          <button
-            type="button"
-            data-mute-toggle="true"
-            onClick={() => soundEngine.toggleMute()}
-            aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
-            title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
-            className={`ui-spring-btn ${
+        {/* Center 2D Parallax Battlefield + 60 FPS Collision-Synced Canvas (Full-Bleed Behind Floating GUI) */}
+        <main className="relative h-full min-w-0 flex-1 overflow-hidden bg-[#0E1324]">
+          {/* Frameless Floating Left Navigation Column + Bottom-Left Pixel Audio Toggle */}
+          <nav
+            aria-label="เมนูหลัก"
+            className={`pointer-events-none absolute left-1.5 z-30 flex flex-col items-center justify-between border-none bg-transparent shadow-none sm:left-2.5 ${
               isLandscape
                 ? isShortLandscape
-                  ? 'h-9 w-11'
-                  : 'h-10 w-13 sm:w-14'
-                : 'h-11 w-16 sm:w-18'
+                  ? 'top-10 bottom-1.5'
+                  : 'top-12 bottom-2.5'
+                : 'top-14 bottom-2.5'
             }`}
           >
-            <div className="ui-chamfer-card h-full w-full">
-              <div
-                className={`ui-chamfer-card-inner flex h-full w-full flex-col items-center justify-center gap-0.5 text-[9px] font-bold ${
-                  muted ? 'bg-rose-950/70 text-rose-200' : 'text-[#E6C786]'
-                }`}
-              >
-                {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                {!isShortLandscape && <span>{muted ? 'ปิดเสียง' : 'เสียง'}</span>}
-              </div>
-            </div>
-          </button>
-        </aside>
+            <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1.5' : 'gap-2.5'}`}>
+              {sidebarItems.map((item) => {
+                const active = activeTab === item.key;
 
-        {/* Center 2D Parallax Battlefield + 60 FPS Collision-Synced Canvas */}
-        <main className="relative h-full min-w-0 flex-1 overflow-hidden bg-[#0E1324]">
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      if (item.key === 'Play') {
+                        soundFX.playUiClick();
+                      } else if (item.key === 'Summon') {
+                        soundFX.playConfirmChime();
+                      } else {
+                        soundFX.playModalOpen();
+                      }
+                      setActiveTab(item.key);
+                    }}
+                    className={`pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none ${
+                      active ? 'scale-105' : 'opacity-90 hover:opacity-100'
+                    }`}
+                  >
+                    <span className="relative inline-flex items-center justify-center">
+                      <PixelUiIcon
+                        src={item.iconUrl}
+                        alt={item.label}
+                        size={isLandscape ? (isShortLandscape ? 26 : 32) : 36}
+                        className={
+                          active
+                            ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]'
+                            : ''
+                        }
+                      />
+                      {item.badge !== undefined && item.badge > 0 && (
+                        <span className="pointer-events-none absolute -top-1 -right-1.5 z-10 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-extrabold text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                          {item.badge > 99 ? '99+' : item.badge}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`gui-float-text whitespace-nowrap font-bold leading-none ${
+                        isShortLandscape ? 'text-[9.5px]' : 'text-[10.5px] sm:text-[11px]'
+                      } ${active ? 'text-amber-200' : 'text-white'}`}
+                    >
+                      {item.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Frameless Floating Speaker Mute / Unmute Toggle */}
+            <button
+              type="button"
+              data-mute-toggle="true"
+              onClick={() => soundEngine.toggleMute()}
+              aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
+              title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
+              className="pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none"
+            >
+              <span className="relative inline-flex items-center justify-center">
+                <PixelUiIcon
+                  src={UI_ICON_URLS.audio}
+                  alt={muted ? 'ปิดเสียง' : 'เสียง'}
+                  size={isLandscape ? (isShortLandscape ? 24 : 28) : 32}
+                  className={muted ? 'opacity-55 grayscale' : ''}
+                />
+                {muted && (
+                  <span className="pointer-events-none absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 font-mono text-[9px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                    ✕
+                  </span>
+                )}
+              </span>
+              {!isShortLandscape && (
+                <span
+                  className={`gui-float-text whitespace-nowrap text-[9.5px] font-bold leading-none ${
+                    muted ? 'text-rose-300' : 'text-amber-200'
+                  }`}
+                >
+                  {muted ? 'ปิดเสียง' : 'เสียง'}
+                </span>
+              )}
+            </button>
+          </nav>
           {/* Dynamic Stage Backgrounds with Smooth CSS Crossfade Transition */}
           {ALL_STAGE_BACKGROUND_URLS.map((bgUrl) => {
             const isActiveBg = stageBg.url === bgUrl;
@@ -3109,7 +3088,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
           {/* Top-Center Direct-Sliced Dragon-Crest BOSS Lv.X HP Bar + Shield + Rage Gauge HUD (UI Kit Section 4) */}
           {bossHud && activeTab === 'Play' && (
-            <div className="pointer-events-none absolute top-3 left-1/2 z-25 w-[min(94%,600px)] -translate-x-1/2">
+            <div className="pointer-events-none absolute top-11 left-1/2 z-25 w-[min(86%,560px)] -translate-x-1/2 sm:top-13">
               <div className="relative flex items-center pl-6">
                 {/* Direct-sliced Dragon-Crest Boss Emblem attached overlapping the left edge of the HP bar */}
                 <div className="absolute -left-1 z-20">
@@ -3438,8 +3417,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
           {/* Toast Notification */}
           {toast && (
-            <div className="pointer-events-none absolute top-3 left-1/2 z-40 -translate-x-1/2 rounded-lg border border-amber-400/70 bg-[#141A2E]/95 px-4 py-2 text-xs font-semibold text-amber-200 shadow-lg whitespace-nowrap">
-              {toast}
+            <div className="pointer-events-none absolute top-12 left-1/2 z-40 -translate-x-1/2 rounded-full bg-slate-950/85 px-4 py-1 text-xs font-bold text-amber-100 shadow-[0_6px_24px_rgba(0,0,0,0.7)] backdrop-blur-sm whitespace-nowrap sm:top-14">
+              <span className="gui-float-text">{toast}</span>
             </div>
           )}
 
@@ -3482,48 +3461,57 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           />
         </main>
 
-        {/* Right Compact Sidebar (Landscape Mode ONLY): 4 Active Hero Cards + Summon Button below */}
+        {/* Right Compact Sidebar (Landscape Mode ONLY): 4 Active Hero Cards + Frameless Pixel Summon CTA */}
         {isLandscape && (
           <aside
             style={{ paddingRight: 'max(0.625rem, env(safe-area-inset-right))' }}
-            className="z-20 flex h-full w-56 shrink-0 flex-col justify-between gap-1.5 overflow-hidden border-l border-[#E6C786]/25 bg-gradient-to-b from-[#101526] to-[#09090b] py-1.5 pl-1.5 sm:w-60"
+            className="z-20 flex h-full w-56 shrink-0 flex-col justify-between gap-1.5 overflow-hidden border-none bg-gradient-to-l from-slate-950/80 via-slate-950/55 to-transparent py-1.5 pl-1.5 sm:w-60"
           >
             <div className="grid min-h-0 flex-1 grid-rows-4 gap-1.5">
               {[0, 1, 2, 3].map((slot) => renderSquadCard(slot, true))}
             </div>
 
-            {/* Compact High-Impact Summon Button below the 4 Hero Cards */}
+            {/* Frameless Floating Pixel Summon Button below the 4 Hero Cards */}
             <button
               type="button"
               onClick={() => {
                 soundFX.playConfirmChime();
                 setActiveTab('Summon');
               }}
-              className={`ui-spring-btn ui-gold-sheen relative flex w-full shrink-0 items-center justify-between gap-1.5 overflow-hidden rounded-lg border border-[#E6C786]/80 bg-gradient-to-r from-[#2D1A47] via-[#4C2476] to-[#2B1842] px-2.5 shadow-[0_0_16px_rgba(168,85,247,0.3)] ${
-                isShortLandscape ? 'h-8' : 'h-10'
+              className={`gui-float-btn relative flex w-full shrink-0 items-center justify-between gap-1.5 border-none bg-transparent px-1.5 shadow-none ${
+                isShortLandscape ? 'h-9' : 'h-11'
               }`}
             >
-              <span className="flex min-w-0 items-center gap-1 font-display text-xs font-bold text-[#FFF2CC] whitespace-nowrap">
-                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
-                <span className="truncate">อัญเชิญฮีโร่</span>
+              <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+                <span className="relative inline-flex shrink-0">
+                  <PixelUiIcon
+                    src={UI_ICON_URLS.summon}
+                    alt="อัญเชิญฮีโร่"
+                    size={isShortLandscape ? 28 : 34}
+                    className="drop-shadow-[0_0_10px_rgba(192,132,252,0.85)]"
+                  />
+                  {summonBadge > 0 && (
+                    <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-extrabold text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                      {summonBadge > 99 ? '99+' : summonBadge}
+                    </span>
+                  )}
+                </span>
+                <span className="gui-float-text truncate font-display text-xs font-extrabold tracking-wide text-amber-200 sm:text-sm">
+                  อัญเชิญฮีโร่
+                </span>
               </span>
-              <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] font-bold text-sky-200 tabular-nums whitespace-nowrap">
-                <CurrencyKitIcon kind="gem" size={14} />
+              <span className="gui-float-text flex shrink-0 items-center gap-1 font-mono text-[11px] font-bold text-sky-200 tabular-nums whitespace-nowrap">
+                <PixelUiIcon src={UI_ICON_URLS.gem} alt="เพชร" size={16} />
                 {profile.gems.toLocaleString()}
-                {summonBadge > 0 && (
-                  <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-[#FFF2CC]/75 bg-rose-600 px-1 font-mono text-[9px] font-bold text-white tabular-nums">
-                    {summonBadge > 99 ? '99+' : summonBadge}
-                  </span>
-                )}
               </span>
             </button>
           </aside>
         )}
       </div>
 
-      {/* ==================== 3. PORTRAIT BOTTOM SQUAD BAR + COSMIC STAR SUMMON BUTTON ==================== */}
+      {/* ==================== 3. PORTRAIT BOTTOM SQUAD BAR + FRAMELESS SUMMON ==================== */}
       {!isLandscape && (
-        <div className="z-20 flex shrink-0 items-stretch gap-3 border-t border-[#E6C786]/30 bg-gradient-to-t from-[#09090b] to-[#111626] px-3 py-2 sm:px-4 sm:py-2.5">
+        <div className="z-20 flex shrink-0 items-stretch gap-3 border-none bg-gradient-to-t from-slate-950/90 via-slate-950/55 to-transparent px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="grid flex-1 grid-cols-2 gap-2 lg:grid-cols-4">
             {[0, 1, 2, 3].map((slot) => renderSquadCard(slot, false))}
           </div>
