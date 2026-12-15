@@ -181,3 +181,188 @@ export async function fetchCloudSave(userId: string): Promise<{
     return { profile: null, username: null, error: 'ไม่สามารถโหลดข้อมูลจากคลาวด์ได้' };
   }
 }
+
+// ==================== WAVE LEADERBOARD (public.leaderboard) ====================
+// Expected Supabase table schema:
+// create table if not exists public.leaderboard (
+//   user_id text primary key,
+//   username text not null default 'gueast',
+//   highest_wave integer not null default 1,
+//   updated_at timestamptz not null default now()
+// );
+
+const GUEST_LEADERBOARD_ID_KEY = 'pixel_showdown_guest_id_v1';
+export const GUEST_DISPLAY_NAME = 'gueast';
+
+export interface LeaderboardEntry {
+  userId: string;
+  username: string;
+  highestWave: number;
+  updatedAt: string;
+  isCurrentPlayer?: boolean;
+}
+
+interface LeaderboardRow {
+  user_id?: string | null;
+  id?: string | null;
+  username?: string | null;
+  highest_wave?: number | null;
+  updated_at?: string | null;
+}
+
+export function getOrCreateGuestLeaderboardId(): string {
+  if (typeof window === 'undefined') return 'guest_local';
+  try {
+    const existing = window.localStorage.getItem(GUEST_LEADERBOARD_ID_KEY);
+    if (existing && existing.trim().length >= 6) return existing.trim();
+    const generated = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    window.localStorage.setItem(GUEST_LEADERBOARD_ID_KEY, generated);
+    return generated;
+  } catch {
+    return 'guest_local';
+  }
+}
+
+export function resolveLeaderboardIdentity(session: CloudPlayerSession | null): {
+  userId: string;
+  username: string;
+  isGuest: boolean;
+} {
+  if (session && session.id) {
+    return {
+      userId: session.id,
+      username: session.username.trim() || GUEST_DISPLAY_NAME,
+      isGuest: false,
+    };
+  }
+  return {
+    userId: getOrCreateGuestLeaderboardId(),
+    username: GUEST_DISPLAY_NAME,
+    isGuest: true,
+  };
+}
+
+export async function upsertLeaderboardWave(
+  userId: string,
+  username: string,
+  highestWave: number
+): Promise<{ ok: boolean; offline?: boolean; error?: string }> {
+  if (!supabase || !isSupabaseConfigured) {
+    return { ok: false, offline: true };
+  }
+
+  const safeWave = Math.max(1, Math.floor(highestWave));
+  const safeName = username.trim() || GUEST_DISPLAY_NAME;
+
+  try {
+    const { error } = await supabase.from('leaderboard').upsert(
+      {
+        user_id: userId,
+        username: safeName,
+        highest_wave: safeWave,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id' }
+    );
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, offline: true, error: 'ไม่สามารถอัปเดตอันดับบนคลาวด์ได้' };
+  }
+}
+
+export async function fetchWaveLeaderboard(localPlayer: {
+  userId: string;
+  username: string;
+  highestWave: number;
+}): Promise<{
+  entries: LeaderboardEntry[];
+  source: 'cloud' | 'local';
+  error?: string;
+}> {
+  const safeLocalWave = Math.max(1, Math.floor(localPlayer.highestWave));
+  const safeLocalName = localPlayer.username.trim() || GUEST_DISPLAY_NAME;
+  const localEntry: LeaderboardEntry = {
+    userId: localPlayer.userId,
+    username: safeLocalName,
+    highestWave: safeLocalWave,
+    updatedAt: new Date().toISOString(),
+    isCurrentPlayer: true,
+  };
+
+  if (!supabase || !isSupabaseConfigured) {
+    return {
+      entries: [localEntry],
+      source: 'local',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('leaderboard')
+      .select('user_id, username, highest_wave, updated_at')
+      .order('highest_wave', { ascending: false })
+      .order('updated_at', { ascending: true })
+      .limit(50);
+
+    if (error || !Array.isArray(data)) {
+      return {
+        entries: [localEntry],
+        source: 'local',
+        error: error?.message,
+      };
+    }
+
+    const normalized: LeaderboardEntry[] = [];
+    let matchedLocal = false;
+
+    for (const raw of data as LeaderboardRow[]) {
+      const uid = String(raw.user_id ?? raw.id ?? '').trim();
+      if (!uid) continue;
+      const isMe = uid === localPlayer.userId;
+      const rawWave = Math.max(1, Math.floor(Number(raw.highest_wave) || 1));
+      const rowName =
+        typeof raw.username === 'string' && raw.username.trim()
+          ? raw.username.trim()
+          : GUEST_DISPLAY_NAME;
+
+      if (isMe) {
+        matchedLocal = true;
+        normalized.push({
+          userId: uid,
+          username: safeLocalName,
+          highestWave: Math.max(rawWave, safeLocalWave),
+          updatedAt: raw.updated_at ?? new Date().toISOString(),
+          isCurrentPlayer: true,
+        });
+      } else {
+        normalized.push({
+          userId: uid,
+          username: rowName,
+          highestWave: rawWave,
+          updatedAt: raw.updated_at ?? '',
+          isCurrentPlayer: false,
+        });
+      }
+    }
+
+    if (!matchedLocal) {
+      normalized.push(localEntry);
+    }
+
+    normalized.sort((a, b) => b.highestWave - a.highestWave);
+
+    return {
+      entries: normalized.slice(0, 50),
+      source: 'cloud',
+    };
+  } catch {
+    return {
+      entries: [localEntry],
+      source: 'local',
+    };
+  }
+}
+

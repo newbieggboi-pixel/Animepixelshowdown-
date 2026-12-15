@@ -35,7 +35,7 @@ export type GearSetId =
   | 'SunfirePaladin'
   | 'ShadowMonarch'
   | 'CelestialArchangel';
-export type GameMode = 'Endless' | 'Campaign' | 'Dungeon' | 'ElementalRaid';
+export type GameMode = 'Endless' | 'InfiniteTower' | 'Campaign' | 'Dungeon' | 'ElementalRaid';
 export type RaidDifficulty = 'Normal' | 'Hard' | 'Hell';
 export type TraitRarity = 'Common' | 'Rare' | 'Epic' | 'Mythic';
 
@@ -137,6 +137,59 @@ export const ITEM_ICON_URLS = {
   Light: '/assets/items/stone_light.png',
   Dark: '/assets/items/stone_dark.png',
 } as const;
+
+export const STAGE_BACKGROUNDS = {
+  infiniteTower: '/assets/backgrounds/bg_infinite_tower.jpg',
+  infiniteMeadow: '/assets/backgrounds/bg_infinite_meadow.jpg',
+  bossByElement: {
+    Fire: '/assets/backgrounds/bg_boss_fire.jpg',
+    Water: '/assets/backgrounds/bg_boss_water.jpg',
+    Light: '/assets/backgrounds/bg_boss_light.jpg',
+    Dark: '/assets/backgrounds/bg_boss_dark.jpg',
+    Wind: '/assets/backgrounds/bg_boss_wind.jpg',
+  } as Record<ElementType, string>,
+  defaultFallback: '/assets/backgrounds/bg_infinite_tower.jpg',
+} as const;
+
+export const ALL_STAGE_BACKGROUND_URLS: readonly string[] = [
+  STAGE_BACKGROUNDS.infiniteTower,
+  STAGE_BACKGROUNDS.infiniteMeadow,
+  STAGE_BACKGROUNDS.bossByElement.Fire,
+  STAGE_BACKGROUNDS.bossByElement.Water,
+  STAGE_BACKGROUNDS.bossByElement.Light,
+  STAGE_BACKGROUNDS.bossByElement.Dark,
+  STAGE_BACKGROUNDS.bossByElement.Wind,
+];
+
+export function resolveStageBackground(params: {
+  mode: GameMode;
+  isBossWave: boolean;
+  bossElement?: ElementType | null;
+}): { url: string; isBrightBackdrop: boolean } {
+  const { mode, isBossWave, bossElement } = params;
+
+  // 1. Original dark gothic moonlit castle exclusively for Infinite Tower (หอคอยไร้สิ้นสุด)
+  if (mode === 'InfiniteTower') {
+    return { url: STAGE_BACKGROUNDS.infiniteTower, isBrightBackdrop: false };
+  }
+
+  // 2. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
+  if ((mode === 'ElementalRaid' || isBossWave) && bossElement) {
+    const url = STAGE_BACKGROUNDS.bossByElement[bossElement] ?? STAGE_BACKGROUNDS.defaultFallback;
+    return {
+      url,
+      isBrightBackdrop: bossElement === 'Light' || bossElement === 'Wind',
+    };
+  }
+
+  // 3. Bright vibrant sunlit fantasy meadow for Infinite / Endless Mode (and daytime Campaign)
+  if (mode === 'Endless' || mode === 'Campaign') {
+    return { url: STAGE_BACKGROUNDS.infiniteMeadow, isBrightBackdrop: true };
+  }
+
+  // 4. Default fallback -> original dark moonlit castle
+  return { url: STAGE_BACKGROUNDS.defaultFallback, isBrightBackdrop: false };
+}
 
 export interface GearInstance {
   uid: string;
@@ -1080,17 +1133,26 @@ export const GAME_MODES: Record<
 > = {
   Endless: {
     id: 'Endless',
-    nameThai: 'หอคอยไร้สิ้นสุด (Infinite Tower)',
-    subtitleThai: 'โหมดเดียวที่ดรอปอุปกรณ์ N–UR ยิ่งชั้นสูงยิ่งมีโอกาสดรอป SSR และ UR!',
+    nameThai: 'โหมดอินฟินิต (Infinite)',
+    subtitleThai: 'ทุ่งหญ้าคริสตัลไร้ขอบเขต ไต่ Wave สะสมสถิติขึ้นลีดเดอร์บอร์ด ฟาร์มทอง เพชร และ EXP',
     enemyScale: 1.0,
-    goldMult: 1.0,
+    goldMult: 1.05,
     gemBonus: 12,
+    dropRate: 0,
+  },
+  InfiniteTower: {
+    id: 'InfiniteTower',
+    nameThai: 'หอคอยไร้สิ้นสุด (Infinite Tower)',
+    subtitleThai: 'ปราสาทจันทราทมิฬ — โหมดเดียวที่ดรอปอุปกรณ์ N–UR ยิ่งชั้นสูงยิ่งได้ SSR และ UR!',
+    enemyScale: 1.06,
+    goldMult: 1.0,
+    gemBonus: 15,
     dropRate: 1.0,
   },
   Campaign: {
     id: 'Campaign',
     nameThai: 'ด่านเนื้อเรื่อง',
-    subtitleThai: 'บุกตะลุยปราสาทจันทราทมิฬ ฟาร์มทอง EXP เพชร และหินตีบวกพื้นฐาน',
+    subtitleThai: 'ผจญภัยตามด่านเนื้อเรื่อง ฟาร์มทอง EXP เพชร และหินตีบวกพื้นฐาน',
     enemyScale: 0.92,
     goldMult: 1.2,
     gemBonus: 18,
@@ -2360,10 +2422,11 @@ export const BOSS_TEMPLATES: {
   projectileStyle: ProjectileStyle;
   accentHex: string;
 }[] = [
-  { nameThai: 'จักรพรรดิเงาทมิฬ', spriteRow: 3, element: 'Dark', attackType: 'Melee', projectileStyle: 'None', accentHex: '#C084FC' },
   { nameThai: 'มังกรเพลิงเร็นโกคุทมิฬ', spriteRow: 14, element: 'Fire', attackType: 'Melee', projectileStyle: 'None', accentHex: '#F97316' },
   { nameThai: 'จอมมารสมุทรต้องห้าม', spriteRow: 7, element: 'Water', attackType: 'Ranged', projectileStyle: 'EnergyOrb', accentHex: '#38BDF8' },
-  { nameThai: 'จอมเวทย์มิติสูญญากาศ', spriteRow: 11, element: 'Dark', attackType: 'Ranged', projectileStyle: 'EnergyOrb', accentHex: '#A855F7' },
+  { nameThai: 'ราชาพายุมรกต', spriteRow: 13, element: 'Wind', attackType: 'Melee', projectileStyle: 'None', accentHex: '#34D399' },
+  { nameThai: 'มหาเทพสุริยันต์ศักดิ์สิทธิ์', spriteRow: 10, element: 'Light', attackType: 'Ranged', projectileStyle: 'LightningBolt', accentHex: '#FACC15' },
+  { nameThai: 'จักรพรรดิเงาทมิฬ', spriteRow: 3, element: 'Dark', attackType: 'Melee', projectileStyle: 'None', accentHex: '#C084FC' },
 ];
 
 export function getGearScaleMultiplier(level: number): number {
@@ -2522,8 +2585,8 @@ export function rollTowerGearDrop(towerFloor: number, isBoss = false): string {
 }
 
 export function rollWaveGearDrop(wave: number, isBoss: boolean, mode: GameMode): string | null {
-  // Equipment drops EXCLUSIVELY in Infinite Tower ('Endless') — never in normal story, dungeon, or raid waves
-  if (mode !== 'Endless') return null;
+  // Equipment drops EXCLUSIVELY in Infinite Tower ('InfiniteTower') — never in Endless, story, dungeon, or raid waves
+  if (mode !== 'InfiniteTower') return null;
   const dropChance = isBoss ? 1.0 : 0.72;
   if (Math.random() > dropChance) return null;
   return rollTowerGearDrop(wave, isBoss);

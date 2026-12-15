@@ -31,18 +31,25 @@ import {
   ScrollText,
   CalendarDays,
   Ticket,
+  Trophy,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
 import {
   extractUsernameFromUser,
   fetchCloudSave,
+  fetchWaveLeaderboard,
   isSupabaseConfigured,
+  resolveLeaderboardIdentity,
   supabase,
   uploadCloudSave,
+  upsertLeaderboardWave,
   type CloudPlayerSession,
+  type LeaderboardEntry,
 } from '../lib/supabase';
 import {
+  ALL_STAGE_BACKGROUND_URLS,
+  BOSS_TEMPLATES,
   HEROES,
   HERO_LIST,
   GACHA_BANNER_RATES,
@@ -57,6 +64,7 @@ import {
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
   MAX_HERO_STARS,
+  resolveStageBackground,
   DAILY_QUESTS,
   WEEKLY_QUESTS,
   REDEEM_CODES,
@@ -90,7 +98,7 @@ import {
   type RarityType,
   type QuestCategory,
 } from '../game/data';
-import { soundFX } from '../game/sound';
+import { soundEngine, soundFX } from '../game/soundEngine';
 import {
   HeroPortraitFrame,
   PixelHeroSprite,
@@ -143,7 +151,6 @@ import {
 import {
   ChamferButton,
   ChamferedModalFrame,
-  ChestSheetIcon,
   CosmicSummonButton,
   CurrencyKitIcon,
   DragonBossCrest,
@@ -157,9 +164,6 @@ import {
   WingedVictoryBanner,
   resolveHeroRoleKind,
 } from './ModernUiKit';
-
-const NORMAL_ARENA_BG = '/src/assets/images/dark_mystic_arena_bg_1796804509371.jpg';
-const BOSS_ARENA_BG = '/src/assets/images/boss_eclipse_backdrop_1796804510030.jpg';
 
 interface SquadHudSnapshot {
   slotIndex: number;
@@ -221,6 +225,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
+  const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardSource, setLeaderboardSource] = useState<'cloud' | 'local'>('local');
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
   const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('GoldenWarrior');
@@ -351,6 +358,41 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     []
   );
 
+  const syncLeaderboardPersonalBest = useCallback(
+    async (highestWave: number, sessionOverride?: CloudPlayerSession | null) => {
+      const activeSession =
+        sessionOverride !== undefined ? sessionOverride : authSessionRef.current;
+      const identity = resolveLeaderboardIdentity(activeSession);
+      await upsertLeaderboardWave(identity.userId, identity.username, highestWave);
+    },
+    []
+  );
+
+  const refreshLeaderboard = useCallback(async () => {
+    const identity = resolveLeaderboardIdentity(authSessionRef.current);
+    const localBest = Math.max(1, profileRef.current.highestWave);
+    setLeaderboardLoading(true);
+    try {
+      // Ensure latest personal best is synced before fetching Top 50
+      await upsertLeaderboardWave(identity.userId, identity.username, localBest);
+      const res = await fetchWaveLeaderboard({
+        userId: identity.userId,
+        username: identity.username,
+        highestWave: localBest,
+      });
+      setLeaderboardEntries(res.entries);
+      setLeaderboardSource(res.source);
+    } finally {
+      setLeaderboardLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'Leaderboard') {
+      void refreshLeaderboard();
+    }
+  }, [activeTab, refreshLeaderboard]);
+
   // Always save locally + debounced 5-second cloud auto-save when signed in
   useEffect(() => {
     saveProfile(profile);
@@ -432,15 +474,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   }, []);
 
-  // Unlock Web Audio cleanly on first user interaction & sync mute subscription
+  // Unlock Web Audio cleanly on first mobile tap / interaction, play global button click SFX, & sync mute state
   useEffect(() => {
-    const unlock = () => soundFX.unlockAudio();
+    const unlock = () => soundEngine.unlockAudio();
+    const handleGlobalButtonClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const btn = target?.closest('button');
+      if (!btn || btn.disabled) return;
+      if (btn.getAttribute('data-mute-toggle') === 'true') return;
+      soundEngine.unlockAudio();
+      soundEngine.playButtonClick();
+    };
     window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
-    const unsub = soundFX.subscribe(() => setMuted(soundFX.muted));
+    document.addEventListener('click', handleGlobalButtonClick, true);
+    const unsub = soundEngine.subscribe(() => setMuted(soundEngine.muted));
     return () => {
       window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
       window.removeEventListener('keydown', unlock);
+      document.removeEventListener('click', handleGlobalButtonClick, true);
       unsub();
     };
   }, []);
@@ -496,10 +550,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   }, []);
 
-  // Dynamically crossfade BGM between Ambient Fantasy Campaign and Intense Boss Raid percussion
+  // Dynamically switch multi-track BGM: Boss Fight -> Infinite/Tower -> Normal Stage
   useEffect(() => {
-    soundFX.setBgmMode(mode === 'ElementalRaid' ? 'boss_raid' : 'campaign');
-  }, [mode]);
+    const bossActive = mode === 'ElementalRaid' || wave % 5 === 0 || bossHud !== null;
+    if (bossActive) {
+      soundEngine.setBgmTrack('boss');
+    } else if (mode === 'Endless' || mode === 'InfiniteTower') {
+      soundEngine.setBgmTrack('infinite');
+    } else {
+      soundEngine.setBgmTrack('normal');
+    }
+  }, [mode, wave, bossHud]);
 
   const syncSquadHudNow = useCallback(() => {
     const world = worldRef.current;
@@ -698,14 +759,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const goldReward = Math.floor((95 + clearedWave * 35) * (isBoss ? 2.5 : 1) * modeInfo.goldMult);
     const gemReward = isBoss ? 35 + modeInfo.gemBonus : clearedWave % 2 === 0 ? 10 : 0;
     const expReward = Math.floor((38 + clearedWave * 14) * (isBoss ? 2 : 1));
-    // Equipment drops EXCLUSIVELY in Infinite Tower ('Endless') — normal waves drop Gold, EXP, Gems, and Enhancement Stones
-    const dropTplId = curMode === 'Endless' ? rollWaveGearDrop(clearedWave, isBoss, 'Endless') : null;
+    // Equipment drops EXCLUSIVELY in Infinite Tower ('InfiniteTower') — other waves drop Gold, EXP, Gems, and Enhancement Stones
+    const dropTplId =
+      curMode === 'InfiniteTower' ? rollWaveGearDrop(clearedWave, isBoss, 'InfiniteTower') : null;
     const enhanceStonesGained =
       curMode === 'Dungeon'
         ? isBoss
           ? 5
           : 2
-        : curMode === 'Campaign'
+        : curMode === 'Campaign' || curMode === 'Endless'
           ? isBoss
             ? 3
             : 1
@@ -748,6 +810,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         ]
       : prevProfile.gearInventory;
 
+    const nextHighestWave = Math.max(prevProfile.highestWave, clearedWave);
+    const beatPersonalBestWave = nextHighestWave > prevProfile.highestWave;
+
     const updatedWaveProfile = incrementQuestMetrics(
       {
         ...prevProfile,
@@ -764,10 +829,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 [bonusStoneElem]: (prevProfile.elementalStones[bonusStoneElem] ?? 0) + bonusStones,
               }
             : prevProfile.elementalStones,
-        highestWave:
-          curMode === 'Endless' ? Math.max(prevProfile.highestWave, clearedWave) : prevProfile.highestWave,
+        highestWave: nextHighestWave,
         towerFloor:
-          curMode === 'Endless'
+          curMode === 'InfiniteTower'
             ? Math.max(prevProfile.towerFloor ?? 1, clearedWave + 1)
             : (prevProfile.towerFloor ?? 1),
         campaignStage:
@@ -783,8 +847,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     profileRef.current = updatedWaveProfile;
     setProfile(updatedWaveProfile);
     void saveToCloudNow(updatedWaveProfile, true);
+    if (beatPersonalBestWave) {
+      void syncLeaderboardPersonalBest(nextHighestWave);
+    }
 
-    if (dropTplId && curMode === 'Endless') {
+    if (dropTplId && curMode === 'InfiniteTower') {
       const dropId = fxIdRef.current++;
       setTowerGearDrop({ id: dropId, templateId: dropTplId, floor: clearedWave });
       window.setTimeout(() => {
@@ -801,7 +868,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const bossNote = isBoss
       ? ` · +${bonusStones} ${ELEMENT_INFO[bonusStoneElem].stoneNameThai} · +1 หินสุ่มนิสัย`
       : '';
-    const clearLabel = curMode === 'Endless' ? `หอคอยชั้น ${clearedWave}` : `คลื่น ${clearedWave}`;
+    const clearLabel = curMode === 'InfiniteTower' ? `หอคอยชั้น ${clearedWave}` : `คลื่น ${clearedWave}`;
     showToast(`ผ่าน${clearLabel}! +${goldReward.toLocaleString()} ทอง${gemNote}${bossNote}${dropNote}`);
 
     const nextWave = clearedWave + 1;
@@ -827,7 +894,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
     syncSquadHudNow();
-  }, [saveToCloudNow, showToast, syncSquadHudNow, triggerWaveBanner]);
+  }, [saveToCloudNow, showToast, syncLeaderboardPersonalBest, syncSquadHudNow, triggerWaveBanner]);
 
   const handleWaveLose = useCallback(() => {
     const world = worldRef.current;
@@ -1694,6 +1761,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     } else {
       showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! ซิงค์เซฟปัจจุบันขึ้นคลาวด์แล้ว`);
     }
+    if (loadedProfile) {
+      void syncLeaderboardPersonalBest(loadedProfile.highestWave, nextSession);
+    } else {
+      void syncLeaderboardPersonalBest(profileRef.current.highestWave, nextSession);
+    }
   };
 
   const handleLogout = async () => {
@@ -1722,6 +1794,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
   const isRaidMode = mode === 'ElementalRaid';
   const isBossWave = isRaidMode || wave % 5 === 0;
+  const activeBossElement: ElementType | null = isRaidMode
+    ? raidElement
+    : bossHud?.element ??
+      (isBossWave
+        ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
+          BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
+          'Dark'
+        : null);
+  const stageBg = resolveStageBackground({
+    mode,
+    isBossWave,
+    bossElement: activeBossElement,
+  });
   const bossIn = isBossWave ? 0 : 5 - (wave % 5);
   const expNeeded = getExpNeeded(profile.level);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, expNeeded)) * 100));
@@ -2149,6 +2234,26 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 !
               </span>
             )}
+          </button>
+
+          {/* Wave Leaderboard Button */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setActiveTab('Leaderboard');
+            }}
+            title="ลีดเดอร์บอร์ดจัดอันดับ Wave สูงสุด"
+            className={`ui-spring-btn flex items-center gap-1 rounded-full border px-2 text-[11px] font-bold whitespace-nowrap shrink-0 ${
+              isShortLandscape ? 'h-7' : 'h-8 sm:px-2.5'
+            } ${
+              activeTab === 'Leaderboard'
+                ? 'ui-gold-bevel text-[#FFF2CC]'
+                : 'ui-obsidian-pill text-[#FFF2CC] hover:border-[#E6C786]'
+            }`}
+          >
+            <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>อันดับ</span>
           </button>
 
           {/* Redeem Code Button */}
@@ -2946,7 +3051,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           {/* Dedicated Speaker Mute / Unmute Toggle */}
           <button
             type="button"
-            onClick={() => soundFX.toggleMute()}
+            data-mute-toggle="true"
+            onClick={() => soundEngine.toggleMute()}
             aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
             title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
             className={`ui-spring-btn ${
@@ -2972,16 +3078,31 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
         {/* Center 2D Parallax Battlefield + 60 FPS Collision-Synced Canvas */}
         <main className="relative h-full min-w-0 flex-1 overflow-hidden bg-[#0E1324]">
-          {/* Scrolling Parallax Background */}
+          {/* Dynamic Stage Backgrounds with Smooth CSS Crossfade Transition */}
+          {ALL_STAGE_BACKGROUND_URLS.map((bgUrl) => {
+            const isActiveBg = stageBg.url === bgUrl;
+            return (
+              <div
+                key={bgUrl}
+                aria-hidden="true"
+                className={`pixelated pointer-events-none absolute inset-0 bg-repeat-x bg-cover transition-opacity duration-700 ease-in-out ${
+                  isActiveBg ? 'opacity-95' : 'opacity-0'
+                }`}
+                style={{
+                  backgroundImage: `url(${bgUrl})`,
+                  backgroundPositionX: isActiveBg ? `-${Math.floor(parallaxOffset * 0.45)}px` : '0px',
+                  backgroundPositionY: 'bottom',
+                }}
+              />
+            );
+          })}
           <div
-            className="pixelated pointer-events-none absolute inset-0 bg-repeat-x bg-cover opacity-90 transition-opacity duration-500"
-            style={{
-              backgroundImage: `url(${isBossWave || mode === 'Dungeon' ? BOSS_ARENA_BG : NORMAL_ARENA_BG})`,
-              backgroundPositionX: `-${Math.floor(parallaxOffset)}px`,
-              backgroundPositionY: 'bottom',
-            }}
+            className={`pointer-events-none absolute inset-0 transition-opacity duration-700 ${
+              stageBg.isBrightBackdrop
+                ? 'bg-gradient-to-t from-[#080B14]/45 via-transparent to-[#080B14]/20'
+                : 'bg-gradient-to-t from-[#080B14]/75 via-transparent to-[#080B14]/40'
+            }`}
           />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B14]/80 via-transparent to-[#080B14]/45" />
 
           {/* 60 FPS Pixel-Art Combat & Collision-Synced VFX Canvas */}
           <BattlefieldCanvas worldRef={worldRef as React.MutableRefObject<CombatWorldState>} />
@@ -3351,6 +3472,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onClaimQuest={handleClaimQuest}
             onRedeemCode={handleRedeemCode}
             onClaimLoginDay={handleClaimLoginDay}
+            authSession={authSession}
+            leaderboardEntries={leaderboardEntries}
+            leaderboardLoading={leaderboardLoading}
+            leaderboardSource={leaderboardSource}
+            onRefreshLeaderboard={() => {
+              void refreshLeaderboard();
+            }}
           />
         </main>
 

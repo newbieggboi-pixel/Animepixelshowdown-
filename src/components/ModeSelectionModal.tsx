@@ -83,165 +83,95 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {/* CARD 1: EXPEDITION / โหมดเนื้อเรื่อง */}
+          <div className="grid grid-cols-2 gap-2">
+            {/* CARD 1: INFINITE / ENDLESS MODE (Vibrant Meadow + Wave Leaderboard) */}
             <button
               type="button"
               style={{ '--stagger-i': 0 } as React.CSSProperties}
               onClick={() => {
                 soundFX.playConfirmChime();
-                onSwitchMode('Campaign');
+                onSwitchMode('Endless');
                 onClose();
               }}
               className={`ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border text-left transition-colors ${
-                currentMode === 'Campaign'
-                  ? 'border-[#E6C786] shadow-[0_0_16px_rgba(230,199,134,0.3)]'
-                  : 'border-[#E6C786]/35 hover:border-[#E6C786]/80'
+                currentMode === 'Endless'
+                  ? 'border-sky-300 shadow-[0_0_16px_rgba(56,189,248,0.35)]'
+                  : 'border-[#E6C786]/35 hover:border-sky-300/80'
               }`}
             >
-              <div className="relative flex min-h-[156px] w-full flex-col justify-between overflow-hidden bg-[#101526] p-2.5 sm:min-h-[176px]">
-                <ModeKitArtwork card="expedition" />
-                <StarFlare size={12} className="absolute top-2 right-2 z-10" delayMs={100} />
+              <div className="relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#101A2C] p-2.5 sm:min-h-[164px]">
+                <img
+                  src="/assets/backgrounds/bg_infinite_meadow.jpg"
+                  alt="โหมดอินฟินิต"
+                  referrerPolicy="no-referrer"
+                  className="pixelated pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#08101E]/95 via-[#08101E]/55 to-[#08101E]/35" />
 
-                {/* Top Progress Strip */}
-                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#FFF2CC] drop-shadow">
-                    <Swords className="h-3 w-3 text-[#E6C786]" />
-                    ด่าน {profile.campaignStage}
+                <div className="relative z-10 flex items-center justify-between gap-1">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-sky-200 drop-shadow tabular-nums">
+                    <Zap className="h-3 w-3 text-sky-300" />
+                    สถิติสูงสุด W.{profile.highestWave}
                   </span>
-                  {currentMode === 'Campaign' && (
-                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                  {currentMode === 'Endless' && (
+                    <span className="rounded bg-emerald-500/30 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
                       กำลังเล่น
                     </span>
                   )}
                 </div>
 
-                {/* Bottom Content */}
                 <div className="relative z-10 mt-2 space-y-1.5">
                   <div>
-                    <div className="font-mono text-[9px] font-bold tracking-wider text-[#E6C786]">
-                      CAMPAIGN
+                    <div className="font-mono text-[9px] font-bold tracking-wider text-sky-300">
+                      INFINITE MODE · LEADERBOARD
                     </div>
                     <h4 className="truncate font-display text-sm font-bold text-white drop-shadow sm:text-base">
-                      โหมดเนื้อเรื่อง
+                      โหมดอินฟินิต
                     </h4>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
-                      บุกวิหารลอยฟ้า ฟาร์มทอง EXP เพชร และหินตีบวก (ไม่ดรอปอุปกรณ์)
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-200">
+                      ทุ่งคริสตัลสดใส ไต่ Wave ท้าสถิติโลกบนลีดเดอร์บอร์ด พร้อมบอสธาตุทุก 5 เวฟ
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[#E6C786]/20 pt-1.5 text-[10px] font-semibold text-slate-200">
-                    <span className="inline-flex items-center gap-0.5 text-sky-200">
-                      <CurrencyKitIcon kind="gem" size={13} /> เพชร
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-[#E6C786]">
-                      <CurrencyKitIcon kind="gold" size={13} /> x1.2
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-amber-200">
-                      <img
-                        src="/assets/items/item_enhance_stone.png"
-                        alt="หินตีบวก"
-                        referrerPolicy="no-referrer"
-                        className="pixelated h-3.5 w-3.5 object-contain"
-                      />
-                      หินตีบวก
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-md border border-[#E6C786]/45 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="truncate">เข้าสู่เนื้อเรื่อง</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
+                  <div className="flex items-center justify-between rounded-md border border-sky-300/50 bg-[#0B1526]/85 px-2.5 py-1 font-display text-[11px] font-bold text-sky-100">
+                    <span className="truncate">เข้าสู่โหมดอินฟินิต</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-sky-300" />
                   </div>
                 </div>
               </div>
             </button>
 
-            {/* CARD 2 (FEATURED): ELEMENTAL TRIAL / บอสเรดธาตุ */}
+            {/* CARD 2: INFINITE TOWER / หอคอยไร้สิ้นสุด (Original Dark Moonlit Castle · Exclusive Gear Drops) */}
             <button
               type="button"
               style={{ '--stagger-i': 1 } as React.CSSProperties}
               onClick={() => {
-                soundFX.playUiClick();
-                setView('raid-select');
-              }}
-              className="ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border border-[#E6C786] text-left shadow-[0_0_18px_rgba(230,199,134,0.3)]"
-            >
-              <div className="ui-gold-sheen relative flex min-h-[156px] w-full flex-col justify-between overflow-hidden bg-[#13172B] p-2.5 sm:min-h-[176px]">
-                <ModeKitArtwork card="trial" />
-                <StarFlare size={16} dramatic className="absolute top-1.5 right-2 z-10" delayMs={0} />
-
-                {/* Top 5 Element Orbs Strip */}
-                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
-                  <div className="flex items-center gap-0.5">
-                    {ALL_ELEMENTS.map((el) => (
-                      <GlowingElementOrb key={el} element={el} size={16} />
-                    ))}
-                  </div>
-                  <span className="font-mono text-[9px] font-bold text-[#FFF2CC] drop-shadow">
-                    5 บอส
-                  </span>
-                </div>
-
-                {/* Bottom Content */}
-                <div className="relative z-10 mt-2 space-y-1.5">
-                  <div>
-                    <div className="font-mono text-[9px] font-bold tracking-wider text-[#FFF2CC]">
-                      ELEMENTAL RAID
-                    </div>
-                    <h4 className="truncate font-display text-sm font-bold text-[#FFF2CC] drop-shadow sm:text-base">
-                      บอสเรดธาตุ
-                    </h4>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-200">
-                      ท้าทายมหาบอส 5 ธาตุ ยิ่งเวฟสูงรางวัลหินธาตุ เศษดาว และหินนิสัยยิ่งพุ่งสูง
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[#E6C786]/30 pt-1.5 text-[10px] font-semibold text-slate-100">
-                    <span className="inline-flex items-center gap-0.5 text-amber-300">
-                      <ItemKitIcon kind="crystal" size={13} /> หินธาตุ
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-purple-200">
-                      <CurrencyKitIcon kind="shard" size={13} /> เศษดาว
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-sky-200">
-                      <CurrencyKitIcon kind="gem" size={13} /> เพชร
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-md border border-[#FFF2CC]/70 bg-gradient-to-r from-amber-700/85 to-amber-500/75 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="truncate">เลือกบอส 5 ธาตุ</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FFF2CC]" />
-                  </div>
-                </div>
-              </div>
-            </button>
-
-            {/* CARD 3: VOID TOWER / หอคอยไร้ที่สิ้นสุด */}
-            <button
-              type="button"
-              style={{ '--stagger-i': 2 } as React.CSSProperties}
-              onClick={() => {
                 soundFX.playConfirmChime();
-                onSwitchMode('Endless');
+                onSwitchMode('InfiniteTower');
                 onClose();
               }}
-              className={`ui-card-stagger ui-spring-btn group relative col-span-2 overflow-hidden rounded-xl border text-left transition-colors sm:col-span-1 ${
-                currentMode === 'Endless'
+              className={`ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border text-left transition-colors ${
+                currentMode === 'InfiniteTower'
                   ? 'border-purple-400 shadow-[0_0_16px_rgba(168,85,247,0.36)]'
                   : 'border-[#E6C786]/35 hover:border-purple-400/80'
               }`}
             >
-              <div className="relative flex min-h-[146px] w-full flex-col justify-between overflow-hidden bg-[#101325] p-2.5 sm:min-h-[176px]">
-                <ModeKitArtwork card="void" />
+              <div className="relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#101325] p-2.5 sm:min-h-[164px]">
+                <img
+                  src="/assets/backgrounds/bg_infinite_tower.jpg"
+                  alt="หอคอยไร้สิ้นสุด"
+                  referrerPolicy="no-referrer"
+                  className="pixelated pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080B18]/95 via-[#080B18]/55 to-[#080B18]/35" />
                 <StarFlare size={12} className="absolute top-2 right-2 z-10" delayMs={450} />
 
-                {/* Top Highest Tower Floor Record */}
                 <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
                   <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-purple-200 drop-shadow tabular-nums">
-                    <Zap className="h-3 w-3 text-purple-300" />
+                    <ShieldAlert className="h-3 w-3 text-purple-300" />
                     ชั้นสูงสุด F.{profile.towerFloor}
                   </span>
-                  {currentMode === 'Endless' ? (
+                  {currentMode === 'InfiniteTower' ? (
                     <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
                       กำลังเล่น
                     </span>
@@ -252,7 +182,6 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                   )}
                 </div>
 
-                {/* Bottom Content */}
                 <div className="relative z-10 mt-2 space-y-1.5">
                   <div>
                     <div className="font-mono text-[9px] font-bold tracking-wider text-purple-300">
@@ -266,27 +195,118 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-[#E6C786]/20 pt-1.5 text-[10px] font-semibold text-slate-200">
-                    <span className="inline-flex items-center gap-0.5 text-fuchsia-200">
+                  <div className="flex items-center justify-between rounded-md border border-purple-400/50 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
+                    <span className="inline-flex items-center gap-1 truncate">
                       <img
                         src="/assets/items/wpn_shadow_monarch.png"
                         alt="อุปกรณ์ N-UR"
                         referrerPolicy="no-referrer"
                         className="pixelated h-3.5 w-3.5 object-contain"
                       />
-                      อุปกรณ์ N–UR
+                      ไต่หอคอยฟาร์มอุปกรณ์
                     </span>
-                    <span className="inline-flex items-center gap-0.5 text-sky-200">
-                      <CurrencyKitIcon kind="gem" size={13} /> เพชร
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-purple-300">
-                      <ShieldAlert className="h-3 w-3" /> บอส/5F
-                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-purple-300" />
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            {/* CARD 3 (FEATURED): ELEMENTAL TRIAL / บอสเรดธาตุ */}
+            <button
+              type="button"
+              style={{ '--stagger-i': 2 } as React.CSSProperties}
+              onClick={() => {
+                soundFX.playUiClick();
+                setView('raid-select');
+              }}
+              className="ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border border-[#E6C786] text-left shadow-[0_0_18px_rgba(230,199,134,0.28)]"
+            >
+              <div className="ui-gold-sheen relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#13172B] p-2.5 sm:min-h-[164px]">
+                <ModeKitArtwork card="trial" />
+                <StarFlare size={14} dramatic className="absolute top-1.5 right-2 z-10" delayMs={0} />
+
+                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
+                  <div className="flex items-center gap-0.5">
+                    {ALL_ELEMENTS.map((el) => (
+                      <GlowingElementOrb key={el} element={el} size={15} />
+                    ))}
+                  </div>
+                  <span className="font-mono text-[9px] font-bold text-[#FFF2CC] drop-shadow">
+                    5 บอสธาตุ
+                  </span>
+                </div>
+
+                <div className="relative z-10 mt-2 space-y-1.5">
+                  <div>
+                    <div className="font-mono text-[9px] font-bold tracking-wider text-[#FFF2CC]">
+                      ELEMENTAL RAID
+                    </div>
+                    <h4 className="truncate font-display text-sm font-bold text-[#FFF2CC] drop-shadow sm:text-base">
+                      บอสเรดธาตุ
+                    </h4>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-200">
+                      ท้าทายมหาบอส 5 ธาตุในสมรภูมิประจำธาตุ รับหินธาตุ เศษดาว และหินนิสัย
+                    </p>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-md border border-purple-400/50 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
-                    <span className="truncate">ไต่หอคอยฟาร์มอุปกรณ์</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-purple-300" />
+                  <div className="flex items-center justify-between rounded-md border border-[#FFF2CC]/70 bg-gradient-to-r from-amber-700/85 to-amber-500/75 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
+                    <span className="truncate">เลือกบอส 5 ธาตุ</span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FFF2CC]" />
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            {/* CARD 4: EXPEDITION / โหมดเนื้อเรื่อง */}
+            <button
+              type="button"
+              style={{ '--stagger-i': 3 } as React.CSSProperties}
+              onClick={() => {
+                soundFX.playConfirmChime();
+                onSwitchMode('Campaign');
+                onClose();
+              }}
+              className={`ui-card-stagger ui-spring-btn group relative overflow-hidden rounded-xl border text-left transition-colors ${
+                currentMode === 'Campaign'
+                  ? 'border-[#E6C786] shadow-[0_0_16px_rgba(230,199,134,0.3)]'
+                  : 'border-[#E6C786]/35 hover:border-[#E6C786]/80'
+              }`}
+            >
+              <div className="relative flex min-h-[144px] w-full flex-col justify-between overflow-hidden bg-[#101526] p-2.5 sm:min-h-[164px]">
+                <ModeKitArtwork card="expedition" />
+                <StarFlare size={12} className="absolute top-2 right-2 z-10" delayMs={100} />
+
+                <div className="relative z-10 flex items-center justify-between gap-1 pr-3">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#FFF2CC] drop-shadow">
+                    <Swords className="h-3 w-3 text-[#E6C786]" />
+                    ด่าน {profile.campaignStage}
+                  </span>
+                  {currentMode === 'Campaign' && (
+                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                      กำลังเล่น
+                    </span>
+                  )}
+                </div>
+
+                <div className="relative z-10 mt-2 space-y-1.5">
+                  <div>
+                    <div className="font-mono text-[9px] font-bold tracking-wider text-[#E6C786]">
+                      CAMPAIGN
+                    </div>
+                    <h4 className="truncate font-display text-sm font-bold text-white drop-shadow sm:text-base">
+                      โหมดเนื้อเรื่อง
+                    </h4>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-slate-300">
+                      ฟาร์มทอง x1.2 เพชร EXP และหินตีบวกพื้นฐาน (ไม่ดรอปอุปกรณ์)
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-md border border-[#E6C786]/45 bg-[#0C1020]/85 px-2.5 py-1 font-display text-[11px] font-bold text-[#FFF2CC]">
+                    <span className="inline-flex items-center gap-1 truncate">
+                      <CurrencyKitIcon kind="gold" size={13} />
+                      เข้าสู่เนื้อเรื่อง
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
                   </div>
                 </div>
               </div>

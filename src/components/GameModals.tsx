@@ -18,7 +18,17 @@ import {
   Clock,
   Ticket,
   Crown,
+  Trophy,
+  RefreshCw,
+  User,
+  UserCheck,
 } from 'lucide-react';
+import {
+  GUEST_DISPLAY_NAME,
+  resolveLeaderboardIdentity,
+  type CloudPlayerSession,
+  type LeaderboardEntry,
+} from '../lib/supabase';
 import {
   HEROES,
   HERO_LIST,
@@ -106,7 +116,16 @@ export interface LoginClaimResult {
   isDuplicate?: boolean;
 }
 
-export type GameTab = 'Play' | 'Heroes' | 'Bag' | 'Summon' | 'Modes' | 'Quests' | 'Redeem' | 'Login7';
+export type GameTab =
+  | 'Play'
+  | 'Heroes'
+  | 'Bag'
+  | 'Summon'
+  | 'Modes'
+  | 'Quests'
+  | 'Redeem'
+  | 'Login7'
+  | 'Leaderboard';
 type HeroSubTab = 'roster' | 'gear' | 'traits' | 'stars';
 
 function formatGearStatSummary(gear: GearInstance): string {
@@ -152,6 +171,11 @@ interface GameModalsProps {
   onClaimQuest: (category: QuestCategory, questId: string) => void;
   onRedeemCode: (rawCode: string) => RedeemCodeResult;
   onClaimLoginDay: () => LoginClaimResult | null;
+  authSession: CloudPlayerSession | null;
+  leaderboardEntries: LeaderboardEntry[];
+  leaderboardLoading: boolean;
+  leaderboardSource: 'cloud' | 'local';
+  onRefreshLeaderboard: () => void;
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
@@ -182,6 +206,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onClaimQuest,
   onRedeemCode,
   onClaimLoginDay,
+  authSession,
+  leaderboardEntries,
+  leaderboardLoading,
+  leaderboardSource,
+  onRefreshLeaderboard,
 }) => {
   const [heroSubTab, setHeroSubTab] = useState<HeroSubTab>('roster');
   const [selectedTraitHeroId, setSelectedTraitHeroId] = useState<string>(
@@ -308,6 +337,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       {activeTab === 'Quests' && 'ภารกิจรายวัน & รายสัปดาห์'}
                       {activeTab === 'Redeem' && 'แลกรหัสรับของรางวัล'}
                       {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
+                      {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
                     </h2>
                   </div>
                 </div>
@@ -361,6 +391,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 {activeTab === 'Login7' && (
                   <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
                     เช็คอินแล้ว {profile.loginDayCount}/7 วัน · รีเซ็ต 00:00 น.
+                  </span>
+                )}
+                {activeTab === 'Leaderboard' && (
+                  <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
+                    Top 50 · สถิติของคุณ Wave {profile.highestWave}
                   </span>
                 )}
               </div>
@@ -2628,6 +2663,178 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* ==================== LEADERBOARD TAB ==================== */}
+              {activeTab === 'Leaderboard' && (() => {
+                const identity = resolveLeaderboardIdentity(authSession);
+                const myRankIdx = leaderboardEntries.findIndex(
+                  (entry) => entry.isCurrentPlayer || entry.userId === identity.userId
+                );
+                const myRankLabel = myRankIdx >= 0 ? `#${myRankIdx + 1}` : '-';
+
+                return (
+                  <div className="space-y-2.5">
+                    {/* Compact Personal Summary + Refresh Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E6C786]/40 bg-gradient-to-r from-[#1A1D35] via-[#13182B] to-[#111526] px-3 py-2">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#E6C786]/65 bg-[#1F2542]">
+                          <Trophy className="h-4.5 w-4.5 text-[#E6C786]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {identity.isGuest ? (
+                              <User className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                            ) : (
+                              <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+                            )}
+                            <span className="truncate font-display text-xs font-bold text-[#FFF2CC] sm:text-sm">
+                              {identity.username || GUEST_DISPLAY_NAME}
+                            </span>
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {identity.isGuest ? '(Guest)' : '(บัญชีคลาวด์)'}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-slate-300 tabular-nums">
+                            <span>
+                              อันดับปัจจุบัน <strong className="text-[#E6C786]">{myRankLabel}</strong>
+                            </span>
+                            <span className="text-[#E6C786]/35">·</span>
+                            <span>
+                              สูงสุด <strong className="text-sky-200">Wave {profile.highestWave}</strong>
+                            </span>
+                            <span className="text-[#E6C786]/35">·</span>
+                            <span className="text-slate-400">
+                              {leaderboardSource === 'cloud'
+                                ? 'ซิงค์อันดับออนไลน์ (Top 50)'
+                                : 'โหมดออฟไลน์ (แสดงสถิติในเครื่อง)'}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={leaderboardLoading}
+                        onClick={onRefreshLeaderboard}
+                        className="ui-spring-btn flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E6C786]/55 bg-[#182038] px-2.5 py-1.5 text-[11px] font-bold text-[#FFF2CC] hover:border-[#E6C786] disabled:opacity-55"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 text-[#E6C786] ${leaderboardLoading ? 'animate-spin' : ''}`}
+                        />
+                        <span>{leaderboardLoading ? 'กำลังโหลด...' : 'รีเฟรช'}</span>
+                      </button>
+                    </div>
+
+                    {/* Top 50 Ranked List */}
+                    <div className="overflow-hidden rounded-xl border border-[#E6C786]/25 bg-[#0C1020]">
+                      <div className="grid grid-cols-[54px_1fr_92px] items-center border-b border-[#E6C786]/20 bg-[#12182D] px-3 py-1.5 font-mono text-[10px] font-bold text-slate-400">
+                        <span>อันดับ</span>
+                        <span>ผู้เล่น</span>
+                        <span className="text-right">คลื่นสูงสุด</span>
+                      </div>
+
+                      {leaderboardLoading && leaderboardEntries.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400">
+                          กำลังดึงข้อมูลอันดับผู้เล่น...
+                        </div>
+                      ) : leaderboardEntries.length === 0 ? (
+                        <div className="py-8 text-center text-xs text-slate-400">
+                          ยังไม่มีข้อมูลอันดับ — เริ่มต่อสู้เพื่อสร้างสถิติ Wave แรกของคุณ!
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-800/75">
+                          {leaderboardEntries.map((entry, idx) => {
+                            const rank = idx + 1;
+                            const isMe = Boolean(entry.isCurrentPlayer || entry.userId === identity.userId);
+                            const rowBg =
+                              rank === 1
+                                ? 'bg-gradient-to-r from-amber-500/18 via-amber-500/6 to-transparent'
+                                : rank === 2
+                                  ? 'bg-gradient-to-r from-slate-300/14 via-slate-400/5 to-transparent'
+                                  : rank === 3
+                                    ? 'bg-gradient-to-r from-orange-500/16 via-orange-500/5 to-transparent'
+                                    : isMe
+                                      ? 'bg-sky-500/10'
+                                      : 'hover:bg-slate-800/35';
+
+                            return (
+                              <div
+                                key={`${entry.userId}-${idx}`}
+                                className={`grid grid-cols-[54px_1fr_92px] items-center px-3 py-2 text-xs transition-colors ${rowBg} ${
+                                  isMe ? 'ring-1 ring-inset ring-sky-400/40' : ''
+                                }`}
+                              >
+                                {/* Rank + Gold/Silver/Bronze Crown for Top 3 */}
+                                <div className="flex items-center gap-1.5 font-mono font-bold tabular-nums">
+                                  {rank === 1 ? (
+                                    <span className="inline-flex items-center gap-1 text-amber-300">
+                                      <Crown className="h-4 w-4 fill-amber-300/30 text-amber-300 drop-shadow-[0_0_6px_rgba(251,191,36,0.65)]" />
+                                      <span>1</span>
+                                    </span>
+                                  ) : rank === 2 ? (
+                                    <span className="inline-flex items-center gap-1 text-slate-200">
+                                      <Crown className="h-4 w-4 fill-slate-300/25 text-slate-200 drop-shadow-[0_0_5px_rgba(226,232,240,0.5)]" />
+                                      <span>2</span>
+                                    </span>
+                                  ) : rank === 3 ? (
+                                    <span className="inline-flex items-center gap-1 text-orange-300">
+                                      <Crown className="h-4 w-4 fill-orange-400/25 text-orange-400 drop-shadow-[0_0_5px_rgba(251,146,60,0.55)]" />
+                                      <span>3</span>
+                                    </span>
+                                  ) : (
+                                    <span className="pl-1 text-[11px] text-slate-400">#{rank}</span>
+                                  )}
+                                </div>
+
+                                {/* Player Name */}
+                                <div className="flex min-w-0 items-center gap-1.5 pr-2">
+                                  <span
+                                    className={`truncate font-display text-xs font-bold sm:text-sm ${
+                                      rank === 1
+                                        ? 'text-amber-200'
+                                        : rank === 2
+                                          ? 'text-slate-100'
+                                          : rank === 3
+                                            ? 'text-orange-200'
+                                            : isMe
+                                              ? 'text-sky-200'
+                                              : 'text-slate-200'
+                                    }`}
+                                  >
+                                    {entry.username || GUEST_DISPLAY_NAME}
+                                  </span>
+                                  {isMe && (
+                                    <span className="shrink-0 font-mono text-[10px] font-bold text-sky-300">
+                                      (คุณ)
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Wave X Right-Aligned */}
+                                <div className="text-right font-mono text-xs font-bold tabular-nums sm:text-sm">
+                                  <span
+                                    className={
+                                      rank === 1
+                                        ? 'text-amber-300'
+                                        : rank === 2
+                                          ? 'text-slate-100'
+                                          : rank === 3
+                                            ? 'text-orange-300'
+                                            : 'text-[#FFF2CC]'
+                                    }
+                                  >
+                                    Wave {entry.highestWave.toLocaleString()}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
