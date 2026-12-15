@@ -278,7 +278,9 @@ export interface CombatUnit {
   atkBuffTimer: number;
   atkBuffPct: number;
   critDmgBuffAdd: number;
+  critRateBuffAdd: number;
   aspdStacks: number; // Lin Yuexin wind-blade ASPD stack (0..3 -> +10% per stack)
+  astraeaCleanseTimer: number; // Astraea passive 8s team debuff cleanse accumulator
 }
 
 export interface ActiveProjectile {
@@ -342,6 +344,13 @@ export interface FloatingDamagePopup {
   maxLife: number;
 }
 
+export interface HeroBattleStats {
+  heroId: string;
+  damageDealt: number;
+  damageTaken: number;
+  healingDone: number;
+}
+
 export interface CombatWorldState {
   heroes: CombatUnit[];
   enemies: CombatUnit[];
@@ -364,6 +373,7 @@ export interface CombatWorldState {
   ultCasterUnitId: string | null;
   ultWhiteFlashTimer: number;
   waveElapsed: number;
+  battleStats: Record<string, HeroBattleStats>;
 }
 
 export interface UltimateCutInCallbackPayload {
@@ -468,6 +478,7 @@ export function resolveUnitSpriteCol(unit: CombatUnit): SpriteFrameCol {
 export function classifyUltimateStyle(vfx?: UltimateVfxType): MassiveUltStyle {
   switch (vfx) {
     case 'GoldenKamehamehaBeam':
+    case 'GodKamehamehaUltimate':
     case 'MegiddoWaterBeam':
     case 'GodspeedLightningBeam':
     case 'ChidoriLightningBeam':
@@ -497,6 +508,8 @@ function getUltimateSecondaryColor(vfx?: UltimateVfxType, fallback = '#FACC15'):
   switch (vfx) {
     case 'GoldenKamehamehaBeam':
       return '#38BDF8';
+    case 'GodKamehamehaUltimate':
+      return '#FACC15';
     case 'HollowPurpleSphere':
       return '#E879F9';
     case 'MegiddoWaterBeam':
@@ -579,7 +592,9 @@ function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
     atkBuffTimer: 0,
     atkBuffPct: 0,
     critDmgBuffAdd: 0,
+    critRateBuffAdd: 0,
     aspdStacks: 0,
+    astraeaCleanseTimer: 0,
     lifestealPct: 0,
     skillCooldownRedPct: 0,
     healShieldPct: 0,
@@ -692,6 +707,130 @@ export function spawnElementalRaidEnemies(
   return [bossUnit];
 }
 
+export function spawnLightEvoDungeonEnemies(dungeonWave: number): CombatUnit[] {
+  const waveNum = Math.max(1, Math.min(3, Math.floor(dungeonWave)));
+  const enemies: CombatUnit[] = [];
+
+  if (waveNum >= 3) {
+    // Wave 3: Divine Light Boss + 2 Light Elite Guardians (Medium-to-Hard Ch.3-4 scaled challenge)
+    const [bx, by] = BOSS_SLOTS[0];
+    const bossMaxHP = 22500;
+    enemies.push({
+      unitId: `evo_light_boss_w3`,
+      rarity: 'UR',
+      spriteRow: 10, // Celestial Radiant Gold Hero/Archangel silhouette
+      slotIndex: 0,
+      nameThai: 'จ้าวแห่งแสงสวรรค์ (ผู้พิทักษ์หินอีโว)',
+      element: 'Light',
+      attackType: 'Ranged',
+      projectileStyle: 'LightningBolt',
+      accentHex: '#FACC15',
+      isEnemy: true,
+      isBoss: true,
+      facing: 'left',
+      maxHP: bossMaxHP,
+      hp: bossMaxHP,
+      atk: 295,
+      def: 118,
+      spd: 116,
+      critRate: 0.22,
+      critDamage: 1.8,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0,
+      ultimateMultiplier: 2.0,
+      hitboxRadius: 20,
+      spriteDrawSize: 64,
+      ...createBaseUnitState(bx, by, 0.3),
+    });
+
+    const guardNames = ['ราชองครักษ์แสงศักดิ์สิทธิ์', 'อัศวินหอกทองสุริยัน'];
+    const guardRows = [29, 24];
+    for (let i = 0; i < 2; i++) {
+      const [gx, gy] = BOSS_SLOTS[i + 1];
+      enemies.push({
+        unitId: `evo_light_guard_w3_${i}`,
+        rarity: 'SSR',
+        spriteRow: guardRows[i],
+        slotIndex: i + 1,
+        nameThai: guardNames[i],
+        element: 'Light',
+        attackType: 'Melee',
+        projectileStyle: 'None',
+        accentHex: '#FDE047',
+        isEnemy: true,
+        isBoss: false,
+        facing: 'left',
+        maxHP: 5400,
+        hp: 5400,
+        atk: 185,
+        def: 85,
+        spd: 108 + i * 4,
+        critRate: 0.14,
+        critDamage: 1.55,
+        ultDmgBonus: 0,
+        energyRegenMult: 1,
+        defIgnore: 0,
+        energy: 0,
+        attackTimer: 0.25 * (i + 1),
+        ultimateMultiplier: 1.2,
+        hitboxRadius: 15,
+        spriteDrawSize: 44,
+        ...createBaseUnitState(gx, gy, 0.9 + i * 0.7),
+      });
+    }
+    return enemies;
+  }
+
+  // Waves 1 & 2: Light-Element Guardians
+  const count = waveNum === 1 ? 3 : 4;
+  const mobNames = [
+    'ผู้พิทักษ์แสงสุริยัน',
+    'อัศวินหอกสวรรค์',
+    'นักเวทแสงนิรันดร์',
+    'องครักษ์ปีกทองคำ',
+  ];
+  const mobRows = [29, 24, 19, 10];
+  for (let i = 0; i < count; i++) {
+    const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
+    const isFrontElite = waveNum === 2 && i === 0;
+    const hp = waveNum === 1 ? 3300 + i * 250 : isFrontElite ? 5600 : 4500 + i * 220;
+    enemies.push({
+      unitId: `evo_light_mob_${waveNum}_${i}`,
+      rarity: isFrontElite ? 'SSR' : 'SR',
+      spriteRow: mobRows[i % mobRows.length],
+      slotIndex: i,
+      nameThai: isFrontElite ? 'หัวหน้าผู้พิทักษ์แสงทอง' : mobNames[i % mobNames.length],
+      element: 'Light',
+      attackType: i % 2 === 1 ? 'Ranged' : 'Melee',
+      projectileStyle: i % 2 === 1 ? 'LightningBolt' : 'None',
+      accentHex: '#FACC15',
+      isEnemy: true,
+      isBoss: isFrontElite,
+      facing: 'left',
+      maxHP: hp,
+      hp,
+      atk: waveNum === 1 ? 148 + i * 8 : isFrontElite ? 205 : 178 + i * 7,
+      def: waveNum === 1 ? 66 + i * 4 : isFrontElite ? 92 : 80 + i * 4,
+      spd: 96 + i * 4,
+      critRate: 0.12,
+      critDamage: 1.5,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0.2 * i,
+      ultimateMultiplier: 1.0,
+      hitboxRadius: isFrontElite ? 16 : 14,
+      spriteDrawSize: isFrontElite ? 50 : 44,
+      ...createBaseUnitState(ex, ey, 0.7 + i * 0.9),
+    });
+  }
+  return enemies;
+}
+
 export function spawnWaveEnemies(
   wave: number,
   mode: GameMode,
@@ -700,6 +839,9 @@ export function spawnWaveEnemies(
 ): CombatUnit[] {
   if (mode === 'ElementalRaid') {
     return spawnElementalRaidEnemies(raidElement, wave);
+  }
+  if (mode === 'LightEvoDungeon') {
+    return spawnLightEvoDungeonEnemies(wave);
   }
   const isBossWave = wave % 5 === 0;
   // Balanced early curve for Waves 1-9 (solo Lv.1-10 starter Goku can clear & earn initial gold/EXP),
@@ -973,8 +1115,20 @@ export function createCombatWorld(
   storyChapter = 1,
   storyStage = 1
 ): CombatWorldState {
+  const heroes = buildHeroCombatUnits(profile);
+  const initialStats: Record<string, HeroBattleStats> = {};
+  for (const h of heroes) {
+    if (h.heroId) {
+      initialStats[h.heroId] = {
+        heroId: h.heroId,
+        damageDealt: 0,
+        damageTaken: 0,
+        healingDone: 0,
+      };
+    }
+  }
   return {
-    heroes: buildHeroCombatUnits(profile),
+    heroes,
     enemies:
       mode === 'Campaign'
         ? spawnStoryStageEnemies(storyChapter, storyStage)
@@ -998,7 +1152,35 @@ export function createCombatWorld(
     ultCasterUnitId: null,
     ultWhiteFlashTimer: 0,
     waveElapsed: 0,
+    battleStats: initialStats,
   };
+}
+
+function ensureHeroBattleStats(world: CombatWorldState, heroId: string): HeroBattleStats {
+  if (!world.battleStats[heroId]) {
+    world.battleStats[heroId] = {
+      heroId,
+      damageDealt: 0,
+      damageTaken: 0,
+      healingDone: 0,
+    };
+  }
+  return world.battleStats[heroId];
+}
+
+export function resetBattleStats(world: CombatWorldState) {
+  const next: Record<string, HeroBattleStats> = {};
+  for (const h of world.heroes) {
+    if (h.heroId) {
+      next[h.heroId] = {
+        heroId: h.heroId,
+        damageDealt: 0,
+        damageTaken: 0,
+        healingDone: 0,
+      };
+    }
+  }
+  world.battleStats = next;
 }
 
 function findUnitById(world: CombatWorldState, unitId: string): CombatUnit | undefined {
@@ -1016,7 +1198,11 @@ function computeDamage(
   defIgnore = 0
 ) {
   const { multiplier: elemMult, note } = getElementMultiplier(attacker.element, defender.element);
-  const isCrit = Math.random() <= attacker.critRate;
+  const effectiveCritRate = Math.min(
+    1,
+    attacker.critRate + (attacker.atkBuffTimer > 0 ? attacker.critRateBuffAdd : 0)
+  );
+  const isCrit = Math.random() <= effectiveCritRate;
   const effectiveCritDmg =
     attacker.critDamage + (attacker.atkBuffTimer > 0 ? attacker.critDmgBuffAdd : 0);
   const critMult = isCrit ? effectiveCritDmg : 1.0;
@@ -1027,10 +1213,16 @@ function computeDamage(
   const shadowIgnore = !attacker.isEnemy && attacker.activeGearSet === 'ShadowMonarch' ? 0.3 : 0;
   const totalDefIgnore = Math.max(0, Math.min(0.9, defIgnore + shadowIgnore));
 
+  // Astraea Passive (สมดุลแห่งสวรรค์): +15% Team DEF while Astraea is alive
+  const hasAstraeaDefAura =
+    !defender.isEnemy &&
+    world.heroes.some((h) => h.hp > 0 && h.heroId === 'AstraeaGoddess');
+  const astraeaDefMult = hasAstraeaDefAura ? 1.15 : 1.0;
+
   // DEF Break status (Dark Boss -30% DEF or Lin Yuexin -20% DEF) stacks with DEF Ignore
   const defBreakMult =
     defender.defBreakTimer > 0 ? Math.max(0.4, 1 - (defender.defBreakPct || 0.3)) : 1.0;
-  const effectiveDef = Math.max(0, defender.def * defBreakMult * (1 - totalDefIgnore));
+  const effectiveDef = Math.max(0, defender.def * astraeaDefMult * defBreakMult * (1 - totalDefIgnore));
   const mitigation = 100 / (100 + effectiveDef);
   const variance = 0.94 + Math.random() * 0.12;
 
@@ -1243,6 +1435,11 @@ function applyRawHpLossWithShieldAndArchangel(
   let remainingDmg = Math.max(0, Math.floor(rawDamage));
   let shieldNote = initialNote;
 
+  // Track real-time Damage Taken (includes shield absorption & DoT ticks) for allied heroes
+  if (!target.isEnemy && target.heroId && remainingDmg > 0) {
+    ensureHeroBattleStats(world, target.heroId).damageTaken += remainingDmg;
+  }
+
   if (target.shieldHp > 0 && remainingDmg > 0) {
     const absorbed = Math.min(target.shieldHp, remainingDmg);
     target.shieldHp = Math.max(0, target.shieldHp - absorbed);
@@ -1268,6 +1465,9 @@ function applyRawHpLossWithShieldAndArchangel(
     target.shieldHp = shieldAmt;
     target.maxShieldHp = shieldAmt;
     target.invulnTimer = 1.5;
+    if (target.heroId) {
+      ensureHeroBattleStats(world, target.heroId).healingDone += shieldAmt;
+    }
     spawnDamagePopup(
       world,
       target.x,
@@ -1319,10 +1519,17 @@ function applyImpactDamage(
   const wasAlive = target.hp > 0;
   const { shieldNote } = applyRawHpLossWithShieldAndArchangel(world, target, damage, note);
 
+  if (!attacker.isEnemy && attacker.heroId && damage > 0) {
+    ensureHeroBattleStats(world, attacker.heroId).damageDealt += damage;
+  }
+
   // SunfirePaladin 3-Piece Set Passive: Crits deal extra burn damage equal to 25% of hero's ATK
   if (!attacker.isEnemy && isCrit && attacker.activeGearSet === 'SunfirePaladin' && target.hp > 0) {
     const sunfireBurn = Math.max(1, Math.floor(attacker.atk * 0.25));
     applyRawHpLossWithShieldAndArchangel(world, target, sunfireBurn, null);
+    if (attacker.heroId) {
+      ensureHeroBattleStats(world, attacker.heroId).damageDealt += sunfireBurn;
+    }
     spawnDamagePopup(world, target.x + 8, target.y - 12, sunfireBurn, false, 'เผาคริ!', false, null);
   }
 
@@ -1337,6 +1544,9 @@ function applyImpactDamage(
     const antiHealMult = attacker.antiHealTimer > 0 ? 0.5 : 1.0;
     const healAmt = Math.max(1, Math.floor(damage * 0.12 * antiHealMult));
     attacker.hp = Math.min(attacker.maxHP, attacker.hp + healAmt);
+    if (attacker.heroId) {
+      ensureHeroBattleStats(world, attacker.heroId).healingDone += healAmt;
+    }
     spawnDamagePopup(world, attacker.x, attacker.y - 10, healAmt, false, 'ดูดเลือด', true, null);
   }
 
@@ -1345,6 +1555,9 @@ function applyImpactDamage(
     const antiHealMult = attacker.antiHealTimer > 0 ? 0.5 : 1.0;
     const traitHeal = Math.max(1, Math.floor(damage * attacker.lifestealPct * antiHealMult));
     attacker.hp = Math.min(attacker.maxHP, attacker.hp + traitHeal);
+    if (attacker.heroId) {
+      ensureHeroBattleStats(world, attacker.heroId).healingDone += traitHeal;
+    }
     spawnDamagePopup(world, attacker.x, attacker.y - 16, traitHeal, false, 'ดูดเลือด', true, null);
   }
 
@@ -1436,8 +1649,8 @@ function executeMassiveUltimateRelease(
 
   // Dramatic white flash + heavy screen shake (UR ONLY)
   world.ultWhiteFlashTimer = 0.13;
-  world.screenShakeTimer = 0.40;
-  world.screenShakeIntensity = 6.2;
+  world.screenShakeTimer = vfxType === 'GodKamehamehaUltimate' ? 0.56 : 0.4;
+  world.screenShakeIntensity = vfxType === 'GodKamehamehaUltimate' ? 7.8 : 6.2;
   soundFX.playMeleeSlash(true);
 
   // Deal True Ultimate AoE + DEF Ignore + white hit-flash across ALL alive enemies!
@@ -1454,15 +1667,66 @@ function executeMassiveUltimateRelease(
         ? 'สตั๊นกีอัส!'
         : vfxType === 'CrescentLotusSwordDance'
           ? 'เกราะแตก -20%!'
-          : null
+          : vfxType === 'GodKamehamehaUltimate'
+            ? 'เทพเจ้าคลื่นเต่า!'
+            : null
     );
     if (vfxType === 'AbsoluteGeassSigil' && tgt.hp > 0) {
       tgt.stunTimer = Math.max(tgt.stunTimer, 2.2);
+    }
+    if (vfxType === 'GodKamehamehaUltimate' && tgt.hp > 0) {
+      tgt.stunTimer = Math.max(tgt.stunTimer, 1.15);
+    }
+    if (vfxType === 'AutonomousKamehameha' && tgt.hp > 0) {
+      tgt.stunTimer = Math.max(tgt.stunTimer, 1.4);
     }
     if (vfxType === 'CrescentLotusSwordDance' && tgt.hp > 0) {
       // Lin Yuexin Ultimate: Reduce all enemies' DEF by 20% for 5 seconds
       tgt.defBreakTimer = Math.max(tgt.defBreakTimer, 5.0);
       tgt.defBreakPct = Math.max(tgt.defBreakPct || 0, 0.2);
+    }
+    if (vfxType === 'SolarEclipseCataclysm' && tgt.hp > 0) {
+      // Aurelia (SSR) Ultimate: Inflict blazing Solar Burn DoT for 4s
+      tgt.burnTimer = Math.max(tgt.burnTimer, 4.0);
+      tgt.burnDps = Math.max(tgt.burnDps, Math.max(16, Math.floor(unit.atk * 0.42)));
+      tgt.burnTickAccum = 0.4;
+    }
+  }
+
+  // GOKU (UI) Autonomous Kamehameha: Dodge all incoming attacks for 2.5s with shimmering silver afterimages
+  if (vfxType === 'AutonomousKamehameha') {
+    unit.invulnTimer = Math.max(unit.invulnTimer, 2.5);
+    spawnDashAfterimage(world, unit, true);
+    spawnDamagePopup(
+      world,
+      unit.x,
+      unit.y - 14,
+      25,
+      false,
+      'หลบหลีกอัตโนมัติ 2.5 วิ',
+      true,
+      'อัตนิยม!'
+    );
+  }
+
+  // Aurelia's Solar Eclipse Cataclysm: Boost entire team's Skill/ATK DMG by +20% for 6s
+  if (vfxType === 'SolarEclipseCataclysm') {
+    const allies = unit.isEnemy ? world.enemies : world.heroes;
+    for (const ally of allies) {
+      if (ally.hp > 0) {
+        ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 6.0);
+        ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.2);
+        spawnDamagePopup(
+          world,
+          ally.x,
+          ally.y - 8,
+          20,
+          false,
+          'สกิล+20%',
+          true,
+          'สุริยคราส!'
+        );
+      }
     }
   }
 
@@ -1477,6 +1741,9 @@ function executeMassiveUltimateRelease(
       const shieldAmt = Math.max(1, Math.floor(lowestAlly.maxHP * 0.25 * shieldBonusMult));
       lowestAlly.shieldHp = Math.min(lowestAlly.maxHP, lowestAlly.shieldHp + shieldAmt);
       lowestAlly.maxShieldHp = Math.max(lowestAlly.maxShieldHp, lowestAlly.shieldHp);
+      if (!unit.isEnemy && unit.heroId) {
+        ensureHeroBattleStats(world, unit.heroId).healingDone += shieldAmt;
+      }
       spawnDamagePopup(
         world,
         lowestAlly.x,
@@ -1512,15 +1779,64 @@ function executeMassiveUltimateRelease(
     }
   }
 
-  // Optional team heal for Rimuru (SlimeMonarch) — respects Anti-Heal (-50%) debuff!
-  if (action.teamHeal) {
+  // Astraea's Celestial Scales of Judgment: Massive Team Burst Heal + Golden Light Shield + Team ATK & Crit Rate +25% for 6s
+  if (vfxType === 'CelestialScalesOfJudgment') {
     const allies = unit.isEnemy ? world.enemies : world.heroes;
+    const healPowerMult = 1 + (unit.healShieldPct ?? 0);
+    const astraeaHealRecvMult = !unit.isEnemy ? 1.15 : 1.0;
+    for (const ally of allies) {
+      if (ally.hp <= 0) continue;
+      const antiHealMult = ally.antiHealTimer > 0 ? 0.5 : 1.0;
+      const burstHeal = Math.max(
+        1,
+        Math.floor(
+          (ally.maxHP * 0.32 + unit.atk * 1.4) * antiHealMult * healPowerMult * astraeaHealRecvMult
+        )
+      );
+      ally.hp = Math.min(ally.maxHP, ally.hp + burstHeal);
+
+      const shieldAmt = Math.max(1, Math.floor(ally.maxHP * 0.22 * healPowerMult));
+      ally.shieldHp = Math.min(ally.maxHP, ally.shieldHp + shieldAmt);
+      ally.maxShieldHp = Math.max(ally.maxShieldHp, ally.shieldHp);
+
+      ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 6.0);
+      ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.25);
+      ally.critRateBuffAdd = Math.max(ally.critRateBuffAdd, 0.25);
+
+      if (!unit.isEnemy && unit.heroId) {
+        ensureHeroBattleStats(world, unit.heroId).healingDone += burstHeal + shieldAmt;
+      }
+
+      spawnDamagePopup(
+        world,
+        ally.x,
+        ally.y - 10,
+        burstHeal,
+        false,
+        'โล่แสง · ATK/คริ+25%',
+        true,
+        'ตราชั่งพิพากษา!'
+      );
+    }
+  } else if (action.teamHeal) {
+    // Optional team heal for Rimuru (SlimeMonarch) — respects Anti-Heal (-50%) debuff & Astraea +15% Healing Received!
+    const allies = unit.isEnemy ? world.enemies : world.heroes;
+    const astraeaHealRecvMult =
+      !unit.isEnemy && world.heroes.some((h) => h.hp > 0 && h.heroId === 'AstraeaGoddess')
+        ? 1.15
+        : 1.0;
     for (const ally of allies) {
       if (ally.hp > 0) {
         const healMult = ally.antiHealTimer > 0 ? 0.5 : 1.0;
         const healPowerMult = 1 + (unit.healShieldPct ?? 0);
-        const healAmt = Math.max(1, Math.floor(ally.maxHP * 0.2 * healMult * healPowerMult));
+        const healAmt = Math.max(
+          1,
+          Math.floor(ally.maxHP * 0.2 * healMult * healPowerMult * astraeaHealRecvMult)
+        );
         ally.hp = Math.min(ally.maxHP, ally.hp + healAmt);
+        if (!unit.isEnemy && unit.heroId) {
+          ensureHeroBattleStats(world, unit.heroId).healingDone += healAmt;
+        }
         spawnDamagePopup(
           world,
           ally.x,
@@ -1694,7 +2010,8 @@ export function triggerHeroUltimate(
   hero.busyElapsed = 0;
 
   // ==================== CASE A: < UR (R / SR / SSR) -> ACTIVE SKILL (0.60s) ====================
-  if (hero.rarity !== 'UR' && hero.rarity !== 'SECRET') {
+  // Note: Aurelia (SSR) SolarEclipseCataclysm enters Case B for her signature AoE Solar Meteor Ultimate!
+  if (hero.rarity !== 'UR' && hero.rarity !== 'SECRET' && vfx !== 'SolarEclipseCataclysm') {
     hero.state = 'WINDUP';
     hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC; // 0.14s brief elemental spark (NO magic circle, NO dim, NO cut-in)
     hero.stateTimer = ACTIVE_SKILL_WINDUP_SEC;
@@ -1712,7 +2029,7 @@ export function triggerHeroUltimate(
       isUltimate: false,
       isLinePierce,
       ultimateVfx: vfx,
-      teamHeal: false,
+      teamHeal: hero.ultimateTargetType === 'TeamHealAndStrike',
     };
 
     // Quick crisp sound without dramatic ultimate fanfare, cut-in, or dimming
@@ -1815,6 +2132,26 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
     const muzzle = getMuzzleCoordinate(unit);
     const ang = Math.atan2(primary.y - muzzle.y, primary.x - muzzle.x);
     const isLelouch = unit.heroId === 'LelouchViBritannia';
+    const isAstraea = !unit.isEnemy && unit.heroId === 'AstraeaGoddess';
+
+    // Astraea Normal Attack (แสงพิพากษาบริสุทธิ์): Heal lowest-HP ally for 45% ATK (+ healing bonuses)
+    if (isAstraea) {
+      const aliveAllies = world.heroes.filter((h) => h.hp > 0);
+      if (aliveAllies.length > 0) {
+        const lowestAlly = aliveAllies.reduce((best, cur) =>
+          cur.hp / Math.max(1, cur.maxHP) < best.hp / Math.max(1, best.maxHP) ? cur : best
+        );
+        const antiHealMult = lowestAlly.antiHealTimer > 0 ? 0.5 : 1.0;
+        const healPowerMult = (1 + (unit.healShieldPct ?? 0)) * 1.15;
+        const healAmt = Math.max(1, Math.floor(unit.atk * 0.45 * antiHealMult * healPowerMult));
+        lowestAlly.hp = Math.min(lowestAlly.maxHP, lowestAlly.hp + healAmt);
+        if (unit.heroId) {
+          ensureHeroBattleStats(world, unit.heroId).healingDone += healAmt;
+        }
+        spawnDamagePopup(world, lowestAlly.x, lowestAlly.y - 6, healAmt, false, 'แสงรักษา', true, null);
+      }
+    }
+
     world.projectiles.push({
       id: world.nextVfxId++,
       attackerUnitId: unit.unitId,
@@ -1823,10 +2160,10 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
       x: muzzle.x,
       y: muzzle.y,
       angle: ang,
-      speed: isLelouch ? 310 : 280,
-      radius: isLelouch ? 5 : 4,
+      speed: isLelouch ? 310 : isAstraea ? 295 : 280,
+      radius: isLelouch || isAstraea ? 5 : 4,
       style: unit.projectileStyle === 'None' ? 'EnergyOrb' : unit.projectileStyle,
-      color: isLelouch ? '#E11D48' : elemColor,
+      color: isLelouch ? '#E11D48' : isAstraea ? '#FACC15' : elemColor,
       coreColor: isLelouch ? '#FDE047' : '#FFFFFF',
       castKind: 'NORMAL',
       isUltimate: false,
@@ -1852,6 +2189,55 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
     unit.pendingAction = null;
 
     if (!unit.isEnemy) soundFX.playRangedShot();
+
+    // Support & Utility effects for R/SR Ranged Skills (Heals, Cleanse, Team ATK/SPD Buffs)
+    if (!unit.isEnemy && action.teamHeal) {
+      const isElena = unit.heroId === 'ElenaSaintess';
+      const basePct = isElena ? 0.18 : 0.12;
+      const healPowerMult = 1 + (unit.healShieldPct ?? 0);
+      for (const ally of world.heroes) {
+        if (ally.hp <= 0) continue;
+        if (isElena) {
+          ally.burnTimer = 0;
+          ally.slowTimer = 0;
+          ally.blindTimer = 0;
+          ally.silenceTimer = 0;
+          ally.defBreakTimer = 0;
+          ally.antiHealTimer = 0;
+        }
+        const antiHealMult = ally.antiHealTimer > 0 ? 0.5 : 1.0;
+        const astraeaHealRecvMult = world.heroes.some(
+          (h) => h.hp > 0 && h.heroId === 'AstraeaGoddess'
+        )
+          ? 1.15
+          : 1.0;
+        const healAmt = Math.max(
+          1,
+          Math.floor(ally.maxHP * basePct * antiHealMult * healPowerMult * astraeaHealRecvMult)
+        );
+        ally.hp = Math.min(ally.maxHP, ally.hp + healAmt);
+        if (unit.heroId) {
+          ensureHeroBattleStats(world, unit.heroId).healingDone += healAmt;
+        }
+        spawnDamagePopup(
+          world,
+          ally.x,
+          ally.y - 6,
+          healAmt,
+          false,
+          isElena ? 'ล้างดีบัฟ' : null,
+          true,
+          null
+        );
+      }
+    } else if (!unit.isEnemy && (unit.heroId === 'NoahBard' || unit.heroId === 'FalconSky')) {
+      for (const ally of world.heroes) {
+        if (ally.hp <= 0) continue;
+        ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 5.0);
+        ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.15);
+      }
+      spawnDamagePopup(world, unit.x, unit.y - 10, 15, false, 'ATK+15%', true, 'ปลุกพลังทีม!');
+    }
 
     const muzzle = getMuzzleCoordinate(unit);
     const ang = Math.atan2(primary.y - muzzle.y, primary.x - muzzle.x);
@@ -1885,7 +2271,7 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
     return;
   }
 
-  // RANGED TRUE ULTIMATE (UR ONLY: Rimuru Megiddo / Gojo Hollow Purple)
+  // RANGED TRUE ULTIMATE (UR ONLY + Aurelia SolarEclipseCataclysm)
   if (action.kind === 'RANGED_ULT') {
     unit.x = unit.homeX + (unit.facing === 'right' ? 10 : -10);
     unit.y = unit.homeY;
@@ -1910,6 +2296,34 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
 
   // MELEE ACTIVE SKILL (< UR — 0.12s fast Dash to target front edge)
   if (action.kind === 'MELEE_SKILL') {
+    // Tank / Fighter self-shield & lifesteal skill perks for new R/SR melee heroes
+    if (!unit.isEnemy && unit.heroId) {
+      const shieldPct =
+        unit.heroId === 'IgnisGeneral'
+          ? 0.22
+          : unit.heroId === 'BronSentinel'
+            ? 0.16
+            : unit.heroId === 'GaleGlacier'
+              ? 0.15
+              : unit.heroId === 'ArthurSquire'
+                ? 0.14
+                : 0;
+      if (shieldPct > 0) {
+        const shieldAmt = Math.max(
+          1,
+          Math.floor(unit.maxHP * shieldPct * (1 + (unit.healShieldPct ?? 0)))
+        );
+        unit.shieldHp = Math.min(unit.maxHP, unit.shieldHp + shieldAmt);
+        unit.maxShieldHp = Math.max(unit.maxShieldHp, unit.shieldHp);
+        ensureHeroBattleStats(world, unit.heroId).healingDone += shieldAmt;
+        spawnDamagePopup(world, unit.x, unit.y - 10, shieldAmt, false, 'โล่ป้องกัน', true, null);
+      } else if (unit.heroId === 'WolfBerserker') {
+        const healAmt = Math.max(1, Math.floor(unit.maxHP * 0.18));
+        unit.hp = Math.min(unit.maxHP, unit.hp + healAmt);
+        ensureHeroBattleStats(world, unit.heroId).healingDone += healAmt;
+        spawnDamagePopup(world, unit.x, unit.y - 10, healAmt, false, 'ดูดเลือดคลั่ง', true, null);
+      }
+    }
     const dest = getMeleeFrontEdge(unit, primary);
     unit.state = 'DASH_IN';
     unit.stateDuration = ACTIVE_SKILL_MELEE_DASH_IN_SEC; // 0.12s
@@ -2149,6 +2563,45 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
       if (unit.atkBuffTimer === 0) {
         unit.atkBuffPct = 0;
         unit.critDmgBuffAdd = 0;
+        unit.critRateBuffAdd = 0;
+      }
+    }
+
+    // Astraea Passive (สมดุลแห่งสวรรค์): Cleanse 1 debuff from the team every 8 seconds
+    if (!unit.isEnemy && unit.heroId === 'AstraeaGoddess' && unit.hp > 0) {
+      unit.astraeaCleanseTimer += dt;
+      if (unit.astraeaCleanseTimer >= 8.0) {
+        unit.astraeaCleanseTimer = 0;
+        let cleansedAny = false;
+        for (const ally of world.heroes) {
+          if (ally.hp <= 0) continue;
+          if (ally.stunTimer > 0) {
+            ally.stunTimer = 0;
+            cleansedAny = true;
+          } else if (ally.silenceTimer > 0) {
+            ally.silenceTimer = 0;
+            cleansedAny = true;
+          } else if (ally.antiHealTimer > 0) {
+            ally.antiHealTimer = 0;
+            cleansedAny = true;
+          } else if (ally.defBreakTimer > 0) {
+            ally.defBreakTimer = 0;
+            ally.defBreakPct = 0;
+            cleansedAny = true;
+          } else if (ally.burnTimer > 0) {
+            ally.burnTimer = 0;
+            cleansedAny = true;
+          } else if (ally.blindTimer > 0) {
+            ally.blindTimer = 0;
+            cleansedAny = true;
+          } else if (ally.slowTimer > 0) {
+            ally.slowTimer = 0;
+            cleansedAny = true;
+          }
+        }
+        if (cleansedAny) {
+          spawnDamagePopup(unit ? world : world, unit.x, unit.y - 12, 1, false, 'สมดุลสวรรค์ · ล้างดีบัฟ', true, 'ล้างดีบัฟ!');
+        }
       }
     }
 

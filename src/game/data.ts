@@ -24,7 +24,11 @@ export type UltimateVfxType =
   | 'RengokuFlameDragon'
   | 'MalevolentShrineSlash'
   | 'AbsoluteGeassSigil'
-  | 'CrescentLotusSwordDance';
+  | 'CrescentLotusSwordDance'
+  | 'GodKamehamehaUltimate'
+  | 'SolarEclipseCataclysm'
+  | 'CelestialScalesOfJudgment'
+  | 'AutonomousKamehameha';
 
 import type { ItemSheetSliceKey } from './itemSheetTexture';
 
@@ -39,7 +43,7 @@ export type GearSetId =
   | 'SunfirePaladin'
   | 'ShadowMonarch'
   | 'CelestialArchangel';
-export type GameMode = 'Endless' | 'InfiniteTower' | 'Campaign' | 'Dungeon' | 'ElementalRaid';
+export type GameMode = 'Endless' | 'InfiniteTower' | 'Campaign' | 'Dungeon' | 'ElementalRaid' | 'LightEvoDungeon';
 export type RaidDifficulty = 'Normal' | 'Hard' | 'Hell';
 export type TraitRarity = 'Rare' | 'Epic' | 'Legendary' | 'Mythic';
 export type HeroRole = 'tank' | 'fighter' | 'caster' | 'support' | 'marksman' | 'assassin';
@@ -168,6 +172,7 @@ export interface HeroDefinition {
   ultimateVfx: UltimateVfxType;
   accentHex: string;
   secondaryHex: string;
+  gachaExcluded?: boolean;
 }
 
 export interface OwnedHeroData {
@@ -229,6 +234,9 @@ export const ITEM_ICON_URLS = {
   traitToken: '/assets/items/item_trait_token.png',
   starFragment: '/assets/items/item_star_fragment.png',
   soulShard: '/assets/items/item_soul_shard.png',
+  gokuEvoStone: '/assets/ui/icon_evo_stone_goku.png',
+  awakeStone: '/assets/ui/icon_awake_stone.png',
+  evoKey: '/assets/ui/icon_evo_key.png',
   Fire: '/assets/items/stone_fire.png',
   Water: '/assets/items/stone_water.png',
   Wind: '/assets/items/stone_wind.png',
@@ -250,6 +258,11 @@ export const UI_ICON_URLS = {
   gem: '/assets/ui/icon_gem.png',
   gold: '/assets/ui/icon_gold.png',
   audio: '/assets/ui/icon_audio.png',
+  evoStoneGoku: '/assets/ui/icon_evo_stone_goku.png',
+  awakeStone: '/assets/ui/icon_awake_stone.png',
+  evoKey: '/assets/ui/icon_evo_key.png',
+  evoDungeon: '/assets/ui/icon_evo_dungeon.png',
+  battleLog: '/assets/ui/icon_battle_log.png',
 } as const;
 
 export const STAGE_BACKGROUNDS = {
@@ -404,6 +417,16 @@ export function getStoryStageIndex(chapter: number, stage: number): number {
   return (c - 1) * STORY_STAGES_PER_CHAPTER + s; // 1..36
 }
 
+export function formatStoryChapterStageLabel(rawIndex: number): string {
+  const n = Math.max(1, Math.floor(Number(rawIndex) || 1));
+  if (n <= STORY_CHAPTER_COUNT * STORY_STAGES_PER_CHAPTER) {
+    const ch = Math.floor((n - 1) / STORY_STAGES_PER_CHAPTER) + 1;
+    const st = ((n - 1) % STORY_STAGES_PER_CHAPTER) + 1;
+    return `${ch}-${st}`;
+  }
+  return `${n}`;
+}
+
 export function getNextStoryStage(
   chapter: number,
   stage: number
@@ -450,6 +473,11 @@ export function resolveStageBackground(params: {
   if (mode === 'Campaign') {
     const chDef = getStoryChapter(storyChapter ?? 1);
     return { url: chDef.backdropUrl, isBrightBackdrop: chDef.isBrightBackdrop };
+  }
+
+  // 2.5 Light-Element Evolution Dungeon uses the Radiant Light Sanctuary backdrop
+  if (mode === 'LightEvoDungeon') {
+    return { url: STAGE_BACKGROUNDS.bossByElement.Light, isBrightBackdrop: true };
   }
 
   // 3. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
@@ -533,6 +561,7 @@ export interface RedeemCodeDefinition {
   gems: number;
   gold: number;
   unlockAllHeroes?: boolean;
+  unlockHeroId?: string;
 }
 
 export interface LoginRewardDefinition {
@@ -544,6 +573,7 @@ export interface LoginRewardDefinition {
 }
 
 export interface PlayerProfile {
+  playerName: string; // Editable leaderboard display name (empty falls back to account username)
   gems: number;
   gold: number;
   level: number;
@@ -564,6 +594,11 @@ export interface PlayerProfile {
   traitTokens: number; // หินสุ่มนิสัย
   soulShards: number; // เศษวิญญาณ
   starFragments: number; // เศษดาว
+  gokuEvoStones: number; // หินอีโวโกคู (สำหรับวิวัฒนาการ โกคู SSR -> โกคู God UR)
+  awakeStones: number; // หินปลุกพลัง Awake Stone (สำหรับวิวัฒนาการ โกคู God UR -> GOKU UI SECRET)
+  totalEnemiesKilled: number; // จำนวนศัตรูที่กำจัดสะสมทั้งหมด (ปลดล็อกเงื่อนไข GOKU UI: 500 ตัว)
+  evoKeys: number; // กุญแจอีโว (สูงสุด 10/10, รีเจน +1 ทุก 2 ชม.)
+  lastEvoKeyTimestamp: number | null; // Timestamp เริ่มนับคูลดาวน์กุญแจอีโว (null เมื่อเต็ม 10/10)
   elementalStones: ElementalStoneBag; // หินธาตุ 5 ธาตุ
   ownedHeroes: Record<string, OwnedHeroData>;
   gearInventory: GearInstance[];
@@ -573,6 +608,7 @@ export interface PlayerProfile {
   loginDayCount: number; // 0..7 claimed days
   lastLoginClaimDate: string | null; // Local YYYY-MM-DD
   eventLelouchClaimed: boolean; // Free Special Event SECRET hero claim flag
+  eventGokuAwakeClaimed: boolean; // Event GOKU (Own Goku God -> Claim Awake Stone x1) flag
   settings: {
     speed: 1 | 2 | 3;
     autoBattle: boolean;
@@ -585,6 +621,88 @@ export const SSR_PITY_THRESHOLD = 50;
 export const MAX_HERO_STARS = 6;
 export const HERO_DUPLICATE_SHARDS = 10;
 export const HERO_STAR_BOOST_PER_LEVEL = 0.15; // +15% HP, ATK, DEF & Ultimate multiplier per star
+
+// ==================== HERO EVOLUTION & EVOLUTION KEY SYSTEM ====================
+export const EVO_KEY_MAX = 10;
+export const EVO_KEY_REGEN_MS = 2 * 60 * 60 * 1000; // 2 hours per key
+export const EVO_KEY_GEM_COST = 150;
+export const EVO_DUNGEON_STONE_REWARD = 40;
+export const EVO_DUNGEON_WAVES = 3;
+
+export interface EvolutionRecipeDefinition {
+  id: string;
+  baseHeroId: string;
+  targetHeroId: string;
+  stonesCost: number;
+  awakeStonesCost?: number;
+  gemsCost: number;
+  killsRequired?: number;
+  isSecretTier?: boolean;
+  titleThai: string;
+}
+
+export const EVOLUTION_RECIPES: Record<string, EvolutionRecipeDefinition> = {
+  goku_god: {
+    id: 'goku_god',
+    baseHeroId: 'GoldenWarrior',
+    targetHeroId: 'GokuGod',
+    stonesCost: 1000,
+    gemsCost: 1000,
+    titleThai: 'วิวัฒนาการร่างเทพเจ้า (Super Saiyan God)',
+  },
+  goku_ui: {
+    id: 'goku_ui',
+    baseHeroId: 'GokuGod',
+    targetHeroId: 'GokuUI',
+    stonesCost: 0,
+    awakeStonesCost: 1,
+    gemsCost: 2000,
+    killsRequired: 500,
+    isSecretTier: true,
+    titleThai: 'วิวัฒนาการร่างอัตนิยมสมบูรณ์แบบ (GOKU UI — SECRET)',
+  },
+};
+
+export function syncEvoKeyRegen(profile: PlayerProfile, nowMs: number = Date.now()): PlayerProfile {
+  const curKeys = Math.max(0, Math.min(EVO_KEY_MAX, Math.floor(profile.evoKeys ?? EVO_KEY_MAX)));
+  if (curKeys >= EVO_KEY_MAX) {
+    if (profile.evoKeys === EVO_KEY_MAX && profile.lastEvoKeyTimestamp === null) return profile;
+    return { ...profile, evoKeys: EVO_KEY_MAX, lastEvoKeyTimestamp: null };
+  }
+  const lastTs =
+    typeof profile.lastEvoKeyTimestamp === 'number' && Number.isFinite(profile.lastEvoKeyTimestamp)
+      ? profile.lastEvoKeyTimestamp
+      : nowMs;
+  const elapsed = Math.max(0, nowMs - lastTs);
+  const gained = Math.floor(elapsed / EVO_KEY_REGEN_MS);
+  if (gained <= 0) {
+    if (profile.evoKeys === curKeys && profile.lastEvoKeyTimestamp === lastTs) return profile;
+    return { ...profile, evoKeys: curKeys, lastEvoKeyTimestamp: lastTs };
+  }
+  const nextKeys = Math.min(EVO_KEY_MAX, curKeys + gained);
+  const nextTs = nextKeys >= EVO_KEY_MAX ? null : lastTs + gained * EVO_KEY_REGEN_MS;
+  return { ...profile, evoKeys: nextKeys, lastEvoKeyTimestamp: nextTs };
+}
+
+export function getNextEvoKeyCountdownMs(profile: PlayerProfile, nowMs: number = Date.now()): number {
+  const curKeys = Math.max(0, Math.min(EVO_KEY_MAX, Math.floor(profile.evoKeys ?? EVO_KEY_MAX)));
+  if (curKeys >= EVO_KEY_MAX) return 0;
+  const lastTs =
+    typeof profile.lastEvoKeyTimestamp === 'number' && Number.isFinite(profile.lastEvoKeyTimestamp)
+      ? profile.lastEvoKeyTimestamp
+      : nowMs;
+  const elapsed = Math.max(0, nowMs - lastTs);
+  const remainder = elapsed % EVO_KEY_REGEN_MS;
+  return Math.max(0, EVO_KEY_REGEN_MS - remainder);
+}
+
+export function formatCountdownHHMMSS(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
 
 export const RARITY_ORDER: Record<RarityType, number> = {
   R: 1,
@@ -606,16 +724,16 @@ export const LIMITED_UR_HERO_IDS: string[] = [
 
 export const GACHA_BANNER_RATES = {
   standard: {
-    R: 62,
+    R: 64,
     SR: 25,
     SSR: 10,
-    UR: 3,
+    UR: 1,
   },
   limited: {
-    R: 60,
+    R: 64,
     SR: 25,
-    SSR: 11.5,
-    UR: 3.5,
+    SSR: 10,
+    UR: 1,
     featuredUrShare: 0.75, // 75% chance for Featured Rate-Up UR when pulling UR
   },
 } as const;
@@ -650,7 +768,7 @@ export const RARITY_INFO: Record<
     textClass: 'text-slate-300',
     baseStars: 1,
     levelGrowth: 0.07,
-    gachaRate: 62,
+    gachaRate: 64,
     skillMultiplier: 1.6,
     defIgnore: 0,
     readyLabelThai: 'สกิลพร้อม',
@@ -704,7 +822,7 @@ export const RARITY_INFO: Record<
     textClass: 'text-fuchsia-300',
     baseStars: 1,
     levelGrowth: 0.14,
-    gachaRate: 3,
+    gachaRate: 1,
     skillMultiplier: 5.5,
     defIgnore: 0.25,
     readyLabelThai: 'อัลติเมทพร้อม',
@@ -1740,6 +1858,15 @@ export const GAME_MODES: Record<
     gemBonus: 5,
     dropRate: 0,
   },
+  LightEvoDungeon: {
+    id: 'LightEvoDungeon',
+    nameThai: 'ดันอีโวธาตุแสง',
+    subtitleThai: 'ดันเจี้ยนธาตุแสง 3 เวฟ ล่าหินอีโวโกคู ×40 ต่อรอบ (แพ้ไม่เสียกุญแจ)',
+    enemyScale: 1.0,
+    goldMult: 1.35,
+    gemBonus: 0,
+    dropRate: 0,
+  },
 };
 
 export function getElementMultiplier(
@@ -2706,12 +2833,604 @@ export const HEROES: Record<string, HeroDefinition> = {
     accentHex: '#2DD4BF',
     secondaryHex: '#A7F3D0',
   },
+
+  // ==================== EVOLUTION EXCLUSIVE UR HERO (Row 33 — Excluded from ALL Gacha Banners) ====================
+  // Row 33: GokuGod (UR | Light | Melee | Evolved from GoldenWarrior or Code GOD | God Kamehameha 5.9x AoE + 25% DEF Ignore + Stun)
+  GokuGod: {
+    id: 'GokuGod',
+    spriteRow: 33,
+    nameThai: 'โกคู (God)',
+    titleThai: 'ร่างซูเปอร์ไซย่าก็อดเปลวเพลิงเทวะ',
+    rarity: 'UR',
+    element: 'Light',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ไฟเตอร์ · เทพเจ้าคลื่นเต่า 5.9x',
+    passiveNameThai: 'ออร่าเปลวเพลิงเทพเจ้า',
+    passiveDescThai: 'ได้รับจากระบบอีโวลูชั่นหรือโค้ด GOD เท่านั้น (ไม่ลงตู้กาชา) ปลดปล่อยคลื่นเต่าก็อดสะท้านพิภพเจาะเกราะ 25% และสตั๊นศัตรูทั้งสนาม',
+    baseHP: 3920,
+    baseATK: 422,
+    baseDEF: 158,
+    baseSPD: 152,
+    critRate: 0.35,
+    critDamage: 2.22,
+    ultimateNameThai: 'เทพเจ้าซูเปอร์ไซย่า: คลื่นเต่าสะท้านพิภพ',
+    ultimateDescThai:
+      'เร่งออร่าเพลิงสีแดงฉานระดับเทพ พุ่งสกัดศัตรูแนวหน้าขึ้นกลางอากาศแล้วระดมยิงคลื่นเต่าสีทองแดงมหึมาใส่ทั้งสนาม 590% ATK (เจาะเกราะ 25%) พร้อมสตั๊นศัตรู 1.1 วิ',
+    ultimateMultiplier: 5.9,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'GodKamehamehaUltimate',
+    accentHex: '#EF4444',
+    secondaryHex: '#FACC15',
+    gachaExcluded: true,
+  },
+
+  // ==================== 10 NEW FANTASY R-RARITY HEROES (Rows 34..43) ====================
+  ArthurSquire: {
+    id: 'ArthurSquire',
+    spriteRow: 34,
+    nameThai: 'อัศวินฝึกหัด อาเธอร์',
+    titleThai: 'โล่ผู้พิทักษ์แห่งรุ่งอรุณ',
+    rarity: 'R',
+    element: 'Light',
+    role: 'tank',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'แทงค์ · กระแทกโล่ & ตั้งการ์ด',
+    passiveNameThai: 'จิตวิญญาณอัศวินฝึกหัด',
+    passiveDescThai: 'ตั้งการ์ดลดความเสียหายแนวหน้าและกระแทกโล่สร้างโล่ป้องกันให้ตัวเอง',
+    baseHP: 1920,
+    baseATK: 138,
+    baseDEF: 122,
+    baseSPD: 96,
+    critRate: 0.1,
+    critDamage: 1.5,
+    ultimateNameThai: 'โล่กระแทกศักดิ์สิทธิ์',
+    ultimateDescThai: 'พุ่งกระแทกโล่แสงใส่ศัตรู 165% ATK พร้อมสร้างโล่แสงป้องกันตัวเอง 14% Max HP',
+    ultimateMultiplier: 1.65,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'GoldenKamehamehaBeam',
+    accentHex: '#FACC15',
+    secondaryHex: '#FEF08A',
+  },
+  LeoRanger: {
+    id: 'LeoRanger',
+    spriteRow: 35,
+    nameThai: 'พลธนูป่า ลีโอ',
+    titleThai: 'ศรวายุแห่งพงไพร',
+    rarity: 'R',
+    element: 'Wind',
+    role: 'marksman',
+    attackType: 'Ranged',
+    projectileStyle: 'Arrow',
+    roleThai: 'มาร์กแมน · ยิงธนูลมรัว',
+    passiveNameThai: 'สายตาพรานป่า',
+    passiveDescThai: 'ยิงธนูสายลมรวดเร็วแม่นยำพร้อมโอกาสคริติคอลสูงขึ้นในระยะไกล',
+    baseHP: 1320,
+    baseATK: 174,
+    baseDEF: 72,
+    baseSPD: 124,
+    critRate: 0.18,
+    critDamage: 1.62,
+    ultimateNameThai: 'ห่าศรพายุป่า',
+    ultimateDescThai: 'ระดมยิงลูกธนูวายุพุ่งเสียบศัตรูอย่างรวดเร็วสร้างดาเมจธาตุลม 175% ATK',
+    ultimateMultiplier: 1.75,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'EmeraldDragonTornado',
+    accentHex: '#34D399',
+    secondaryHex: '#A7F3D0',
+  },
+  MiaMage: {
+    id: 'MiaMage',
+    spriteRow: 36,
+    nameThai: 'นักเวทฝึกหัด มีอา',
+    titleThai: 'คทาเกล็ดน้ำแข็งเยาว์วัย',
+    rarity: 'R',
+    element: 'Water',
+    role: 'caster',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'แคสเตอร์ · ศรน้ำแข็ง & ลดความเร็ว',
+    passiveNameThai: 'ไอเย็นแช่แข็ง',
+    passiveDescThai: 'เวทมนตร์น้ำแข็งทำให้ศัตรูเคลื่อนไหวและโจมตีช้าลงชั่วขณะ',
+    baseHP: 1280,
+    baseATK: 178,
+    baseDEF: 68,
+    baseSPD: 112,
+    critRate: 0.15,
+    critDamage: 1.58,
+    ultimateNameThai: 'คลื่นศรเหมันต์',
+    ultimateDescThai: 'ยิงศรน้ำแข็งบริสุทธิ์ 170% ATK ใส่ศัตรูพร้อมทำให้ติดสถานะช้าลง -25%',
+    ultimateMultiplier: 1.7,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'MegiddoWaterBeam',
+    accentHex: '#38BDF8',
+    secondaryHex: '#BAE6FD',
+  },
+  LilyPriestess: {
+    id: 'LilyPriestess',
+    spriteRow: 37,
+    nameThai: 'นักบวชสาว ลิลลี่',
+    titleThai: 'ระฆังมนตราฟื้นฟูแสง',
+    rarity: 'R',
+    element: 'Light',
+    role: 'support',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ซัพพอร์ต · ฮีลทีม & เสริมเกราะ',
+    passiveNameThai: 'พรระฆังศักดิ์สิทธิ์',
+    passiveDescThai: 'ปล่อยคลื่นแสงรักษาเพื่อนร่วมทีมและช่วยยืดระยะการยืนหยัดในสนามรบ',
+    baseHP: 1520,
+    baseATK: 146,
+    baseDEF: 88,
+    baseSPD: 114,
+    critRate: 0.12,
+    critDamage: 1.5,
+    ultimateNameThai: 'บทสวดแสงเยียวยา',
+    ultimateDescThai: 'โจมตีด้วยลำแสง 150% ATK พร้อมฟื้นฟู HP เพื่อนร่วมทีมทั้งหมด 12% Max HP',
+    ultimateMultiplier: 1.5,
+    ultimateTargetType: 'TeamHealAndStrike',
+    ultimateVfx: 'GoldenKamehamehaBeam',
+    accentHex: '#FEF08A',
+    secondaryHex: '#FDE047',
+  },
+  KaiShadow: {
+    id: 'KaiShadow',
+    spriteRow: 38,
+    nameThai: 'โจรเงา ไค',
+    titleThai: 'มีดสั้นลอบสังหารใต้เงา',
+    rarity: 'R',
+    element: 'Dark',
+    role: 'assassin',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'แอซซาซิน · แทงหลัง & เลือดไหล',
+    passiveNameThai: 'ฝีเท้าไร้เงา',
+    passiveDescThai: 'โจมตีรวดเร็วด้วยมีดคู่พร้อมอัตราคริติคอลและดาเมจคริติคอลที่เฉียบคม',
+    baseHP: 1340,
+    baseATK: 184,
+    baseDEF: 66,
+    baseSPD: 134,
+    critRate: 0.22,
+    critDamage: 1.72,
+    ultimateNameThai: 'คมมีดลอบแทงเงา',
+    ultimateDescThai: 'พุ่งแทงจุดตายศัตรูสร้างดาเมจธาตุมืด 185% ATK พร้อมสร้างบาดแผลเผาผลาญต่อเนื่อง',
+    ultimateMultiplier: 1.85,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#A855F7',
+    secondaryHex: '#C084FC',
+  },
+  RenRonin: {
+    id: 'RenRonin',
+    spriteRow: 39,
+    nameThai: 'นักดาบพเนจร เร็น',
+    titleThai: 'คมคาตานะเปลวเพลิงพเนจร',
+    rarity: 'R',
+    element: 'Fire',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ไฟเตอร์ · คอมโบฟันเพลิง',
+    passiveNameThai: 'จิตดาบเพลิงร้อน',
+    passiveDescThai: 'ฟันคอมโบดาบไฟอย่างต่อเนื่อง สร้างความเสียหายสมดุลทั้งรุกและรับ',
+    baseHP: 1620,
+    baseATK: 172,
+    baseDEF: 86,
+    baseSPD: 118,
+    critRate: 0.16,
+    critDamage: 1.62,
+    ultimateNameThai: 'เพลงดาบเพลิงสะบั้น',
+    ultimateDescThai: 'พุ่งฟันคอมโบเปลวเพลิงต่อเนื่องใส่ศัตรูสร้างดาเมจธาตุไฟ 175% ATK',
+    ultimateMultiplier: 1.75,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'FireDragonWave',
+    accentHex: '#F97316',
+    secondaryHex: '#FDBA74',
+  },
+  BronSentinel: {
+    id: 'BronSentinel',
+    spriteRow: 40,
+    nameThai: 'ทหารยามหินผา บรอน',
+    titleThai: 'กำแพงเหล็กกล้าแห่งป้อมปราการ',
+    rarity: 'R',
+    element: 'Fire',
+    role: 'tank',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'แทงค์ · กำแพงเหล็ก & โล่ตัวเอง',
+    passiveNameThai: 'เกราะหินผาเหล็กกล้า',
+    passiveDescThai: 'ค่า HP และ DEF แข็งแกร่งสูง พร้อมเปิดโล่เหล็กดูดซับดาเมจให้ตัวเอง',
+    baseHP: 2040,
+    baseATK: 132,
+    baseDEF: 130,
+    baseSPD: 90,
+    critRate: 0.08,
+    critDamage: 1.5,
+    ultimateNameThai: 'ปราการเหล็กคำราม',
+    ultimateDescThai: 'กระแทกโล่ยักษ์สร้างดาเมจธาตุไฟ 160% ATK พร้อมกางโล่เหล็ก 16% Max HP ให้ตัวเอง',
+    ultimateMultiplier: 1.6,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'RedHawkFlameBurst',
+    accentHex: '#FB923C',
+    secondaryHex: '#FED7AA',
+  },
+  TimGunner: {
+    id: 'TimGunner',
+    spriteRow: 41,
+    nameThai: 'นักแม่นปืนกลไก ทิม',
+    titleThai: 'ไรเฟิลกระสุนระเบิดสตีมพังก์',
+    rarity: 'R',
+    element: 'Fire',
+    role: 'marksman',
+    attackType: 'Ranged',
+    projectileStyle: 'Fireball',
+    roleThai: 'มาร์กแมน · ไรเฟิลกระสุนระเบิด',
+    passiveNameThai: 'กระสุนดินปืนแรงสูง',
+    passiveDescThai: 'ยิงกระสุนระเบิดระยะไกลที่ทรงพลังและสร้างแรงปะทะรุนแรง',
+    baseHP: 1350,
+    baseATK: 180,
+    baseDEF: 70,
+    baseSPD: 120,
+    critRate: 0.19,
+    critDamage: 1.65,
+    ultimateNameThai: 'กระสุนปืนใหญ่กลไก',
+    ultimateDescThai: 'เล็งยิงกระสุนเพลิงระเบิดแรงสูงสร้างดาเมจธาตุไฟ 180% ATK',
+    ultimateMultiplier: 1.8,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'RedHawkFlameBurst',
+    accentHex: '#F59E0B',
+    secondaryHex: '#FDE68A',
+  },
+  ZenShaman: {
+    id: 'ZenShaman',
+    spriteRow: 42,
+    nameThai: 'หมอผีหมอกดำ เซน',
+    titleThai: 'คำสาปหมอกรัตติกาล',
+    rarity: 'R',
+    element: 'Dark',
+    role: 'caster',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'แคสเตอร์ · คำสาปเงา DoT',
+    passiveNameThai: 'หมอกคำสาปกัดกร่อน',
+    passiveDescThai: 'ร่ายคำสาปเงาดำกัดกร่อนศัตรูให้เสียพลังชีวิตอย่างต่อเนื่อง',
+    baseHP: 1310,
+    baseATK: 176,
+    baseDEF: 72,
+    baseSPD: 113,
+    critRate: 0.15,
+    critDamage: 1.6,
+    ultimateNameThai: 'คำสาปวิญญาณหมอกดำ',
+    ultimateDescThai: 'ปล่อยคลื่นวิญญาณคำสาป 170% ATK พร้อมติดคำสาปเผาผลาญต่อเนื่อง',
+    ultimateMultiplier: 1.7,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#C084FC',
+    secondaryHex: '#E9D5FF',
+  },
+  NoahBard: {
+    id: 'NoahBard',
+    spriteRow: 43,
+    nameThai: 'นักกวีสายลม โนอา',
+    titleThai: 'พิณวายุปลุกใจกองทัพ',
+    rarity: 'R',
+    element: 'Wind',
+    role: 'support',
+    attackType: 'Ranged',
+    projectileStyle: 'WindBlade',
+    roleThai: 'ซัพพอร์ต · บทเพลงเร่ง ATK & สปีด',
+    passiveNameThai: 'ท่วงทำนองเร่งจังหวะ',
+    passiveDescThai: 'บรรเลงบทเพลงแห่งสายลมช่วยเร่งพลังโจมตีและความเร็วให้เพื่อนร่วมทีม',
+    baseHP: 1460,
+    baseATK: 152,
+    baseDEF: 82,
+    baseSPD: 126,
+    critRate: 0.14,
+    critDamage: 1.55,
+    ultimateNameThai: 'บทเพลงสายลมเร่งศึก',
+    ultimateDescThai: 'ดีดพิณคลื่นลม 155% ATK พร้อมปลุกพลัง ATK +15% ให้เพื่อนร่วมทีมทั้งทีม 5 วิ',
+    ultimateMultiplier: 1.55,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'EmeraldDragonTornado',
+    accentHex: '#2DD4BF',
+    secondaryHex: '#99F6E4',
+  },
+
+  // ==================== 7 NEW FANTASY SR-RARITY HEROES (Rows 44..50) ====================
+  IgnisGeneral: {
+    id: 'IgnisGeneral',
+    spriteRow: 44,
+    nameThai: 'แม่ทัพเกราะเพลิง อิกนิส',
+    titleThai: 'ขุนพลเกราะแม็กม่าไร้พ่าย',
+    rarity: 'SR',
+    element: 'Fire',
+    role: 'tank',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'แทงค์ · เกราะแม็กม่า & เผาโต้กลับ',
+    passiveNameThai: 'เกราะหลอมละลาย',
+    passiveDescThai: 'ยืนหยัดรับดาเมจแนวหน้าด้วยเกราะเพลิง สร้างโล่ไฟและเผาไหม้ศัตรูรอบตัว',
+    baseHP: 2680,
+    baseATK: 196,
+    baseDEF: 162,
+    baseSPD: 102,
+    critRate: 0.14,
+    critDamage: 1.65,
+    ultimateNameThai: 'ปราการแม็กม่าปะทุ',
+    ultimateDescThai: 'ทุบค้อนเพลิงใส่ศัตรู 215% ATK กางโล่เพลิง 22% Max HP ให้ตัวเองและเผาไหม้ศัตรู',
+    ultimateMultiplier: 2.15,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'RengokuFlameDragon',
+    accentHex: '#EF4444',
+    secondaryHex: '#FCA5A5',
+  },
+  VesperMoon: {
+    id: 'VesperMoon',
+    spriteRow: 45,
+    nameThai: 'นักล่าเงาจันทร์ เวสเปอร์',
+    titleThai: 'คมมีดคู่ใต้แสงจันทร์สีเลือด',
+    rarity: 'SR',
+    element: 'Dark',
+    role: 'assassin',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'แอซซาซิน · พุ่งมีดคู่คริดาเมจสูง',
+    passiveNameThai: 'คมจันทร์สังหาร',
+    passiveDescThai: 'พุ่งจู่โจมด้วยความเร็วสูงสุดและปลดปล่อยคริติคอลเบิร์สท์รุนแรง',
+    baseHP: 1840,
+    baseATK: 264,
+    baseDEF: 88,
+    baseSPD: 146,
+    critRate: 0.28,
+    critDamage: 1.92,
+    ultimateNameThai: 'เงาจันทร์สะบั้นคู่',
+    ultimateDescThai: 'พุ่งทะยานฟันมีดคู่เงาจันทร์ 240% ATK สร้างความเสียหายคริติคอลรุนแรง',
+    ultimateMultiplier: 2.4,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#A855F7',
+    secondaryHex: '#DDD6FE',
+  },
+  SerenaTide: {
+    id: 'SerenaTide',
+    spriteRow: 46,
+    nameThai: 'จอมเวทวารี เซเรน่า',
+    titleThai: 'ราชินีคลื่นสมุทรตรีศูล',
+    rarity: 'SR',
+    element: 'Water',
+    role: 'caster',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'แคสเตอร์ · คลื่นยักษ์ทะลวง & ลดเกราะ',
+    passiveNameThai: 'กระแสน้ำวนสะกดพลัง',
+    passiveDescThai: 'เวทมนตร์มหาสมุทรทะลวงแนวศัตรูพร้อมลดความต้านทานของเป้าหมาย',
+    baseHP: 1820,
+    baseATK: 256,
+    baseDEF: 92,
+    baseSPD: 124,
+    critRate: 0.2,
+    critDamage: 1.75,
+    ultimateNameThai: 'มหาคลื่นสึนามิพิโรธ',
+    ultimateDescThai: 'ซัดคลื่นยักษ์ทะลวงแนวศัตรู 225% ATK พร้อมทำให้ศัตรูติดสถานะช้าลงและเกราะแตก',
+    ultimateMultiplier: 2.25,
+    ultimateTargetType: 'LinePierce',
+    ultimateVfx: 'MegiddoWaterBeam',
+    accentHex: '#38BDF8',
+    secondaryHex: '#7DD3FC',
+  },
+  FalconSky: {
+    id: 'FalconSky',
+    spriteRow: 47,
+    nameThai: 'พรานเหยี่ยวเวหา ฟอลคอน',
+    titleThai: 'ศรเหยี่ยวทะลุเมฆา',
+    rarity: 'SR',
+    element: 'Wind',
+    role: 'marksman',
+    attackType: 'Ranged',
+    projectileStyle: 'Arrow',
+    roleThai: 'มาร์กแมน · ศรทะลวง & ออร่าคริติคอล',
+    passiveNameThai: 'เนตรเหยี่ยวเวหา',
+    passiveDescThai: 'ยิงศรวายุทะลุทะลวงพร้อมอัตราคริติคอลระดับนักแม่นธนูชั้นยอด',
+    baseHP: 1860,
+    baseATK: 258,
+    baseDEF: 90,
+    baseSPD: 138,
+    critRate: 0.27,
+    critDamage: 1.86,
+    ultimateNameThai: 'ศรพายุเหยี่ยวทะลวง',
+    ultimateDescThai: 'ยิงศรลมความเร็วสูงทะลวงเป้าหมายต่อเนื่อง 230% ATK พร้อมเร่ง ATK ทีม +15%',
+    ultimateMultiplier: 2.3,
+    ultimateTargetType: 'LinePierce',
+    ultimateVfx: 'EmeraldDragonTornado',
+    accentHex: '#34D399',
+    secondaryHex: '#6EE7B7',
+  },
+  WolfBerserker: {
+    id: 'WolfBerserker',
+    spriteRow: 48,
+    nameThai: 'นักรบคลั่ง วูล์ฟ',
+    titleThai: 'กรงเล็บหมาป่าเพลิงคลั่ง',
+    rarity: 'SR',
+    element: 'Fire',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ไฟเตอร์ · กรงเล็บดูดเลือดคลั่ง',
+    passiveNameThai: 'สายเลือดหมาป่าคลั่ง',
+    passiveDescThai: 'ยิ่งสู้ยิ่งดุเดือด กรงเล็บเพลิงดูดเลือดฟื้นฟูตัวเองเมื่อปลดปล่อยสกิล',
+    baseHP: 2340,
+    baseATK: 252,
+    baseDEF: 108,
+    baseSPD: 132,
+    critRate: 0.22,
+    critDamage: 1.82,
+    ultimateNameThai: 'กรงเล็บคลั่งกระหายเลือด',
+    ultimateDescThai: 'กระหน่ำขย้ำศัตรูด้วยกรงเล็บเพลิง 235% ATK พร้อมดูดเลือดฟื้นฟู HP ตัวเอง 18% Max HP',
+    ultimateMultiplier: 2.35,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ChainsawCrimsonBurst',
+    accentHex: '#F43F5E',
+    secondaryHex: '#FDA4AF',
+  },
+  ElenaSaintess: {
+    id: 'ElenaSaintess',
+    spriteRow: 49,
+    nameThai: 'นักบุญแสงศักดิ์สิทธิ์ เอเลน่า',
+    titleThai: 'ทูตสวรรค์ผู้ชำระล้างบาดแผล',
+    rarity: 'SR',
+    element: 'Light',
+    role: 'support',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ซัพพอร์ต · ฮีลหมู่แรง & ล้างดีบัฟ',
+    passiveNameThai: 'รัศมีนักบุญชำระล้าง',
+    passiveDescThai: 'ฟื้นฟูพลังชีวิตทั้งทีมอย่างทรงพลังพร้อมชำระล้างดีบัฟทั้งหมดให้เพื่อนร่วมทีม',
+    baseHP: 2120,
+    baseATK: 214,
+    baseDEF: 118,
+    baseSPD: 126,
+    critRate: 0.16,
+    critDamage: 1.62,
+    ultimateNameThai: 'พรศักดิ์สิทธิ์ชำระล้าง',
+    ultimateDescThai: 'ลำแสงศักดิ์สิทธิ์โจมตี 195% ATK พร้อมฟื้นฟู HP ทั้งทีม 18% Max HP และล้างดีบัฟทั้งหมด',
+    ultimateMultiplier: 1.95,
+    ultimateTargetType: 'TeamHealAndStrike',
+    ultimateVfx: 'GoldenKamehamehaBeam',
+    accentHex: '#FDE047',
+    secondaryHex: '#FEF9C3',
+  },
+  GaleGlacier: {
+    id: 'GaleGlacier',
+    spriteRow: 50,
+    nameThai: 'อัศวินน้ำแข็ง เกล',
+    titleThai: 'ดาบใหญ่ธารน้ำแข็งนิรันดร์',
+    rarity: 'SR',
+    element: 'Water',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ไฟเตอร์ · ดาบน้ำแข็งแช่แข็ง & โล่น้ำแข็ง',
+    passiveNameThai: 'เกราะผลึกธารน้ำแข็ง',
+    passiveDescThai: 'ฟันดาบใหญ่น้ำแข็งหยุดการเคลื่อนไหวศัตรูพร้อมเสริมโล่น้ำแข็งให้ตัวเอง',
+    baseHP: 2420,
+    baseATK: 238,
+    baseDEF: 128,
+    baseSPD: 120,
+    critRate: 0.2,
+    critDamage: 1.78,
+    ultimateNameThai: 'ดาบธารน้ำแข็งสะบั้น',
+    ultimateDescThai: 'ฟันดาบผลึกน้ำแข็ง 225% ATK แช่แข็งสตั๊นศัตรู 1 วิ และกางโล่น้ำแข็ง 15% Max HP ให้ตัวเอง',
+    ultimateMultiplier: 2.25,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'StarburstSlashWave',
+    accentHex: '#67E8F9',
+    secondaryHex: '#CFFAFE',
+  },
+
+  // ==================== 1 NEW FANTASY SSR-RARITY FIRE EMPRESS HERO (Row 51) ====================
+  AureliaEmpress: {
+    id: 'AureliaEmpress',
+    spriteRow: 51,
+    nameThai: 'จักรพรรดินีเพลิงสุริยัน ออโรร่า',
+    titleThai: 'ผู้บัญชาสุริยคราสอัคคี',
+    rarity: 'SSR',
+    element: 'Fire',
+    role: 'caster',
+    attackType: 'Ranged',
+    projectileStyle: 'Fireball',
+    roleThai: 'แคสเตอร์ · อุกกาบาตสุริยคราส AoE & บัฟสกิล +20%',
+    passiveNameThai: 'มงกุฎสุริยันแผดเผา',
+    passiveDescThai: 'คทาสุริยันเรียกอุกกาบาตเผาผลาญศัตรูทั้งสนาม พร้อมปลุกพลังสกิลและพลังโจมตีให้ทั้งทีม +20%',
+    baseHP: 2740,
+    baseATK: 334,
+    baseDEF: 118,
+    baseSPD: 138,
+    critRate: 0.29,
+    critDamage: 1.98,
+    ultimateNameThai: 'สุริยคราสผลาญพิภพ',
+    ultimateDescThai:
+      'อัญเชิญอุกกาบาตสุริยคราสถล่มศัตรูทั้งสนาม สร้างดาเมจธาตุไฟ 340% ATK เผาไหม้ศัตรูต่อเนื่อง 4 วิ และเพิ่มพลังสกิล/ATK ให้เพื่อนร่วมทีมทั้งหมด +20% นาน 6 วิ',
+    ultimateMultiplier: 3.4,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'SolarEclipseCataclysm',
+    accentHex: '#F97316',
+    secondaryHex: '#FACC15',
+  },
+
+  // ==================== ORIGINAL UR-RARITY LIGHT SUPPORT GODDESS (Row 52) ====================
+  AstraeaGoddess: {
+    id: 'AstraeaGoddess',
+    spriteRow: 52,
+    nameThai: 'อัสเตรีย เทพธิดาแห่งตราชั่ง',
+    titleThai: 'เทพธิดาพิพากษาแห่งแสงสี่ปีก',
+    rarity: 'UR',
+    element: 'Light',
+    role: 'support',
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ซัพพอร์ต · ฮีลหมู่, โล่แสง, บัฟ ATK/คริ +25% & ล้างดีบัฟ',
+    passiveNameThai: 'สมดุลแห่งสวรรค์',
+    passiveDescThai:
+      'เพิ่ม DEF และประสิทธิภาพการรับฮีลให้ทั้งทีม +15% พร้อมล้างดีบัฟ 1 สถานะให้เพื่อนร่วมทีมทุก 8 วิ (ตีปกติ แสงพิพากษาบริสุทธิ์ ยิงลูกแก้วแสงพร้อมฮีลเพื่อนที่ HP ต่ำสุด)',
+    baseHP: 3680,
+    baseATK: 345,
+    baseDEF: 162,
+    baseSPD: 146,
+    critRate: 0.28,
+    critDamage: 1.95,
+    ultimateNameThai: 'ตราชั่งพิพากษาแห่งเทพเจ้า',
+    ultimateDescThai:
+      'ชูตราชั่งทองคำอัญเชิญตราชั่งสวรรค์และสัญลักษณ์ปีกแสง 4 ปีกเหนือสนามรบ ฟื้นฟู HP ทั้งทีมมหาศาล กางโล่แสงป้องกัน บัฟ ATK และอัตราคริติคอล +25% นาน 6 วิ พร้อมสร้างดาเมจธาตุแสง 360% ATK ใส่ศัตรูทั้งหมด',
+    ultimateMultiplier: 3.6,
+    ultimateTargetType: 'TeamHealAndStrike',
+    ultimateVfx: 'CelestialScalesOfJudgment',
+    accentHex: '#FACC15',
+    secondaryHex: '#FFFBEB',
+  },
+
+  // ==================== 2ND-STAGE EVOLUTION EXCLUSIVE SECRET HERO (Row 53 — Excluded from ALL Gacha & Codes) ====================
+  GokuUI: {
+    id: 'GokuUI',
+    spriteRow: 53,
+    nameThai: 'GOKU (UI)',
+    titleThai: 'ร่างสัญชาตญาณอัตนิยมสมบูรณ์แบบ',
+    rarity: 'SECRET',
+    element: 'Light',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'EnergyOrb',
+    roleThai: 'ไฟเตอร์ SECRET · หลบหลีกอัตโนมัติ 2.5 วิ & คลื่นเต่าจักรวาล 6.8x',
+    passiveNameThai: 'กายใจไร้ขีดจำกัด (Mastered Ultra Instinct)',
+    passiveDescThai:
+      'ได้รับจากการวิวัฒนาการ โกคู (God) UR เท่านั้น (ไม่มีในตู้กาชาและโค้ด) เมื่อใช้อัลติเมทจะหลบหลีกทุกการโจมตีอัตโนมัติ 2.5 วิ พร้อมสร้างดาเมจธาตุแสงระดับ SECRET เจาะเกราะ 35%',
+    baseHP: 4680,
+    baseATK: 515,
+    baseDEF: 192,
+    baseSPD: 168,
+    critRate: 0.42,
+    critDamage: 2.45,
+    ultimateNameThai: 'สัญชาตญาณแห่งเทพเจ้า: คลื่นเต่าสะท้านจักรวาล',
+    ultimateDescThai:
+      'หลบหลีกทุกการโจมตีอัตโนมัติ 2.5 วิ พร้อมร่างเงาแสงเงิน พุ่งซัดคลื่นกระแทกใส่ศัตรูทุกตัวแล้วปลดปล่อย Autonomous Kamehameha สีเงิน-ฟ้ามหึมาใส่ทั้งสนาม 680% ATK (เจาะเกราะ 35% + สตั๊น 1.4 วิ)',
+    ultimateMultiplier: 6.8,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'AutonomousKamehameha',
+    accentHex: '#E2E8F0',
+    secondaryHex: '#38BDF8',
+    gachaExcluded: true,
+  },
 };
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
 
 export function getAllUrHeroes(): HeroDefinition[] {
-  return HERO_LIST.filter((h) => h.rarity === 'UR');
+  return HERO_LIST.filter((h) => h.rarity === 'UR' && !h.gachaExcluded);
+}
+
+export function getGachaPoolByRarity(rarity: RarityType): HeroDefinition[] {
+  return HERO_LIST.filter((h) => h.rarity === rarity && !h.gachaExcluded && h.rarity !== 'SECRET');
 }
 
 export function getFeaturedRateUpUrHero(nowMs: number = Date.now()): {
@@ -3986,6 +4705,20 @@ export const REDEEM_CODES: Record<string, RedeemCodeDefinition> = {
     gems: 300,
     gold: 1000,
   },
+  god: {
+    code: 'god',
+    titleThai: 'ปลดล็อกฮีโร่พิเศษ UR โกคู (God) ฟรี!',
+    gems: 0,
+    gold: 0,
+    unlockHeroId: 'GokuGod',
+  },
+  ui: {
+    code: 'ui',
+    titleThai: 'ปลดล็อกฮีโร่พิเศษ SECRET GOKU (UI) ฟรี!',
+    gems: 0,
+    gold: 0,
+    unlockHeroId: 'GokuUI',
+  },
   admin: {
     code: 'admin',
     titleThai: 'ปลดล็อกฮีโร่ทั้งหมดในเกม (R / SR / SSR / UR / SECRET)',
@@ -4125,6 +4858,7 @@ export function canClaimDailyLogin(profile: PlayerProfile, now: Date = new Date(
 
 export function createStarterProfile(): PlayerProfile {
   return {
+    playerName: '',
     gems: 100,
     gold: 100,
     level: 1,
@@ -4145,6 +4879,11 @@ export function createStarterProfile(): PlayerProfile {
     traitTokens: 0,
     soulShards: 0,
     starFragments: 0,
+    gokuEvoStones: 0,
+    awakeStones: 0,
+    totalEnemiesKilled: 0,
+    evoKeys: EVO_KEY_MAX,
+    lastEvoKeyTimestamp: null,
     elementalStones: {
       Fire: 0,
       Water: 0,
@@ -4173,6 +4912,7 @@ export function createStarterProfile(): PlayerProfile {
     loginDayCount: 0,
     lastLoginClaimDate: null,
     eventLelouchClaimed: false,
+    eventGokuAwakeClaimed: false,
     settings: {
       speed: 1,
       autoBattle: true,
@@ -4367,6 +5107,8 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
 
     const normalized: PlayerProfile = {
       ...base,
+      playerName:
+        typeof parsed.playerName === 'string' ? parsed.playerName.trim().slice(0, 20) : '',
       gems: Math.max(0, Math.floor(Number(parsed.gems ?? base.gems) || 0)),
       gold: Math.max(0, Math.floor(Number(parsed.gold ?? base.gold) || 0)),
       level: Math.max(1, Math.floor(Number(parsed.level ?? base.level) || 1)),
@@ -4421,6 +5163,26 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       traitTokens: Math.max(0, Math.floor(Number(parsed.traitTokens ?? base.traitTokens) || 0)),
       soulShards: Math.max(0, Math.floor(Number(parsed.soulShards ?? base.soulShards) || 0)),
       starFragments: Math.max(0, Math.floor(Number(parsed.starFragments ?? base.starFragments) || 0)),
+      gokuEvoStones: Math.max(0, Math.floor(Number(parsed.gokuEvoStones ?? base.gokuEvoStones) || 0)),
+      awakeStones: Math.max(0, Math.floor(Number(parsed.awakeStones ?? base.awakeStones) || 0)),
+      totalEnemiesKilled: Math.max(
+        0,
+        Math.floor(
+          Number(
+            parsed.totalEnemiesKilled ??
+              parsed.quests?.weeklyProgress?.enemiesKilled ??
+              base.totalEnemiesKilled
+          ) || 0
+        )
+      ),
+      evoKeys:
+        parsed.evoKeys === undefined || parsed.evoKeys === null
+          ? EVO_KEY_MAX
+          : Math.max(0, Math.min(EVO_KEY_MAX, Math.floor(Number(parsed.evoKeys) || 0))),
+      lastEvoKeyTimestamp:
+        typeof parsed.lastEvoKeyTimestamp === 'number' && Number.isFinite(parsed.lastEvoKeyTimestamp)
+          ? parsed.lastEvoKeyTimestamp
+          : null,
       elementalStones: {
         Fire: Math.max(0, Math.floor(Number(parsed.elementalStones?.Fire ?? base.elementalStones.Fire) || 0)),
         Water: Math.max(0, Math.floor(Number(parsed.elementalStones?.Water ?? base.elementalStones.Water) || 0)),
@@ -4436,6 +5198,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       loginDayCount: normalizedLoginDayCount,
       lastLoginClaimDate: normalizedLastLoginDate,
       eventLelouchClaimed: Boolean(parsed.eventLelouchClaimed),
+      eventGokuAwakeClaimed: Boolean(parsed.eventGokuAwakeClaimed),
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,
         autoBattle: parsed.settings?.autoBattle !== false,
@@ -4443,7 +5206,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       },
     };
 
-    return refreshQuestResets(normalized);
+    return syncEvoKeyRegen(refreshQuestResets(normalized));
   } catch {
     return base;
   }
@@ -4466,4 +5229,18 @@ export function saveProfile(profile: PlayerProfile): void {
   } catch {
     // Ignore storage quota issues
   }
+}
+
+export function calculateSquadCombatPower(profile: PlayerProfile): number {
+  return profile.equippedSquad.reduce((sum, heroId) => {
+    const owned = profile.ownedHeroes[heroId];
+    return owned ? sum + calculateHeroStats(owned, profile.gearInventory).combatPower : sum;
+  }, 0);
+}
+
+export function resolvePlayerAvatarHeroId(profile: PlayerProfile): string {
+  const firstEquipped = profile.equippedSquad.find((id) => Boolean(HEROES[id]));
+  if (firstEquipped) return firstEquipped;
+  const firstOwned = Object.keys(profile.ownedHeroes).find((id) => Boolean(HEROES[id]));
+  return firstOwned ?? 'GoldenWarrior';
 }

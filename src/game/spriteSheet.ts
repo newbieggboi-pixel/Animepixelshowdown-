@@ -19,7 +19,15 @@ export const ROBLOX_MASTER_SHEET_ASSET_ID = 'rbxassetid://76534252804516';
 export const REF_SHEET_WIDTH = 768;
 export const REF_SHEET_HEIGHT = 1024;
 export const MASTER_HERO_ROWS = 15;
-export const TOTAL_HERO_ROWS = 33;
+export const TOTAL_HERO_ROWS = 54;
+
+// Per-row visual render scale overrides so Goku (SSR row 10), Goku (God row 33), and GOKU (UI row 53)
+// match the exact proportional body height of standard heroes like Lelouch & Lin Yuexin across all views.
+export const HERO_ROW_RENDER_SCALE: Record<number, number> = {
+  10: 1.24, // GoldenWarrior (โกคู SSR on 15x5 master sheet)
+  33: 1.05, // GokuGod (โกคู God UR)
+  53: 1.03, // GokuUI (GOKU UI SECRET)
+};
 
 export type StandaloneAnimState = 'idle' | 'run' | 'attack' | 'skill' | 'hit';
 
@@ -88,8 +96,35 @@ export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> =
   30: makeStandaloneHeroSheet(30, 'EclipseReaper'),
   // Event Exclusive SECRET-Rarity Hero (Row 31)
   31: makeStandaloneHeroSheet(31, 'LelouchViBritannia', '/assets/heroes/lelouch.png'),
-  // Original UR-Rarity Chinese Swordswoman Hero (Row 32)
-  32: makeStandaloneHeroSheet(32, 'LinYuexin', '/assets/heroes/lin_yuexin.png'),
+  // Original UR-Rarity Chinese Swordswoman Hero (Row 32) — Upgraded Modern Anime Pixel Sprite Sheet
+  32: makeStandaloneHeroSheet(32, 'LinYuexin', '/assets/heroes/lin_yuexin.png?v=2'),
+  // Evolution Exclusive UR-Rarity Goku (God) Hero (Row 33) — 512x640 (4x5 x 128x128) rescaled to match Lelouch
+  33: makeStandaloneHeroSheet(33, 'GokuGod', '/assets/heroes/goku_god.png?v=3'),
+  // 10 New Fantasy R-Rarity Heroes (Rows 34..43)
+  34: makeStandaloneHeroSheet(34, 'ArthurSquire'),
+  35: makeStandaloneHeroSheet(35, 'LeoRanger'),
+  36: makeStandaloneHeroSheet(36, 'MiaMage'),
+  37: makeStandaloneHeroSheet(37, 'LilyPriestess'),
+  38: makeStandaloneHeroSheet(38, 'KaiShadow'),
+  39: makeStandaloneHeroSheet(39, 'RenRonin'),
+  40: makeStandaloneHeroSheet(40, 'BronSentinel'),
+  41: makeStandaloneHeroSheet(41, 'TimGunner'),
+  42: makeStandaloneHeroSheet(42, 'ZenShaman'),
+  43: makeStandaloneHeroSheet(43, 'NoahBard'),
+  // 7 New Fantasy SR-Rarity Heroes (Rows 44..50)
+  44: makeStandaloneHeroSheet(44, 'IgnisGeneral'),
+  45: makeStandaloneHeroSheet(45, 'VesperMoon'),
+  46: makeStandaloneHeroSheet(46, 'SerenaTide'),
+  47: makeStandaloneHeroSheet(47, 'FalconSky'),
+  48: makeStandaloneHeroSheet(48, 'WolfBerserker'),
+  49: makeStandaloneHeroSheet(49, 'ElenaSaintess'),
+  50: makeStandaloneHeroSheet(50, 'GaleGlacier'),
+  // 1 New Fantasy SSR-Rarity Fire Empress Hero (Row 51)
+  51: makeStandaloneHeroSheet(51, 'AureliaEmpress', '/assets/heroes/aurelia.png'),
+  // Original UR-Rarity 4-Winged Greco-Roman Light Support Goddess (Row 52)
+  52: makeStandaloneHeroSheet(52, 'AstraeaGoddess', '/assets/heroes/astraea.png'),
+  // 2nd-Stage Evolution Exclusive SECRET-Rarity Hero: GOKU (UI) (Row 53)
+  53: makeStandaloneHeroSheet(53, 'GokuUI', '/assets/heroes/goku_ui.png'),
 };
 
 export interface SpriteGridConfig {
@@ -476,7 +511,9 @@ class SpriteSheetManager {
     }
 
     const aspect = sw / sh;
-    const zoom = options?.zoomPortrait ? (isStandalone ? 1.06 : 1.16) : 1.0;
+    const baseZoom = options?.zoomPortrait ? (isStandalone ? 1.06 : 1.16) : 1.0;
+    const rowScale = HERO_ROW_RENDER_SCALE[row] ?? 1.0;
+    const zoom = baseZoom * rowScale;
     let dh = Math.round(drawHeight * zoom);
     let dw = Math.round(dh * aspect);
 
@@ -489,7 +526,9 @@ class SpriteSheetManager {
 
     const anchorX = options?.centerCrop ? 0.5 : bodyAnchor;
     const dx = -Math.round(dw * anchorX);
-    const dy = -Math.round(dh / 2);
+    // Keep feet anchored to the same ground baseline when rowScale > 1
+    const baseDh = Math.round(drawHeight * baseZoom);
+    const dy = -Math.round(dh / 2) - Math.round((dh - baseDh) * 0.35);
 
     ctx.save();
     ctx.imageSmoothingEnabled = false;

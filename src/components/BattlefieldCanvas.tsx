@@ -999,6 +999,514 @@ function drawMassiveUltimateVfx(
     ctx.ellipse(toScreenX(96), toScreenY(126), 54 * scale, 24 * scale, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+  } else if (ult.vfxType === 'GodKamehamehaUltimate') {
+    // ==================== 8. GOKU (GOD) UR: UNCLIPPED WORLD-SPACE DIVINE AURA -> UPPERCUT LAUNCH -> FULL-ARENA GOD KAMEHAMEHA ====================
+    const lifeFrac = Math.min(1, ult.age / Math.max(0.05, ult.maxLife));
+    const frontTgt = targets[0] ?? { x: enemyCenterX, y: enemyCenterY };
+    const fullScreenRightX = Math.max(rightEdgeX + 40, canvasW + 40);
+
+    // Stage 1: Blazing crimson-gold divine aura + 8 ascending world-space flame tongues around Goku (unclipped!)
+    const auraR = (44 + Math.sin(ult.age * 38) * 8) * scale;
+    const auraGrad = ctx.createRadialGradient(ox, oy - 4 * scale, 3 * scale, ox, oy - 4 * scale, auraR);
+    auraGrad.addColorStop(0, `rgba(254, 240, 138, ${(0.84 * fadeAlpha).toFixed(3)})`);
+    auraGrad.addColorStop(0.38, `rgba(239, 68, 68, ${(0.72 * fadeAlpha).toFixed(3)})`);
+    auraGrad.addColorStop(0.76, `rgba(185, 28, 28, ${(0.36 * fadeAlpha).toFixed(3)})`);
+    auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(ox, oy - 4 * scale, auraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 8 ascending red-orange & gold divine flame pillars licking smoothly upward in world coordinates
+    for (let f = 0; f < 8; f++) {
+      const fx = ox + (f - 3.5) * 7.2 * scale;
+      const flameH = (32 + ((ult.age * 78 + f * 13) % 36)) * scale;
+      ctx.fillStyle =
+        f % 3 === 0
+          ? `rgba(254, 240, 138, ${(0.55 * fadeAlpha).toFixed(3)})`
+          : f % 2 === 0
+            ? `rgba(239, 68, 68, ${(0.68 * fadeAlpha).toFixed(3)})`
+            : `rgba(251, 146, 60, ${(0.62 * fadeAlpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(fx - 4.2 * scale, oy + 18 * scale);
+      ctx.quadraticCurveTo(
+        fx + Math.sin(ult.age * 26 + f) * 6 * scale,
+        oy - flameH * 0.42,
+        fx,
+        oy - flameH
+      );
+      ctx.quadraticCurveTo(
+        fx - Math.sin(ult.age * 26 + f) * 6 * scale,
+        oy - flameH * 0.42,
+        fx + 4.2 * scale,
+        oy + 18 * scale
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Stage 2: Lightning crimson-gold dash afterimage trail & explosive mid-air uppercut burst at frontline enemy
+    const dashFrac = Math.min(1, lifeFrac / 0.28);
+    if (lifeFrac <= 0.56) {
+      const streakFade = lifeFrac <= 0.28 ? 1 : Math.max(0, 1 - (lifeFrac - 0.28) / 0.28);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = `rgba(239, 68, 68, ${(0.75 * streakFade).toFixed(3)})`;
+      ctx.shadowColor = '#EF4444';
+      ctx.shadowBlur = 18 * scale;
+      ctx.lineWidth = Math.max(3, 8 * scale);
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      const midX = ox + (frontTgt.x - ox) * 0.54;
+      const midY = oy + (frontTgt.y - oy) * 0.44 - 14 * scale;
+      ctx.lineTo(midX, midY);
+      ctx.lineTo(ox + (frontTgt.x - ox) * dashFrac, oy + (frontTgt.y - oy) * dashFrac);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(0.95 * streakFade).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.5, 3.2 * scale);
+      ctx.stroke();
+
+      // Uppercut vertical launch flare launching enemy mid-air
+      const launchY = frontTgt.y - (20 + dashFrac * 30) * scale;
+      ctx.strokeStyle = `rgba(249, 115, 22, ${(0.92 * streakFade).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2.5, 6 * scale);
+      ctx.beginPath();
+      ctx.moveTo(frontTgt.x, frontTgt.y + 14 * scale);
+      ctx.lineTo(frontTgt.x + 5 * scale, launchY);
+      ctx.stroke();
+
+      // Horizontal shock ring & anime impact star flare at launch apex
+      ctx.strokeStyle = `rgba(250, 204, 21, ${(0.84 * streakFade).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.5, 2.4 * scale);
+      ctx.beginPath();
+      ctx.ellipse(frontTgt.x + 4 * scale, launchY, (14 + dashFrac * 18) * scale, (5 + dashFrac * 6) * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const flareR = (16 + dashFrac * 16) * scale;
+      ctx.strokeStyle = `rgba(254, 249, 195, ${(0.96 * streakFade).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.8, 3 * scale);
+      ctx.beginPath();
+      ctx.moveTo(frontTgt.x - flareR, launchY);
+      ctx.lineTo(frontTgt.x + flareR, launchY);
+      ctx.moveTo(frontTgt.x, launchY - flareR);
+      ctx.lineTo(frontTgt.x, launchY + flareR);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Stage 3: Colossal Unclipped World-Space Golden-Crimson God Kamehameha blasted diagonally downward across the ENTIRE canvas
+    const beamProgress = Math.max(0, Math.min(1, (lifeFrac - 0.14) / 0.32));
+    if (beamProgress > 0) {
+      const castX = ox + 12 * scale;
+      const castY = oy - 24 * scale;
+      const dxFull = fullScreenRightX - castX;
+      const dyFull = enemyCenterY + 28 * scale - castY;
+      const curEndX = castX + dxFull * beamProgress;
+      const curEndY = castY + dyFull * beamProgress;
+      const beamW = (38 + Math.sin(ult.age * 54) * 5) * scale * (isFollowThrough ? fadeAlpha : 1);
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      // Fiery crimson outer envelope spanning full canvas unclipped
+      ctx.strokeStyle = `rgba(220, 38, 38, ${(0.88 * fadeAlpha).toFixed(3)})`;
+      ctx.shadowColor = '#EF4444';
+      ctx.shadowBlur = 28 * scale;
+      ctx.lineWidth = Math.max(7, beamW);
+      ctx.beginPath();
+      ctx.moveTo(castX, castY);
+      ctx.lineTo(curEndX, curEndY);
+      ctx.stroke();
+
+      // Blazing amber-orange mid beam
+      ctx.strokeStyle = `rgba(249, 115, 22, ${(0.96 * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(4.5, beamW * 0.62);
+      ctx.beginPath();
+      ctx.moveTo(castX, castY);
+      ctx.lineTo(curEndX, curEndY);
+      ctx.stroke();
+
+      // Incandescent white-gold core
+      ctx.strokeStyle = `rgba(254, 249, 195, ${(0.99 * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2.2, beamW * 0.28);
+      ctx.beginPath();
+      ctx.moveTo(castX, castY);
+      ctx.lineTo(curEndX, curEndY);
+      ctx.stroke();
+
+      // Traveling plasma rings rushing down the Kamehameha beam
+      const beamAngle = Math.atan2(dyFull, dxFull);
+      for (let k = 0; k < 4; k++) {
+        const ringT = ((ult.age * 3.2 + k * 0.25) % 1) * beamProgress;
+        const rx = castX + dxFull * ringT;
+        const ry = castY + dyFull * ringT;
+        ctx.save();
+        ctx.translate(rx, ry);
+        ctx.rotate(beamAngle);
+        ctx.strokeStyle =
+          k % 2 === 0
+            ? `rgba(254, 240, 138, ${(0.78 * fadeAlpha).toFixed(3)})`
+            : `rgba(248, 113, 113, ${(0.75 * fadeAlpha).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.5, 2.5 * scale);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, beamW * 0.22, beamW * 0.64, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Swirling golden-crimson charge orb in Goku's palms
+      const orbR = (22 + Math.sin(ult.age * 46) * 3) * scale * fadeAlpha;
+      const orbGrad = ctx.createRadialGradient(castX, castY, 2, castX, castY, orbR);
+      orbGrad.addColorStop(0, '#FFFFFF');
+      orbGrad.addColorStop(0.35, '#FACC15');
+      orbGrad.addColorStop(0.75, '#EF4444');
+      orbGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = orbGrad;
+      ctx.beginPath();
+      ctx.arc(castX, castY, orbR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expanding crimson-gold ground shockwave rings & scorched ground embers across enemy side
+      for (let rIdx = 0; rIdx < 3; rIdx++) {
+        const waveT = (ult.age * 2.6 + rIdx * 0.33) % 1;
+        const rx = (30 + waveT * 108) * scale;
+        ctx.strokeStyle =
+          rIdx % 2 === 0
+            ? `rgba(250, 204, 21, ${(0.84 * (1 - waveT) * fadeAlpha).toFixed(3)})`
+            : `rgba(239, 68, 68, ${(0.9 * (1 - waveT) * fadeAlpha).toFixed(3)})`;
+        ctx.lineWidth = Math.max(2, (4.5 - waveT * 2.4) * scale);
+        ctx.beginPath();
+        ctx.ellipse(enemyCenterX, enemyCenterY + 18 * scale, rx, rx * 0.34, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Scorched embers & impact flashes on every enemy target
+      for (let i = 0; i < targets.length; i++) {
+        const tgt = targets[i];
+        for (let e = 0; e < 6; e++) {
+          const ang = (e * Math.PI * 2) / 6 + ult.age * 7.5 + i;
+          const dist = (9 + ((ult.age * 46 + e * 9) % 28)) * scale;
+          const ex = tgt.x + Math.cos(ang) * dist;
+          const ey = tgt.y + 8 * scale - Math.abs(Math.sin(ang)) * dist * 0.85;
+          ctx.fillStyle = e % 2 === 0 ? '#FEF08A' : '#EF4444';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 2.5 * scale * fadeAlpha, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+  } else if (ult.vfxType === 'SolarEclipseCataclysm') {
+    // ==================== 9. AURELIA (SSR): SOLAR ECLIPSE CATACLYSM METEOR & GOLDEN SHOCKWAVE ====================
+    const lifeFrac = Math.min(1, ult.age / Math.max(0.05, ult.maxLife));
+    const impactFrac = Math.min(1, lifeFrac / 0.42);
+    const meteorX = enemyCenterX - (1 - impactFrac) * 62 * scale;
+    const meteorY = enemyCenterY - (1 - impactFrac) * 118 * scale - 6 * scale;
+    const orbR = (28 + Math.sin(ult.age * 36) * 3) * scale * (isFollowThrough ? fadeAlpha : 1);
+
+    ctx.save();
+    // Blazing solar corona halo around the descending black eclipsed sun meteor
+    const coronaGrad = ctx.createRadialGradient(meteorX, meteorY, orbR * 0.45, meteorX, meteorY, orbR * 2.15);
+    coronaGrad.addColorStop(0, `rgba(254, 240, 138, ${(0.95 * fadeAlpha).toFixed(3)})`);
+    coronaGrad.addColorStop(0.35, `rgba(249, 115, 22, ${(0.82 * fadeAlpha).toFixed(3)})`);
+    coronaGrad.addColorStop(0.7, `rgba(220, 38, 38, ${(0.46 * fadeAlpha).toFixed(3)})`);
+    coronaGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = coronaGrad;
+    ctx.beginPath();
+    ctx.arc(meteorX, meteorY, orbR * 2.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Obsidian eclipsed sun core with incandescent golden ring
+    ctx.fillStyle = `rgba(15, 6, 12, ${(0.94 * fadeAlpha).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(253, 224, 71, ${(0.98 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#F97316';
+    ctx.shadowBlur = 22 * scale;
+    ctx.lineWidth = Math.max(2.5, 4.2 * scale);
+    ctx.beginPath();
+    ctx.arc(meteorX, meteorY, orbR * 0.68, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Expanding molten-gold & crimson solar shockwave rings across entire enemy formation
+    for (let rIdx = 0; rIdx < 3; rIdx++) {
+      const waveT = (ult.age * 2.4 + rIdx * 0.33) % 1;
+      const rx = (24 + waveT * 104) * scale;
+      ctx.strokeStyle =
+        rIdx % 2 === 0
+          ? `rgba(250, 204, 21, ${(0.88 * (1 - waveT) * fadeAlpha).toFixed(3)})`
+          : `rgba(239, 68, 68, ${(0.86 * (1 - waveT) * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2, (4.2 - waveT * 2.4) * scale);
+      ctx.beginPath();
+      ctx.ellipse(enemyCenterX, enemyCenterY + 14 * scale, rx, rx * 0.35, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Drifting blazing embers across all targets
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      for (let e = 0; e < 5; e++) {
+        const ang = (e * Math.PI * 2) / 5 + ult.age * 6.5 + i;
+        const dist = (10 + ((ult.age * 44 + e * 9) % 26)) * scale;
+        ctx.fillStyle = e % 2 === 0 ? '#FEF08A' : '#F97316';
+        ctx.beginPath();
+        ctx.arc(
+          tgt.x + Math.cos(ang) * dist,
+          tgt.y + 6 * scale - Math.abs(Math.sin(ang)) * dist,
+          2.3 * scale * fadeAlpha,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  } else if (ult.vfxType === 'CelestialScalesOfJudgment') {
+    // ==================== 10. ASTRAEA (UR): CELESTIAL SCALES OF JUDGMENT (4-WINGED LIGHT SIGIL & GOLDEN BALANCE SCALE) ====================
+    const cx = toScreenX(180);
+    const cy = toScreenY(62);
+    const pulse = 1 + Math.sin(ult.age * 16) * 0.05;
+    const scaleTilt = Math.sin(ult.age * 7.5) * 0.14 * (1 - Math.min(1, ult.age / Math.max(0.2, ult.maxLife)));
+
+    ctx.save();
+
+    // 1. Radiant Heavenly White-Gold Halo Dome over the battlefield
+    const domeR = 138 * scale * pulse;
+    const haloGrad = ctx.createRadialGradient(cx, cy, domeR * 0.08, cx, cy, domeR);
+    haloGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.9 * fadeAlpha).toFixed(3)})`);
+    haloGrad.addColorStop(0.28, `rgba(254, 240, 138, ${(0.62 * fadeAlpha).toFixed(3)})`);
+    haloGrad.addColorStop(0.62, `rgba(250, 204, 21, ${(0.28 * fadeAlpha).toFixed(3)})`);
+    haloGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, domeR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Rotating Celestial Rune Circle behind the 4 Wings
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ult.age * 0.9);
+    ctx.strokeStyle = `rgba(254, 249, 195, ${(0.78 * fadeAlpha).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.5, 2.2 * scale);
+    ctx.shadowColor = '#FACC15';
+    ctx.shadowBlur = 14 * scale;
+    ctx.beginPath();
+    ctx.arc(0, 0, 56 * scale * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 44 * scale * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let r = 0; r < 8; r++) {
+      const ang = (r * Math.PI) / 4;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(ang) * 44 * scale, Math.sin(ang) * 44 * scale);
+      ctx.lineTo(Math.cos(ang) * 56 * scale, Math.sin(ang) * 56 * scale);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 3. Four Luminous White-Gold Celestial Angel Wings spread majestically
+    const drawWingPair = (yOff: number, spanX: number, liftY: number, wingAlpha: number) => {
+      for (const dir of [-1, 1]) {
+        ctx.save();
+        ctx.translate(cx + dir * 10 * scale, cy + yOff * scale);
+        ctx.scale(dir, 1);
+        const wingGrad = ctx.createLinearGradient(0, 0, spanX * scale, liftY * scale);
+        wingGrad.addColorStop(0, `rgba(255, 255, 255, ${(0.95 * wingAlpha * fadeAlpha).toFixed(3)})`);
+        wingGrad.addColorStop(0.55, `rgba(254, 240, 138, ${(0.82 * wingAlpha * fadeAlpha).toFixed(3)})`);
+        wingGrad.addColorStop(1, `rgba(250, 204, 21, ${(0.22 * wingAlpha * fadeAlpha).toFixed(3)})`);
+        ctx.fillStyle = wingGrad;
+        ctx.strokeStyle = `rgba(255, 251, 235, ${(0.9 * fadeAlpha).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, 1.6 * scale);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(spanX * 0.45 * scale, liftY * 1.15 * scale, spanX * scale, liftY * scale);
+        ctx.quadraticCurveTo(spanX * 0.72 * scale, (liftY + 26) * scale, spanX * 0.35 * scale, (liftY + 34) * scale);
+        ctx.quadraticCurveTo(spanX * 0.16 * scale, 14 * scale, 0, 8 * scale);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    };
+    drawWingPair(-8, 86 * pulse, -38, 0.98); // Upper radiant wings
+    drawWingPair(6, 70 * pulse, 18, 0.85);   // Lower radiant wings
+
+    // 4. Ornate Giant Golden Celestial Balance Scale (ตราชั่งแห่งเทพเจ้า)
+    ctx.save();
+    ctx.translate(cx, cy - 2 * scale);
+    ctx.strokeStyle = `rgba(254, 240, 138, ${(0.98 * fadeAlpha).toFixed(3)})`;
+    ctx.fillStyle = `rgba(250, 204, 21, ${(0.95 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#FDE047';
+    ctx.shadowBlur = 18 * scale;
+    ctx.lineWidth = Math.max(2.2, 3.4 * scale);
+
+    // Central pillar & celestial star finial
+    ctx.beginPath();
+    ctx.moveTo(0, -34 * scale);
+    ctx.lineTo(0, 32 * scale);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, -36 * scale, 5.5 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    // Base pedestal
+    ctx.beginPath();
+    ctx.moveTo(-16 * scale, 32 * scale);
+    ctx.lineTo(16 * scale, 32 * scale);
+    ctx.stroke();
+
+    // Tilting balance crossbar + left & right golden weighing pans
+    ctx.save();
+    ctx.translate(0, -22 * scale);
+    ctx.rotate(scaleTilt);
+    const armHalf = 42 * scale;
+    ctx.beginPath();
+    ctx.moveTo(-armHalf, 0);
+    ctx.lineTo(armHalf, 0);
+    ctx.stroke();
+
+    for (const side of [-1, 1]) {
+      const px = side * armHalf;
+      const panY = 26 * scale;
+      ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px - 11 * scale, panY);
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px + 11 * scale, panY);
+      ctx.stroke();
+      // Glowing balance pan dish
+      ctx.fillStyle = `rgba(255, 251, 235, ${(0.94 * fadeAlpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(px, panY, 12 * scale, 0, Math.PI);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+    ctx.restore();
+
+    // 5. Pillars of White-Gold Judgment Light striking every enemy target
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const beamW = (18 + Math.sin(ult.age * 28 + i) * 3) * scale * fadeAlpha;
+      const beamGrad = ctx.createLinearGradient(tgt.x - beamW, 0, tgt.x + beamW, 0);
+      beamGrad.addColorStop(0, 'rgba(250, 204, 21, 0)');
+      beamGrad.addColorStop(0.3, `rgba(254, 240, 138, ${(0.75 * fadeAlpha).toFixed(3)})`);
+      beamGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.96 * fadeAlpha).toFixed(3)})`);
+      beamGrad.addColorStop(0.7, `rgba(254, 240, 138, ${(0.75 * fadeAlpha).toFixed(3)})`);
+      beamGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(tgt.x - beamW, 0, beamW * 2, tgt.y + 18 * scale);
+
+      // Golden ground judgment ring under enemy
+      ctx.strokeStyle = `rgba(254, 240, 138, ${(0.9 * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.8, 2.6 * scale);
+      ctx.beginPath();
+      ctx.ellipse(tgt.x, tgt.y + 12 * scale, 22 * scale, 7.5 * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 6. Floating Radiant Feathers & Golden Star Sparkles across entire arena
+    for (let f = 0; f < 14; f++) {
+      const fx = toScreenX(((f * 27 + ult.age * 16) % 330) + 15);
+      const fy = toScreenY(((f * 17 + ult.age * 22) % 142) + 14);
+      const fSize = (2.4 + (f % 3) * 1.1) * scale * fadeAlpha;
+      ctx.fillStyle = f % 2 === 0 ? '#FFFFFF' : '#FEF08A';
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, fSize * 1.8, fSize * 0.65, ult.age * 2 + f, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  } else if (ult.vfxType === 'AutonomousKamehameha') {
+    // ==================== 11. GOKU (UI) SECRET: AUTONOMOUS KAMEHAMEHA + SILVER SHOCKWAVE DASHES ====================
+    const beamEndX = ox + (rightEdgeX - ox) * extendT;
+    const pulse = 1 + Math.sin(ult.age * 62) * 0.14;
+    const outerH = 54 * scale * pulse * (isFollowThrough ? fadeAlpha : 1);
+    const midH = outerH * 0.62;
+    const coreH = outerH * 0.30;
+
+    ctx.save();
+
+    // 1. Blinding Ultra Instinct Silver-White Shockwave Dash Trails striking every enemy across screen
+    ctx.strokeStyle = `rgba(241, 245, 249, ${(0.92 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#38BDF8';
+    ctx.shadowBlur = 14 * scale;
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      const phase = (ult.age * 7 + i * 0.35) % 1;
+      const slashLen = (32 + phase * 24) * scale;
+      ctx.lineWidth = Math.max(2, (3.6 - phase * 1.8) * scale);
+      ctx.beginPath();
+      ctx.moveTo(tgt.x - slashLen, tgt.y - slashLen * 0.45);
+      ctx.lineTo(tgt.x + slashLen, tgt.y + slashLen * 0.45);
+      ctx.moveTo(tgt.x - slashLen * 0.85, tgt.y + slashLen * 0.42);
+      ctx.lineTo(tgt.x + slashLen * 0.85, tgt.y - slashLen * 0.42);
+      ctx.stroke();
+
+      // Silver-cyan concentric shockwave ring on each struck enemy
+      const shockR = (14 + phase * 30) * scale;
+      ctx.strokeStyle = `rgba(186, 230, 253, ${(0.82 * (1 - phase) * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.6, 2.8 * scale * (1 - phase));
+      ctx.beginPath();
+      ctx.arc(tgt.x, tgt.y, shockR, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 2. Colossal Cosmic Violet-Cyan-Silver Outer Autonomous Kamehameha Beam
+    const outerGrad = ctx.createLinearGradient(0, oy - outerH, 0, oy + outerH);
+    outerGrad.addColorStop(0, 'rgba(99, 102, 241, 0)');
+    outerGrad.addColorStop(0.18, `rgba(129, 140, 248, ${(0.72 * fadeAlpha).toFixed(3)})`);
+    outerGrad.addColorStop(0.38, `rgba(56, 189, 248, ${(0.92 * fadeAlpha).toFixed(3)})`);
+    outerGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.98 * fadeAlpha).toFixed(3)})`);
+    outerGrad.addColorStop(0.62, `rgba(56, 189, 248, ${(0.92 * fadeAlpha).toFixed(3)})`);
+    outerGrad.addColorStop(0.82, `rgba(129, 140, 248, ${(0.72 * fadeAlpha).toFixed(3)})`);
+    outerGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
+    ctx.fillStyle = outerGrad;
+    ctx.fillRect(ox, oy - outerH, Math.max(0, beamEndX - ox), outerH * 2);
+
+    // 3. Incandescent Ice-Cyan Mid Core & Pure Silver-White Heart
+    ctx.fillStyle = `rgba(186, 230, 253, ${(0.95 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#7DD3FC';
+    ctx.shadowBlur = 24 * scale;
+    ctx.fillRect(ox, oy - midH * 0.5, Math.max(0, beamEndX - ox), midH);
+
+    ctx.fillStyle = `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`;
+    ctx.fillRect(ox, oy - coreH * 0.5, Math.max(0, beamEndX - ox), coreH);
+
+    // 4. Blazing Ultra Instinct Origin Sphere & Energy Rings along beam
+    const chargeR = (28 + Math.sin(ult.age * 48) * 4) * scale * fadeAlpha;
+    const sphereGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, chargeR * 1.45);
+    sphereGrad.addColorStop(0, `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`);
+    sphereGrad.addColorStop(0.45, `rgba(186, 230, 253, ${(0.9 * fadeAlpha).toFixed(3)})`);
+    sphereGrad.addColorStop(0.8, `rgba(129, 140, 248, ${(0.45 * fadeAlpha).toFixed(3)})`);
+    sphereGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
+    ctx.fillStyle = sphereGrad;
+    ctx.beginPath();
+    ctx.arc(ox, oy, chargeR * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sweeping silver-white plasma rings traveling down the beam
+    for (let r = 0; r < 4; r++) {
+      const rt = (ult.age * 3.8 + r * 0.25) % 1;
+      const rx = ox + Math.max(0, beamEndX - ox) * rt;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.88 * (1 - rt * 0.6) * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(2, 3.2 * scale);
+      ctx.beginPath();
+      ctx.ellipse(rx, oy, 9 * scale, outerH * 0.85, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 5. Shimmering Silver-White & Cosmic Violet UI Heat Aura Motes
+    for (let m = 0; m < 18; m++) {
+      const mx = toScreenX(((m * 23 + ult.age * 42) % 340) + 10);
+      const my = toScreenY(((m * 19 - ult.age * 28 + 360) % 150) + 12);
+      const mr = (1.8 + (m % 3) * 0.9) * scale * fadeAlpha;
+      ctx.fillStyle = m % 3 === 0 ? '#FFFFFF' : m % 3 === 1 ? '#BAE6FD' : '#C4B5FD';
+      ctx.beginPath();
+      ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   } else {
     // ==================== 5. SASUKE: MASSIVE CHIDORI SPEAR / KIRIN AZURE LIGHTNING BEAM ====================
     const beamEndX = ox + (rightEdgeX - ox) * extendT;
@@ -1678,6 +2186,51 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
             } else if (unit.isUltimateStrike && unit.state !== 'IDLE') {
               dCtx.shadowColor = elemColor;
               dCtx.shadowBlur = 14;
+            }
+
+            // Persistent unclipped world-space Divine Crimson-Gold Aura for Goku (God)
+            if (!isDead && !unit.isEnemy && unit.heroId === 'GokuGod') {
+              const t = unit.idlePhase;
+              const auraR = (22 + Math.sin(t * 7.5) * 3.5) * scale * ultScale;
+              dCtx.save();
+              const godGlow = dCtx.createRadialGradient(
+                sx,
+                sy - 2 * scale,
+                2 * scale,
+                sx,
+                sy - 2 * scale,
+                auraR
+              );
+              godGlow.addColorStop(0, 'rgba(254, 240, 138, 0.28)');
+              godGlow.addColorStop(0.45, 'rgba(239, 68, 68, 0.26)');
+              godGlow.addColorStop(0.85, 'rgba(185, 28, 28, 0.08)');
+              godGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+              dCtx.fillStyle = godGlow;
+              dCtx.beginPath();
+              dCtx.arc(sx, sy - 2 * scale, auraR, 0, Math.PI * 2);
+              dCtx.fill();
+
+              // Subtle divine crimson-gold ground ring at feet
+              dCtx.strokeStyle = `rgba(248, 113, 113, ${(0.42 + Math.sin(t * 6) * 0.14).toFixed(3)})`;
+              dCtx.lineWidth = Math.max(1.2, 1.5 * scale);
+              dCtx.beginPath();
+              dCtx.ellipse(sx, footY, (18 + Math.sin(t * 5) * 2) * scale, 4.5 * scale, 0, 0, Math.PI * 2);
+              dCtx.stroke();
+
+              // 6 rising world-space fiery crimson-gold ki embers around Goku (never clipped by sprite bounds!)
+              for (let p = 0; p < 6; p++) {
+                const cycle = (t * 0.95 + p * 0.167) % 1;
+                const px = sx + Math.sin(t * 4.2 + p * 1.9) * 14 * scale;
+                const py = footY - cycle * 34 * scale;
+                const alpha = Math.sin(cycle * Math.PI) * 0.85;
+                dCtx.fillStyle =
+                  p % 2 === 0
+                    ? `rgba(254, 240, 138, ${alpha.toFixed(3)})`
+                    : `rgba(239, 68, 68, ${alpha.toFixed(3)})`;
+                const pSize = Math.max(1.5, (2.2 - cycle * 0.8) * scale);
+                dCtx.fillRect(Math.round(px), Math.round(py), pSize, pSize);
+              }
+              dCtx.restore();
             }
 
             // Anchor idle breathing scaleY cleanly at feet so unit stays grounded

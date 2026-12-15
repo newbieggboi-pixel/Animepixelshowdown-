@@ -1,17 +1,24 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ELEMENTAL_RAID_BOSSES,
   ELEMENT_INFO,
+  EVO_DUNGEON_STONE_REWARD,
+  EVO_KEY_GEM_COST,
+  EVO_KEY_MAX,
   GAME_MODES,
+  ITEM_ICON_URLS,
   STORY_CHAPTERS,
   STORY_STAGES_PER_CHAPTER,
   UI_ICON_URLS,
+  formatCountdownHHMMSS,
+  getNextEvoKeyCountdownMs,
   getRaidBossScaledStats,
   getRaidBossWaveLoot,
   getStoryChapter,
   getStoryFirstClearGems,
   getStoryStageId,
   isStoryStageUnlocked,
+  syncEvoKeyRegen,
   type ElementType,
   type GameMode,
   type PlayerProfile,
@@ -32,10 +39,12 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  Clock,
   Crown,
   Flame,
   Infinity as InfinityIcon,
   Lock,
+  Plus,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -55,6 +64,8 @@ interface ModeSelectionModalProps {
   onRestartInfiniteWave1: () => void;
   onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
+  onStartLightEvoDungeon: () => boolean;
+  onBuyEvoKey: () => boolean;
   onResetSave: () => void;
   onClose: () => void;
 }
@@ -75,6 +86,8 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   onRestartInfiniteWave1,
   onStartStoryStage,
   onStartElementalRaid,
+  onStartLightEvoDungeon,
+  onBuyEvoKey,
   onResetSave,
   onClose,
 }) => {
@@ -91,6 +104,19 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   const [selectedRaidWave, setSelectedRaidWave] = useState<number>(
     currentMode === 'ElementalRaid' ? Math.max(1, currentRaidWave) : 1
   );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [showKeyBuyPrompt, setShowKeyBuyPrompt] = useState(false);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const syncedProfile = syncEvoKeyRegen(profile, nowMs);
+  const currentEvoKeys = syncedProfile.evoKeys;
+  const evoKeyCountdownMs = getNextEvoKeyCountdownMs(syncedProfile, nowMs);
+  const isKeysFull = currentEvoKeys >= EVO_KEY_MAX;
 
   const clearedSet = new Set(profile.clearedStoryStages ?? []);
   const totalClearedStages = clearedSet.size;
@@ -129,7 +155,20 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
     onClose();
   };
 
-  // ==================== VIEW 1: COMPACT MODE OVERVIEW (4 MODES) ====================
+  const handleEnterLightEvoDungeon = () => {
+    if (currentEvoKeys <= 0) {
+      soundFX.playUiClick();
+      setShowKeyBuyPrompt(true);
+      return;
+    }
+    soundFX.playConfirmChime();
+    const started = onStartLightEvoDungeon();
+    if (started) {
+      onClose();
+    }
+  };
+
+  // ==================== VIEW 1: COMPACT MODE OVERVIEW (4 CORE MODES + LIGHT EVO DUNGEON) ====================
   if (view === 'overview') {
     return (
       <div className="space-y-2.5">
@@ -384,6 +423,124 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
           </div>
         </div>
 
+        {/* Featured Mode 5: Light-Element Evolution Dungeon (ดันอีโวธาตุแสง) */}
+        <div
+          className={`relative overflow-hidden rounded-xl border-2 bg-gradient-to-r from-[#2D180E]/95 via-[#24132B]/95 to-[#10162E]/95 p-3 transition-all ${
+            currentMode === 'LightEvoDungeon'
+              ? 'border-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.45)]'
+              : 'border-amber-400/55 shadow-[0_0_18px_rgba(244,63,94,0.22)] hover:border-amber-300'
+          }`}
+        >
+          <StarFlare size={15} className="absolute top-2 right-2 z-10" delayMs={200} />
+
+          <div className="relative z-10 flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+            {/* Left: Icon + Title + Rewards + Rules */}
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border-2 border-amber-300/75 bg-gradient-to-b from-amber-500/25 via-rose-600/20 to-slate-950/90 shadow-[0_0_18px_rgba(251,191,36,0.35)]">
+                <PixelUiIcon src={UI_ICON_URLS.evoDungeon} alt="ดันอีโวธาตุแสง" size={44} />
+                <span className="pointer-events-none absolute -bottom-1 -right-1">
+                  <GlowingElementOrb element="Light" size={16} />
+                </span>
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-sm border border-amber-300/75 bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-black text-amber-200 uppercase">
+                    EVOLUTION DUNGEON · 3 WAVES
+                  </span>
+                  {currentMode === 'LightEvoDungeon' && (
+                    <span className="rounded-sm border border-emerald-400/80 bg-emerald-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                      กำลังเล่น
+                    </span>
+                  )}
+                  <span className="rounded-sm border border-emerald-400/45 bg-emerald-950/75 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-300">
+                    แพ้หรือออกไม่เสียกุญแจ!
+                  </span>
+                </div>
+
+                <h3 className="font-display text-sm font-black text-[#FFF2CC] sm:text-base">
+                  ดันอีโวธาตุแสง — ฟาร์มหินอีโวโกคู (God) UR
+                </h3>
+
+                <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-200">
+                  <span className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-slate-950/75 px-1.5 py-0.5 font-mono font-bold text-amber-200 tabular-nums">
+                    <PixelUiIcon src={ITEM_ICON_URLS.gokuEvoStone} alt="หินอีโวโกคู" size={15} />
+                    <span>ชนะรับ หินอีโวโกคู ×{EVO_DUNGEON_STONE_REWARD}</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-rose-200 tabular-nums">
+                    สะสมแล้ว {(profile.gokuEvoStones ?? 0).toLocaleString()} / 1,000
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Key Counter, Live Countdown, Buy Key (+150 Gems), Enter CTA */}
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center lg:shrink-0">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-slate-950/80 px-2.5 py-1.5">
+                <div className="flex items-center gap-1.5">
+                  <PixelUiIcon src={ITEM_ICON_URLS.evoKey} alt="กุญแจอีโว" size={22} />
+                  <div>
+                    <div className="font-mono text-xs font-black text-amber-200 tabular-nums">
+                      กุญแจอีโว {currentEvoKeys}/{EVO_KEY_MAX}
+                    </div>
+                    <div className="flex items-center gap-1 font-mono text-[9.5px] text-slate-300 tabular-nums">
+                      <Clock className="h-2.5 w-2.5 text-amber-300" />
+                      {isKeysFull ? (
+                        <span className="text-emerald-300">เต็มแล้ว (รี +1 ทุก 2 ชม.)</span>
+                      ) : (
+                        <span>รีในอีก {formatCountdownHHMMSS(evoKeyCountdownMs)}</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isKeysFull}
+                  onClick={() => {
+                    if (!isKeysFull) {
+                      onBuyEvoKey();
+                    }
+                  }}
+                  className={`ui-spring-btn flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 font-mono text-[10px] font-bold whitespace-nowrap tabular-nums ${
+                    isKeysFull
+                      ? 'cursor-not-allowed border-slate-700 bg-slate-900/80 text-slate-500'
+                      : 'border-sky-400/65 bg-sky-950/80 text-sky-200 hover:border-sky-300 hover:bg-sky-900/80'
+                  }`}
+                  title={
+                    isKeysFull
+                      ? `กุญแจเต็มแล้ว (${EVO_KEY_MAX}/${EVO_KEY_MAX})`
+                      : `ซื้อกุญแจอีโว +1 ดอก (${EVO_KEY_GEM_COST} เพชร)`
+                  }
+                >
+                  {isKeysFull ? (
+                    <span>กุญแจเต็มแล้ว ({EVO_KEY_MAX}/{EVO_KEY_MAX})</span>
+                  ) : (
+                    <>
+                      <Plus className="h-3 w-3 text-sky-300" />
+                      <span>ซื้อกุญแจ</span>
+                      <CurrencyKitIcon kind="gem" size={11} />
+                      <span>{EVO_KEY_GEM_COST}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <ChamferButton
+                variant="confirm"
+                shimmer
+                className="w-full sm:w-auto"
+                innerClassName="w-full sm:w-auto px-3.5 py-2 text-xs whitespace-nowrap"
+                onClick={handleEnterLightEvoDungeon}
+              >
+                <PixelUiIcon src={ITEM_ICON_URLS.evoKey} alt="เข้าดันอีโว" size={16} />
+                <span>เข้าดันอีโวธาตุแสง</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </ChamferButton>
+            </div>
+          </div>
+        </div>
+
         {/* Slim Secondary Bar: Resource Dungeon & Save Reset */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0D1120]/90 px-2.5 py-1.5 text-[11px]">
           <button
@@ -408,6 +565,64 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
             <span>รีเซ็ตเซฟเริ่มใหม่</span>
           </button>
         </div>
+
+        {/* Insufficient Keys Prompt Modal */}
+        {showKeyBuyPrompt && (
+          <div
+            className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="w-full max-w-sm rounded-2xl border-2 border-amber-400/75 bg-gradient-to-b from-[#201836] to-[#0B0F1E] p-4 text-center shadow-[0_0_36px_rgba(251,191,36,0.35)]">
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-300/70 bg-amber-950/70">
+                <PixelUiIcon src={ITEM_ICON_URLS.evoKey} alt="กุญแจอีโว" size={42} />
+              </div>
+              <h4 className="mt-2.5 font-display text-sm font-black text-[#FFF2CC]">
+                กุญแจอีโวไม่พอ (0/{EVO_KEY_MAX})
+              </h4>
+              <p className="mt-1 text-xs leading-relaxed text-slate-200">
+                กุญแจอีโวไม่พอ ต้องการซื้อ <strong className="text-amber-300">+1 ดอก</strong> ในราคา{' '}
+                <strong className="text-sky-300">{EVO_KEY_GEM_COST} เพชร</strong> หรือไม่?
+              </p>
+              <div className="mt-1 font-mono text-[10px] text-slate-400 tabular-nums">
+                รีเจนอัตโนมัติในอีก {formatCountdownHHMMSS(evoKeyCountdownMs)} · เพชรของคุณ:{' '}
+                <span className="text-sky-200">{profile.gems.toLocaleString()}</span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <ChamferButton
+                  variant="cancel"
+                  className="w-full"
+                  innerClassName="w-full py-1.5 text-xs"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    setShowKeyBuyPrompt(false);
+                  }}
+                >
+                  <span>ยกเลิก</span>
+                </ChamferButton>
+                <ChamferButton
+                  variant="confirm"
+                  shimmer
+                  disabled={profile.gems < EVO_KEY_GEM_COST}
+                  className="w-full"
+                  innerClassName="w-full py-1.5 text-xs"
+                  onClick={() => {
+                    const bought = onBuyEvoKey();
+                    setShowKeyBuyPrompt(false);
+                    if (bought) {
+                      const started = onStartLightEvoDungeon();
+                      if (started) onClose();
+                    }
+                  }}
+                >
+                  <CurrencyKitIcon kind="gem" size={13} />
+                  <span>ซื้อ ({EVO_KEY_GEM_COST}) &amp; เข้าดัน</span>
+                </ChamferButton>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

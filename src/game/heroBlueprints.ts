@@ -850,6 +850,33 @@ const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void
   LelouchViBritannia: buildLelouchViBritannia,
   // Original UR Hero
   LinYuexin: buildLinYuexin,
+  // Evolution Exclusive UR Hero
+  GokuGod: buildGoldenWarrior,
+  // 10 New Fantasy R Heroes (fallback blueprints while standalone PNGs preload)
+  ArthurSquire: buildAlchemistArm,
+  LeoRanger: buildFrostArcher,
+  MiaMage: buildWaterSwordsman,
+  LilyPriestess: buildSunCaptain,
+  KaiShadow: buildShadowMonarch,
+  RenRonin: buildStrawhatPirate,
+  BronSentinel: buildOnePunchHero,
+  TimGunner: buildAlchemistArm,
+  ZenShaman: buildShadowMonarch,
+  NoahBard: buildOrangeFoxNinja,
+  // 7 New Fantasy SR Heroes (fallback blueprints while standalone PNGs preload)
+  IgnisGeneral: buildOnePunchHero,
+  VesperMoon: buildCrescentReaper,
+  SerenaTide: buildWaterSwordsman,
+  FalconSky: buildFrostArcher,
+  WolfBerserker: buildCurseKing,
+  ElenaSaintess: buildSunCaptain,
+  GaleGlacier: buildThreeSwordMaster,
+  // 1 New Fantasy SSR Hero: Solar Eclipse Fire Empress Aurelia
+  AureliaEmpress: buildGoldenWarrior,
+  // Original UR Hero: 4-Winged Greco-Roman Light Goddess Astraea
+  AstraeaGoddess: buildSunCaptain,
+  // 2nd-Stage Evolution Exclusive SECRET Hero: GOKU (UI)
+  GokuUI: buildGoldenWarrior,
 };
 
 export function getCompiledHeroSprite(

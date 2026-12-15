@@ -1,12 +1,16 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Dices,
   Filter,
+  Flame,
   Info,
   LockOpen,
+  Plus,
   Shield,
   Sparkles,
   Star,
@@ -18,6 +22,10 @@ import {
 } from 'lucide-react';
 import {
   ELEMENT_INFO,
+  EVOLUTION_RECIPES,
+  EVO_DUNGEON_STONE_REWARD,
+  EVO_KEY_GEM_COST,
+  EVO_KEY_MAX,
   GEAR_LIMIT_BREAK_LEVEL,
   GEAR_RARITY_INFO,
   GEAR_SETS,
@@ -39,6 +47,7 @@ import {
   UI_ICON_URLS,
   calculateHeroStats,
   countGearDuplicates,
+  formatCountdownHHMMSS,
   getBreakthroughRequirement,
   getGearEnhanceCostGems,
   getGearEnhanceSuccessRate,
@@ -49,7 +58,9 @@ import {
   getHeroEquippedGearTriad,
   getHeroGearSetStatus,
   getHeroLevelUpGoldCost,
+  getNextEvoKeyCountdownMs,
   getStarUpgradeRequirement,
+  syncEvoKeyRegen,
   type ElementType,
   type GearInstance,
   type GearSlotType,
@@ -111,6 +122,14 @@ interface UnitDetailsModalProps {
   onUnequipGear: (gearUid: string) => void;
   onTriggerEnhanceGear: (gearUid: string) => void;
   onLimitBreakGear: (gearUid: string) => void;
+  onEvolveHero: (recipeId: string) => {
+    ok: boolean;
+    heroId?: string;
+    isDuplicate?: boolean;
+    message?: string;
+  };
+  onBuyEvoKey: () => boolean;
+  onOpenEvoDungeon: () => void;
   shakingGearUid: string | null;
   enhanceFeedback: { uid: string; ok: boolean; msg: string } | null;
 }
@@ -131,6 +150,9 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   onUnequipGear,
   onTriggerEnhanceGear,
   onLimitBreakGear,
+  onEvolveHero,
+  onBuyEvoKey,
+  onOpenEvoDungeon,
   shakingGearUid,
   enhanceFeedback,
 }) => {
@@ -141,6 +163,41 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   const [pickerSlotType, setPickerSlotType] = useState<GearSlotType | null>(null);
   const [upgradeModalGearUid, setUpgradeModalGearUid] = useState<string | null>(null);
   const [showTraitRates, setShowTraitRates] = useState(false);
+  const [showEvoModal, setShowEvoModal] = useState(false);
+  const [evoFlashActive, setEvoFlashActive] = useState(false);
+  const [evoCelebration, setEvoCelebration] = useState<{
+    heroId: string;
+    isDuplicate: boolean;
+  } | null>(null);
+  const [evoNowMs, setEvoNowMs] = useState<number>(() => Date.now());
+  const [activeEvoRecipeId, setActiveEvoRecipeId] = useState<'goku_god' | 'goku_ui'>('goku_god');
+
+  useEffect(() => {
+    if (!showEvoModal) return;
+    setEvoNowMs(Date.now());
+    const id = window.setInterval(() => setEvoNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [showEvoModal]);
+
+  const gokuEvoRecipe = EVOLUTION_RECIPES.goku_god;
+  const gokuUiRecipe = EVOLUTION_RECIPES.goku_ui;
+  const hasBaseGoku = Boolean(profile.ownedHeroes[gokuEvoRecipe.baseHeroId]);
+  const hasGokuGod = Boolean(profile.ownedHeroes[gokuUiRecipe.baseHeroId]);
+  const gokuEvoStones = profile.gokuEvoStones ?? 0;
+  const awakeStones = profile.awakeStones ?? 0;
+  const totalEnemiesKilled = profile.totalEnemiesKilled ?? 0;
+  const canEvolveGokuGod =
+    hasBaseGoku &&
+    gokuEvoStones >= gokuEvoRecipe.stonesCost &&
+    profile.gems >= gokuEvoRecipe.gemsCost;
+  const canEvolveGokuUi =
+    hasGokuGod &&
+    awakeStones >= (gokuUiRecipe.awakeStonesCost ?? 1) &&
+    profile.gems >= gokuUiRecipe.gemsCost &&
+    totalEnemiesKilled >= (gokuUiRecipe.killsRequired ?? 500);
+  const syncedEvoProfile = syncEvoKeyRegen(profile, evoNowMs);
+  const evoKeyCountdownMs = getNextEvoKeyCountdownMs(syncedEvoProfile, evoNowMs);
+  const isEvoKeysFull = syncedEvoProfile.evoKeys >= EVO_KEY_MAX;
 
   const carouselRef = useRef<HTMLDivElement | null>(null);
 
@@ -429,6 +486,27 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
           <span className="hidden items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-200 tabular-nums md:inline-flex">
             ทีม CP {totalSquadCP.toLocaleString()}
           </span>
+
+          {/* Hero Evolution Tab Button */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setShowEvoModal(true);
+            }}
+            className={`ui-spring-btn relative flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-display text-[11px] font-extrabold whitespace-nowrap shrink-0 transition-all ${
+              canEvolveGokuGod
+                ? 'border-amber-300 bg-gradient-to-r from-rose-600/80 via-amber-500/80 to-rose-600/80 text-white shadow-[0_0_16px_rgba(251,191,36,0.65)]'
+                : 'border-rose-400/60 bg-gradient-to-r from-rose-950/85 to-amber-950/75 text-amber-200 hover:border-amber-300'
+            }`}
+            title="วิวัฒนาการฮีโร่: โกคู (SSR) → โกคู (God) UR"
+          >
+            <PixelUiIcon src={UI_ICON_URLS.evoStoneGoku} alt="อีโวลูชั่น" size={16} />
+            <span>อีโวลูชั่น</span>
+            {canEvolveGokuGod && (
+              <span className="inline-flex h-2 w-2 animate-ping rounded-full bg-amber-200" />
+            )}
+          </button>
         </div>
 
         {/* Center Framed Title Plaque */}
@@ -755,6 +833,57 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Quick Evolution Banner when viewing Base Goku SSR or Goku (God) UR */}
+            {heroDef.id === 'GoldenWarrior' && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playConfirmChime();
+                  setActiveEvoRecipeId('goku_god');
+                  setShowEvoModal(true);
+                }}
+                className="ui-spring-btn flex w-full items-center justify-between gap-2 rounded-xl border border-amber-300/75 bg-gradient-to-r from-rose-950/85 via-amber-900/60 to-rose-950/85 px-2.5 py-1.5 text-left shadow-[0_0_18px_rgba(244,63,94,0.3)] hover:brightness-110"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <PixelUiIcon src={UI_ICON_URLS.evoStoneGoku} alt="หินอีโวโกคู" size={20} />
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-[11px] font-extrabold text-amber-200">
+                      วิวัฒนาการ → โกคู (God) UR!
+                    </div>
+                    <div className="font-mono text-[9.5px] text-rose-200 tabular-nums">
+                      หินอีโว {gokuEvoStones.toLocaleString()}/{gokuEvoRecipe.stonesCost.toLocaleString()} · เพชร {gokuEvoRecipe.gemsCost.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-amber-300" />
+              </button>
+            )}
+
+            {heroDef.id === 'GokuGod' && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playConfirmChime();
+                  setActiveEvoRecipeId('goku_ui');
+                  setShowEvoModal(true);
+                }}
+                className="ui-spring-btn flex w-full items-center justify-between gap-2 rounded-xl border border-sky-300/80 bg-gradient-to-r from-slate-900/90 via-indigo-950/85 to-sky-950/85 px-2.5 py-1.5 text-left shadow-[0_0_20px_rgba(56,189,248,0.35)] hover:brightness-110"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <PixelUiIcon src={UI_ICON_URLS.awakeStone} alt="Awake Stone" size={20} />
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-[11px] font-extrabold text-sky-100">
+                      วิวัฒนาการขั้นที่ 2 → GOKU (UI) SECRET!
+                    </div>
+                    <div className="font-mono text-[9.5px] text-sky-200 tabular-nums">
+                      Awake Stone {awakeStones}/1 · เพชร 2,000 · คิล {Math.min(500, totalEnemiesKilled)}/500
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-sky-200" />
+              </button>
+            )}
 
             {/* Squad Deploy / Auto Team Row */}
             <div className="grid grid-cols-2 gap-2">
@@ -1500,6 +1629,633 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
           </div>
         </div>
       )}
+
+      {/* ==================== HERO EVOLUTION MODAL (STAGE 1: GOKU GOD UR / STAGE 2: GOKU UI SECRET) ==================== */}
+      {showEvoModal && (() => {
+        const isUiStage = activeEvoRecipeId === 'goku_ui';
+        const activeRecipe = isUiStage ? gokuUiRecipe : gokuEvoRecipe;
+        const baseHero = HEROES[activeRecipe.baseHeroId];
+        const targetHero = HEROES[activeRecipe.targetHeroId];
+        const hasBaseHero = Boolean(profile.ownedHeroes[activeRecipe.baseHeroId]);
+        const alreadyOwnsTarget = Boolean(profile.ownedHeroes[activeRecipe.targetHeroId]);
+        const canEvolveCurrent = isUiStage ? canEvolveGokuUi : canEvolveGokuGod;
+
+        const stonePct = Math.min(
+          100,
+          Math.round((gokuEvoStones / Math.max(1, gokuEvoRecipe.stonesCost)) * 100)
+        );
+        const killsReq = gokuUiRecipe.killsRequired ?? 500;
+        const killsPct = Math.min(100, Math.round((totalEnemiesKilled / Math.max(1, killsReq)) * 100));
+        const awakeReq = gokuUiRecipe.awakeStonesCost ?? 1;
+
+        const triggerEvolution = () => {
+          if (!canEvolveCurrent || evoFlashActive) return;
+          soundFX.playConfirmChime();
+          setEvoFlashActive(true);
+          window.setTimeout(() => {
+            const res = onEvolveHero(activeRecipe.id);
+            setEvoFlashActive(false);
+            if (res.ok && res.heroId) {
+              soundFX.playSummonShatter(isUiStage ? 'SECRET' : 'UR');
+              setEvoCelebration({
+                heroId: res.heroId,
+                isDuplicate: Boolean(res.isDuplicate),
+              });
+            }
+          }, 720);
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-[65] flex items-center justify-center bg-[#06040D]/88 p-2.5 backdrop-blur-md"
+            role="dialog"
+            aria-modal="true"
+          >
+            {/* Dramatic Transformation Flash Overlay (Silver-White Ultra Instinct vs Crimson-Gold God) */}
+            {evoFlashActive && (
+              <div
+                className="pointer-events-none fixed inset-0 z-[80] animate-pulse"
+                style={{
+                  background: isUiStage
+                    ? 'radial-gradient(circle at 50% 50%, rgba(255,255,255,0.98) 0%, rgba(226,232,240,0.92) 28%, rgba(56,189,248,0.82) 58%, rgba(79,70,229,0.88) 85%, rgba(10,14,28,0.96) 100%)'
+                    : 'radial-gradient(circle at 50% 50%, rgba(255,250,220,0.96) 0%, rgba(251,191,36,0.88) 32%, rgba(225,29,72,0.82) 66%, rgba(15,6,24,0.92) 100%)',
+                }}
+              />
+            )}
+
+            <div
+              className={`relative flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border-2 bg-gradient-to-b ${
+                isUiStage
+                  ? 'border-sky-300/85 from-[#111932] via-[#13182E] to-[#080B18] shadow-[0_0_54px_rgba(56,189,248,0.42),0_0_32px_rgba(226,232,240,0.28)]'
+                  : 'border-amber-400/80 from-[#230E1F] via-[#121226] to-[#080B18] shadow-[0_0_52px_rgba(244,63,94,0.45),0_0_32px_rgba(251,191,36,0.3)]'
+              }`}
+            >
+              {/* Header */}
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/15 bg-slate-950/90 px-4 py-2.5">
+                <div className="flex items-center gap-2">
+                  <PixelUiIcon
+                    src={isUiStage ? UI_ICON_URLS.awakeStone : UI_ICON_URLS.evoStoneGoku}
+                    alt="วิวัฒนาการฮีโร่"
+                    size={24}
+                  />
+                  <div>
+                    <h3 className="font-display text-sm font-black text-[#FFF2CC] sm:text-base">
+                      วิวัฒนาการฮีโร่ (HERO EVOLUTION)
+                    </h3>
+                    <p className="text-[10.5px] text-slate-300">
+                      {isUiStage
+                        ? 'ร่าง SECRET สุดยอดเฉพาะสายวิวัฒนาการ · ไม่มีในตู้กาชาและโค้ด!'
+                        : 'ฮีโร่ UR พิเศษเฉพาะสายวิวัฒนาการ · ไม่มีในตู้กาชา · เก็บฮีโร่ต้นทางไว้ไม่หาย!'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playModalClose();
+                    setShowEvoModal(false);
+                  }}
+                  className="rounded-lg border border-white/15 bg-slate-900 p-1 text-slate-300 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* 2-Stage Evolution Selector Tabs */}
+              <div className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-white/10 bg-slate-950/70 px-3.5 py-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    setActiveEvoRecipeId('goku_god');
+                  }}
+                  className={`flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-left transition-all ${
+                    !isUiStage
+                      ? 'border-amber-400 bg-gradient-to-r from-rose-950/90 to-amber-950/75 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.28)]'
+                      : 'border-white/10 bg-slate-900/75 text-slate-400 hover:border-white/25 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PixelUiIcon src={UI_ICON_URLS.evoStoneGoku} alt="ขั้นที่ 1" size={20} />
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-[11px] font-extrabold">
+                        ขั้นที่ 1: โกคู (God)
+                      </div>
+                      <div className="truncate font-mono text-[9.5px] opacity-85">
+                        SSR → UR · หิน 1,000
+                      </div>
+                    </div>
+                  </div>
+                  <RarityBadge rarity="UR" compact />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    setActiveEvoRecipeId('goku_ui');
+                  }}
+                  className={`relative flex items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-left transition-all ${
+                    isUiStage
+                      ? 'border-sky-300 bg-gradient-to-r from-slate-900 via-indigo-950/90 to-sky-950/85 text-sky-100 shadow-[0_0_16px_rgba(56,189,248,0.34)]'
+                      : 'border-white/10 bg-slate-900/75 text-slate-400 hover:border-sky-400/40 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PixelUiIcon src={UI_ICON_URLS.awakeStone} alt="ขั้นที่ 2" size={20} />
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-[11px] font-extrabold">
+                        ขั้นที่ 2: GOKU (UI)
+                      </div>
+                      <div className="truncate font-mono text-[9.5px] opacity-85">
+                        UR → SECRET · Awake ×1
+                      </div>
+                    </div>
+                  </div>
+                  <RarityBadge rarity="SECRET" compact />
+                  {canEvolveGokuUi && !profile.ownedHeroes.GokuUI && (
+                    <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-black text-white shadow">
+                      !
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* Scrollable Evolution Body */}
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 sm:p-4">
+                {/* Visual Evolution Showcase */}
+                <div
+                  className={`grid grid-cols-1 items-center gap-3 rounded-2xl border p-3 sm:grid-cols-[1fr_auto_1.35fr] ${
+                    isUiStage
+                      ? 'border-sky-300/45 bg-gradient-to-r from-[#1A132C]/90 via-[#121C38]/90 to-[#0E2438]/90'
+                      : 'border-amber-400/40 bg-gradient-to-r from-[#1A1632]/90 via-[#2C1024]/90 to-[#33131A]/90'
+                  }`}
+                >
+                  {/* Base Hero Card */}
+                  <div className="flex flex-col items-center rounded-xl border border-white/15 bg-slate-950/75 p-2.5 text-center">
+                    <div className="mb-1 flex items-center gap-1">
+                      <RarityBadge rarity={baseHero.rarity} compact />
+                      <ElementCrest element={baseHero.element} size={14} />
+                    </div>
+                    <PixelHeroSprite heroId={baseHero.id} size={74} facing="right" animated />
+                    <div className="mt-1 font-display text-xs font-extrabold text-amber-100">
+                      {baseHero.nameThai}
+                    </div>
+                    <div
+                      className={`mt-0.5 font-mono text-[10px] font-bold ${
+                        hasBaseHero ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      {hasBaseHero ? '✓ มีในครอบครองแล้ว (1/1)' : '✗ ยังไม่มีในทีม (0/1)'}
+                    </div>
+                  </div>
+
+                  {/* Evolution Arrow */}
+                  <div className="flex flex-col items-center justify-center gap-1">
+                    <div
+                      className={`flex h-10 w-10 items-center justify-center rounded-full border-2 ${
+                        isUiStage
+                          ? 'border-sky-200 bg-gradient-to-b from-slate-200/35 to-sky-500/45 shadow-[0_0_22px_rgba(186,230,253,0.65)]'
+                          : 'border-amber-300 bg-gradient-to-b from-amber-500/40 to-rose-600/40 shadow-[0_0_20px_rgba(251,191,36,0.55)]'
+                      }`}
+                    >
+                      {isUiStage ? (
+                        <Sparkles className="h-5 w-5 text-white" />
+                      ) : (
+                        <Flame className="h-5 w-5 text-amber-200" />
+                      )}
+                    </div>
+                    <span
+                      className={`font-mono text-[9.5px] font-black tracking-widest uppercase ${
+                        isUiStage ? 'text-sky-200' : 'text-amber-300'
+                      }`}
+                    >
+                      {isUiStage ? 'AWAKEN' : 'EVOLVE'}
+                    </span>
+                  </div>
+
+                  {/* Evolved Target Showcase */}
+                  <div
+                    className={`relative overflow-hidden rounded-xl border-2 p-3 ${
+                      isUiStage
+                        ? 'border-sky-300/85 bg-gradient-to-br from-[#1B2742]/95 via-[#181B3A]/95 to-slate-950/95 shadow-[0_0_30px_rgba(56,189,248,0.4)]'
+                        : 'border-rose-400/80 bg-gradient-to-br from-[#3E0D1D]/90 via-[#220E29]/90 to-slate-950/95 shadow-[0_0_28px_rgba(244,63,94,0.38)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="relative flex flex-col items-center gap-1.5 shrink-0">
+                        <div
+                          className={`flex h-20 w-20 items-center justify-center rounded-xl border-2 bg-slate-950/85 ${
+                            isUiStage
+                              ? 'border-sky-200/90 shadow-[0_0_22px_rgba(186,230,253,0.65)]'
+                              : 'border-amber-300/90 shadow-[0_0_20px_rgba(244,63,94,0.65)]'
+                          }`}
+                        >
+                          <PixelHeroSprite heroId={targetHero.id} size={74} facing="right" animated />
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <RarityBadge rarity={targetHero.rarity} compact />
+                          <ElementCrest element={targetHero.element} size={14} />
+                          <RoleEmblem role={targetHero.role} size={13} />
+                        </div>
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <h4
+                            className={`truncate bg-clip-text font-display text-base font-black text-transparent ${
+                              isUiStage
+                                ? 'bg-gradient-to-r from-white via-sky-200 to-indigo-200'
+                                : 'bg-gradient-to-r from-amber-200 via-rose-200 to-yellow-100'
+                            }`}
+                          >
+                            {targetHero.nameThai}
+                          </h4>
+                        </div>
+                        <div className={`text-[10.5px] font-bold ${isUiStage ? 'text-sky-200' : 'text-rose-200'}`}>
+                          {targetHero.titleThai} · {targetHero.roleThai}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1 font-mono text-[9.5px] tabular-nums">
+                          <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-emerald-300">
+                            HP {targetHero.baseHP}
+                          </span>
+                          <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-rose-300">
+                            ATK {targetHero.baseATK}
+                          </span>
+                          <span className="rounded bg-slate-950/80 px-1.5 py-0.5 text-amber-300">
+                            CRIT {Math.round(targetHero.critRate * 100)}%
+                          </span>
+                        </div>
+                        <div
+                          className={`rounded-lg border bg-slate-950/75 px-2 py-1 ${
+                            isUiStage ? 'border-sky-300/40' : 'border-amber-400/35'
+                          }`}
+                        >
+                          <div
+                            className={`flex items-center gap-1 text-[10px] font-bold ${
+                              isUiStage ? 'text-sky-200' : 'text-amber-300'
+                            }`}
+                          >
+                            <Zap className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{targetHero.ultimateNameThai}</span>
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-slate-300">
+                            {targetHero.ultimateDescThai}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Required Materials Checklist */}
+                {!isUiStage ? (
+                  <>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      <div
+                        className={`flex items-center gap-2 rounded-xl border p-2.5 ${
+                          hasBaseGoku
+                            ? 'border-emerald-400/55 bg-emerald-950/30'
+                            : 'border-rose-500/45 bg-rose-950/25'
+                        }`}
+                      >
+                        <HeroPortraitFrame heroId={baseHero.id} size={36} showRarityTag={false} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-display text-[11px] font-bold text-white">
+                            {baseHero.nameThai}
+                          </div>
+                          <div
+                            className={`font-mono text-[10px] font-bold ${
+                              hasBaseGoku ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            {hasBaseGoku ? 'ครบเงื่อนไข (1/1)' : 'ยังไม่มี (0/1)'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className={`flex flex-col justify-between gap-1 rounded-xl border p-2.5 ${
+                          gokuEvoStones >= gokuEvoRecipe.stonesCost
+                            ? 'border-emerald-400/55 bg-emerald-950/30'
+                            : 'border-amber-400/45 bg-slate-950/75'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <PixelUiIcon src={ITEM_ICON_URLS.gokuEvoStone} alt="หินอีโวโกคู" size={28} />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-display text-[11px] font-bold text-amber-200">
+                              หินอีโวโกคู
+                            </div>
+                            <div className="font-mono text-[10.5px] font-bold text-white tabular-nums">
+                              {gokuEvoStones.toLocaleString()} / {gokuEvoRecipe.stonesCost.toLocaleString()}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+                          <div
+                            className="h-full bg-gradient-to-r from-rose-500 via-amber-400 to-yellow-200 transition-all"
+                            style={{ width: `${stonePct}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <div
+                        className={`flex items-center gap-2 rounded-xl border p-2.5 ${
+                          profile.gems >= gokuEvoRecipe.gemsCost
+                            ? 'border-emerald-400/55 bg-emerald-950/30'
+                            : 'border-sky-400/40 bg-slate-950/75'
+                        }`}
+                      >
+                        <CurrencyKitIcon kind="gem" size={28} />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-display text-[11px] font-bold text-sky-200">เพชร</div>
+                          <div className="font-mono text-[10.5px] font-bold text-white tabular-nums">
+                            {profile.gems.toLocaleString()} / {gokuEvoRecipe.gemsCost.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Evolution Key & Dungeon Quick-Farm Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/35 bg-slate-950/80 px-3 py-2">
+                      <div className="flex items-center gap-2">
+                        <PixelUiIcon src={ITEM_ICON_URLS.evoKey} alt="กุญแจอีโว" size={24} />
+                        <div>
+                          <div className="font-mono text-xs font-bold text-amber-200 tabular-nums">
+                            กุญแจอีโว: {syncedEvoProfile.evoKeys}/{EVO_KEY_MAX}
+                          </div>
+                          <div className="flex items-center gap-1 font-mono text-[10px] text-slate-300 tabular-nums">
+                            <Clock className="h-3 w-3 text-amber-300" />
+                            {isEvoKeysFull ? (
+                              <span className="text-emerald-300">เต็มแล้ว (รี +1 ทุก 2 ชม.)</span>
+                            ) : (
+                              <span>รีในอีก {formatCountdownHHMMSS(evoKeyCountdownMs)}</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isEvoKeysFull}
+                          onClick={() => {
+                            if (!isEvoKeysFull) onBuyEvoKey();
+                          }}
+                          className={`ui-spring-btn flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-mono text-[10.5px] font-bold tabular-nums ${
+                            isEvoKeysFull
+                              ? 'cursor-not-allowed border-slate-700 bg-slate-900 text-slate-500'
+                              : 'border-sky-400/65 bg-sky-950/80 text-sky-200 hover:border-sky-300'
+                          }`}
+                        >
+                          {isEvoKeysFull ? (
+                            <span>กุญแจเต็มแล้ว ({EVO_KEY_MAX}/{EVO_KEY_MAX})</span>
+                          ) : (
+                            <>
+                              <Plus className="h-3 w-3" />
+                              <span>ซื้อกุญแจ ({EVO_KEY_GEM_COST} เพชร)</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setShowEvoModal(false);
+                            onOpenEvoDungeon();
+                          }}
+                          className="ui-spring-btn flex items-center gap-1.5 rounded-lg border border-amber-400/70 bg-amber-600/25 px-2.5 py-1.5 font-display text-[10.5px] font-bold text-amber-100 hover:bg-amber-600/40"
+                        >
+                          <PixelUiIcon src={UI_ICON_URLS.evoDungeon} alt="ดันอีโวธาตุแสง" size={16} />
+                          <span>ฟาร์มดันอีโวแสง (+{EVO_DUNGEON_STONE_REWARD}/รอบ)</span>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {/* 1. Own Goku (God) UR */}
+                    <div
+                      className={`flex items-center gap-2 rounded-xl border p-2.5 ${
+                        hasGokuGod
+                          ? 'border-emerald-400/55 bg-emerald-950/30'
+                          : 'border-rose-500/45 bg-rose-950/25'
+                      }`}
+                    >
+                      <HeroPortraitFrame heroId="GokuGod" size={36} showRarityTag={false} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-display text-[11px] font-bold text-white">
+                          โกคู (God) UR
+                        </div>
+                        <div
+                          className={`font-mono text-[10px] font-bold ${
+                            hasGokuGod ? 'text-emerald-300' : 'text-rose-300'
+                          }`}
+                        >
+                          {hasGokuGod ? '✓ ครบเงื่อนไข (1/1)' : '✗ ต้องอีโว โกคู (God) ก่อน (0/1)'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 2. Awake Stone x1 */}
+                    <div
+                      className={`flex items-center gap-2 rounded-xl border p-2.5 ${
+                        awakeStones >= awakeReq
+                          ? 'border-emerald-400/55 bg-emerald-950/30'
+                          : 'border-sky-300/45 bg-slate-950/75'
+                      }`}
+                    >
+                      <PixelUiIcon src={ITEM_ICON_URLS.awakeStone} alt="Awake Stone" size={30} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-display text-[11px] font-bold text-sky-100">
+                          Awake Stone (หินปลุกพลัง)
+                        </div>
+                        <div className="font-mono text-[10.5px] font-bold text-white tabular-nums">
+                          {awakeStones.toLocaleString()} / {awakeReq.toLocaleString()}{' '}
+                          <span className="text-[9.5px] font-normal text-sky-300">
+                            (รับจาก อีเวนท์ GOKU)
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3. Gems x2,000 */}
+                    <div
+                      className={`flex items-center gap-2 rounded-xl border p-2.5 ${
+                        profile.gems >= gokuUiRecipe.gemsCost
+                          ? 'border-emerald-400/55 bg-emerald-950/30'
+                          : 'border-sky-400/40 bg-slate-950/75'
+                      }`}
+                    >
+                      <CurrencyKitIcon kind="gem" size={28} />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display text-[11px] font-bold text-sky-200">เพชร</div>
+                        <div className="font-mono text-[10.5px] font-bold text-white tabular-nums">
+                          {profile.gems.toLocaleString()} / {gokuUiRecipe.gemsCost.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 4. Battle Milestone: Defeat 500 Enemies */}
+                    <div
+                      className={`flex flex-col justify-between gap-1.5 rounded-xl border p-2.5 ${
+                        totalEnemiesKilled >= killsReq
+                          ? 'border-emerald-400/55 bg-emerald-950/30'
+                          : 'border-indigo-400/45 bg-slate-950/75'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-display text-[11px] font-bold text-indigo-200">
+                          เงื่อนไขการต่อสู้ (คิลศัตรู)
+                        </span>
+                        <span
+                          className={`font-mono text-[10.5px] font-black tabular-nums ${
+                            totalEnemiesKilled >= killsReq ? 'text-emerald-300' : 'text-white'
+                          }`}
+                        >
+                          คิลศัตรู: {totalEnemiesKilled.toLocaleString()} / {killsReq.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900">
+                        <div
+                          className="h-full bg-gradient-to-r from-indigo-500 via-sky-400 to-white transition-all"
+                          style={{ width: `${killsPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Primary Evolve CTA */}
+                <button
+                  type="button"
+                  disabled={!canEvolveCurrent || evoFlashActive}
+                  onClick={triggerEvolution}
+                  className={`ui-spring-btn flex w-full items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 font-display text-sm font-black tracking-wide transition-all ${
+                    canEvolveCurrent
+                      ? isUiStage
+                        ? 'border-white bg-gradient-to-r from-indigo-600 via-sky-400 to-slate-200 text-slate-950 shadow-[0_0_32px_rgba(186,230,253,0.7)] hover:brightness-110'
+                        : 'border-amber-300 bg-gradient-to-r from-rose-600 via-amber-500 to-rose-600 text-white shadow-[0_0_28px_rgba(251,191,36,0.55)] hover:brightness-110'
+                      : 'cursor-not-allowed border-slate-700 bg-slate-900/85 text-slate-500'
+                  }`}
+                >
+                  <Sparkles className="h-4 w-4" />
+                  <span>
+                    {isUiStage
+                      ? alreadyOwnsTarget
+                        ? 'อีโวลูชั่นซ้ำ → รับชิ้นส่วน GOKU (UI) SECRET +20 ชิ้น'
+                        : 'อีโวลูชั่นเป็น SECRET (GOKU UI)!'
+                      : alreadyOwnsTarget
+                        ? 'วิวัฒนาการซ้ำ → รับชิ้นส่วน โกคู (God) UR +20 ชิ้น'
+                        : 'วิวัฒนาการเป็น โกคู (God) UR!'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ==================== EVOLUTION CELEBRATION OVERLAY ==================== */}
+      {evoCelebration && HEROES[evoCelebration.heroId] && (() => {
+        const evolved = HEROES[evoCelebration.heroId];
+        const isSecretUi = evolved.id === 'GokuUI';
+        return (
+          <div
+            className="fixed inset-0 z-[78] flex items-center justify-center bg-[#090410]/92 p-3 backdrop-blur-md"
+            style={{
+              backgroundImage: isSecretUi
+                ? 'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.34), rgba(56,189,248,0.28) 42%, rgba(79,70,229,0.24) 64%, rgba(6,8,18,0.96) 82%)'
+                : 'radial-gradient(circle at 50% 45%, rgba(251,191,36,0.34), rgba(225,29,72,0.28) 44%, rgba(6,6,14,0.95) 78%)',
+            }}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className={`w-full max-w-sm rounded-2xl border-2 bg-gradient-to-b p-4 text-center ${
+                isSecretUi
+                  ? 'border-sky-200 from-[#1A2542] via-[#131932] to-slate-950 shadow-[0_0_58px_rgba(186,230,253,0.58),0_0_32px_rgba(56,189,248,0.55)]'
+                  : 'border-amber-300 from-[#3A0C1E] via-[#1B0E26] to-slate-950 shadow-[0_0_56px_rgba(251,191,36,0.55),0_0_30px_rgba(244,63,94,0.65)]'
+              }`}
+            >
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 font-display text-xs font-extrabold ${
+                  isSecretUi
+                    ? 'border-sky-200/80 bg-sky-400/20 text-sky-100'
+                    : 'border-amber-300/80 bg-amber-500/20 text-amber-200'
+                }`}
+              >
+                <CheckCircle2 className={`h-3.5 w-3.5 ${isSecretUi ? 'text-sky-200' : 'text-amber-300'}`} />
+                <span>
+                  {isSecretUi ? 'ปลุกพลังอัตนิยม SECRET สำเร็จ!' : 'วิวัฒนาการระดับ UR สำเร็จ!'}
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-center justify-center">
+                <div
+                  className={`flex h-28 w-28 items-center justify-center rounded-2xl border-2 bg-slate-950/85 ${
+                    isSecretUi
+                      ? 'border-sky-200 shadow-[0_0_30px_rgba(186,230,253,0.75)]'
+                      : 'border-amber-300 shadow-[0_0_26px_rgba(244,63,94,0.7)]'
+                  }`}
+                >
+                  <PixelHeroSprite
+                    heroId={evolved.id}
+                    size={98}
+                    facing="right"
+                    attacking
+                    isUltimate
+                  />
+                </div>
+              </div>
+
+              <div className="mt-3 space-y-1">
+                <div className="flex items-center justify-center gap-1.5">
+                  <RarityBadge rarity={evolved.rarity} />
+                  <h3
+                    className={`bg-clip-text font-display text-lg font-black text-transparent ${
+                      isSecretUi
+                        ? 'bg-gradient-to-r from-white via-sky-200 to-indigo-200'
+                        : 'bg-gradient-to-r from-amber-200 via-rose-200 to-yellow-100'
+                    }`}
+                  >
+                    {evolved.nameThai}
+                  </h3>
+                </div>
+                <div className={`text-[11px] font-semibold ${isSecretUi ? 'text-sky-200' : 'text-rose-200'}`}>
+                  {evolved.titleThai} · ท่าไม้ตาย: {evolved.ultimateNameThai}
+                </div>
+                <div className="pt-1 font-mono text-xs font-bold text-emerald-300">
+                  {evoCelebration.isDuplicate
+                    ? `ได้รับชิ้นส่วน ${evolved.nameThai} +20 ชิ้น สำหรับอัปดาว!`
+                    : isSecretUi
+                      ? 'ปลดล็อกร่างอัตนิยมสมบูรณ์แบบ (SECRET) เข้าร่วมทีมแล้ว!'
+                      : 'ปลดล็อกร่างเทพเจ้าซูเปอร์ไซย่า (UR) เข้าร่วมทีมแล้ว!'}
+                </div>
+              </div>
+
+              <div className="mt-4 flex gap-2">
+                <ChamferButton
+                  variant="confirm"
+                  shimmer
+                  className="w-full"
+                  innerClassName="w-full py-2 text-xs"
+                  onClick={() => {
+                    soundFX.playConfirmChime();
+                    onSelectHeroId(evolved.id);
+                    setEvoCelebration(null);
+                    setShowEvoModal(false);
+                  }}
+                >
+                  <span>ดูข้อมูล {evolved.nameThai}</span>
+                </ChamferButton>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

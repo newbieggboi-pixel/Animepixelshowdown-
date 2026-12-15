@@ -28,14 +28,15 @@ import { AuthModal } from './AuthModal';
 import {
   extractUsernameFromUser,
   fetchCloudSave,
-  fetchWaveLeaderboard,
+  fetchLiveLeaderboard,
   isSupabaseConfigured,
-  resolveLeaderboardIdentity,
+  signInWithGoogleOAuth,
   supabase,
   uploadCloudSave,
-  upsertLeaderboardWave,
+  upsertLeaderboardRecord,
   type CloudPlayerSession,
   type LeaderboardEntry,
+  type LeaderboardSortBy,
 } from '../lib/supabase';
 import {
   ALL_STAGE_BACKGROUND_URLS,
@@ -93,6 +94,15 @@ import {
   createStarterProfile,
   loadSavedProfile,
   saveProfile,
+  EVO_KEY_MAX,
+  EVO_KEY_GEM_COST,
+  EVO_DUNGEON_STONE_REWARD,
+  EVO_DUNGEON_WAVES,
+  EVOLUTION_RECIPES,
+  syncEvoKeyRegen,
+  getGachaPoolByRarity,
+  calculateSquadCombatPower,
+  resolvePlayerAvatarHeroId,
   type PlayerProfile,
   type OwnedHeroData,
   type GameMode,
@@ -128,10 +138,13 @@ import {
   spawnWaveEnemies,
   spawnStoryStageEnemies,
   spawnElementalRaidEnemies,
+  spawnLightEvoDungeonEnemies,
   createCombatWorld,
+  resetBattleStats,
   stepCombatWorld,
   triggerHeroUltimate,
   type CombatWorldState,
+  type HeroBattleStats,
   type UltimateCutInCallbackPayload,
   type BossWarningCallbackPayload,
 } from '../game/combatEngine';
@@ -201,6 +214,14 @@ interface RaidVictoryLootState {
   droppedGearTemplateId: string | null;
 }
 
+interface EvoDungeonVictoryState {
+  gold: number;
+  exp: number;
+  stones: number;
+  keysLeft: number;
+  totalStones: number;
+}
+
 const BOSS_ELEMENTS_ORDER: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
 
 export interface PlayableGameProps {
@@ -236,7 +257,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const [leaderboardEntries, setLeaderboardEntries] = useState<LeaderboardEntry[]>([]);
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
-  const [leaderboardSource, setLeaderboardSource] = useState<'cloud' | 'local'>('local');
+  const [leaderboardSource, setLeaderboardSource] = useState<'online' | 'offline'>(() =>
+    isSupabaseConfigured ? 'online' : 'offline'
+  );
+  const [leaderboardSortBy, setLeaderboardSortBy] = useState<LeaderboardSortBy>('highest_wave');
+  const [leaderboardTotalCount, setLeaderboardTotalCount] = useState<number>(0);
+  const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
   const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('GoldenWarrior');
@@ -295,6 +321,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     skillNameThai: string;
   } | null>(null);
   const [raidVictoryLoot, setRaidVictoryLoot] = useState<RaidVictoryLootState | null>(null);
+  const [evoDungeonVictory, setEvoDungeonVictory] = useState<EvoDungeonVictoryState | null>(null);
+  const [battleLogOpen, setBattleLogOpen] = useState(false);
+  const [battleStatsSnap, setBattleStatsSnap] = useState<HeroBattleStats[]>([]);
 
   const [waveBanner, setWaveBanner] = useState<{
     id: number;
@@ -332,6 +361,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const raidElementRef = useRef(raidElement);
   const pausedRef = useRef(isPaused);
   const raidVictoryOpenRef = useRef(false);
+  const evoDungeonVictoryOpenRef = useRef(false);
   const fxIdRef = useRef(10);
   const authSessionRef = useRef<CloudPlayerSession | null>(null);
   const cloudDebounceRef = useRef<number | null>(null);
@@ -344,6 +374,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   raidElementRef.current = raidElement;
   pausedRef.current = isPaused;
   raidVictoryOpenRef.current = raidVictoryLoot !== null;
+  evoDungeonVictoryOpenRef.current = evoDungeonVictory !== null;
   authSessionRef.current = authSession;
 
   const saveToCloudNow = useCallback(
@@ -386,40 +417,121 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     []
   );
 
-  const syncLeaderboardPersonalBest = useCallback(
-    async (highestWave: number, sessionOverride?: CloudPlayerSession | null) => {
+  const syncLeaderboardRecord = useCallback(
+    async (profileOverride?: PlayerProfile, sessionOverride?: CloudPlayerSession | null) => {
       const activeSession =
         sessionOverride !== undefined ? sessionOverride : authSessionRef.current;
-      const identity = resolveLeaderboardIdentity(activeSession);
-      await upsertLeaderboardWave(identity.userId, identity.username, highestWave);
+      if (!activeSession?.id || !isSupabaseConfigured) return;
+
+      const targetProfile = profileOverride ?? profileRef.current;
+      const displayName =
+        targetProfile.playerName?.trim() || activeSession.username.trim() || 'Player';
+      const avatarHeroId = resolvePlayerAvatarHeroId(targetProfile);
+      const highestInfWave = Math.max(1, targetProfile.highestInfiniteWave || 1);
+      const highestChapterIdx = getStoryStageIndex(
+        targetProfile.maxStoryChapter || 1,
+        targetProfile.maxStoryStage || 1
+      );
+      const squadPower = calculateSquadCombatPower(targetProfile);
+
+      await upsertLeaderboardRecord({
+        userId: activeSession.id,
+        playerName: displayName,
+        avatarHeroId,
+        highestWave: highestInfWave,
+        highestChapter: highestChapterIdx,
+        squadPower,
+      });
     },
     []
   );
 
-  const refreshLeaderboard = useCallback(async () => {
-    const identity = resolveLeaderboardIdentity(authSessionRef.current);
-    const localBest = Math.max(1, profileRef.current.highestWave);
-    setLeaderboardLoading(true);
-    try {
-      // Ensure latest personal best is synced before fetching Top 50
-      await upsertLeaderboardWave(identity.userId, identity.username, localBest);
-      const res = await fetchWaveLeaderboard({
-        userId: identity.userId,
-        username: identity.username,
-        highestWave: localBest,
-      });
-      setLeaderboardEntries(res.entries);
-      setLeaderboardSource(res.source);
-    } finally {
-      setLeaderboardLoading(false);
-    }
-  }, []);
+  const refreshLeaderboard = useCallback(
+    async (sortOverride?: LeaderboardSortBy) => {
+      const activeSort = sortOverride ?? leaderboardSortBy;
+      const activeSession = authSessionRef.current;
+      setLeaderboardLoading(true);
+      setLeaderboardError(null);
+      try {
+        // Only logged-in players sync their personal record to public.leaderboard
+        if (activeSession?.id && isSupabaseConfigured) {
+          await syncLeaderboardRecord(profileRef.current, activeSession);
+        }
+        const res = await fetchLiveLeaderboard({
+          sortBy: activeSort,
+          currentUserId: activeSession?.id ?? null,
+        });
+        setLeaderboardEntries(res.entries);
+        setLeaderboardTotalCount(res.totalCount);
+        setLeaderboardSource(res.source);
+        setLeaderboardError(res.error ?? null);
+      } finally {
+        setLeaderboardLoading(false);
+      }
+    },
+    [leaderboardSortBy, syncLeaderboardRecord]
+  );
 
   useEffect(() => {
     if (activeTab === 'Leaderboard') {
       void refreshLeaderboard();
     }
   }, [activeTab, refreshLeaderboard]);
+
+  // Auto-upsert public.leaderboard whenever a logged-in player's Squad Power, Avatar, Name, Infinite Wave, or Story Stage changes
+  const currentSquadPower = calculateSquadCombatPower(profile);
+  const currentAvatarHeroId = resolvePlayerAvatarHeroId(profile);
+  const currentHighestChapterIdx = getStoryStageIndex(
+    profile.maxStoryChapter || 1,
+    profile.maxStoryStage || 1
+  );
+  const currentHighestInfWave = Math.max(1, profile.highestInfiniteWave || 1);
+  const currentLeaderboardName =
+    profile.playerName?.trim() || authSession?.username?.trim() || '';
+
+  useEffect(() => {
+    if (!authSession?.id || !isSupabaseConfigured) return;
+    const timer = window.setTimeout(() => {
+      void syncLeaderboardRecord(profileRef.current, authSession);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    authSession,
+    currentSquadPower,
+    currentAvatarHeroId,
+    currentHighestChapterIdx,
+    currentHighestInfWave,
+    currentLeaderboardName,
+    syncLeaderboardRecord,
+  ]);
+
+  // Periodically sync offline/online Evolution Key regeneration (+1 every 2 hours, cap 10/10)
+  useEffect(() => {
+    const syncKeys = () => {
+      const cur = profileRef.current;
+      const synced = syncEvoKeyRegen(cur, Date.now());
+      if (
+        synced.evoKeys !== cur.evoKeys ||
+        synced.lastEvoKeyTimestamp !== cur.lastEvoKeyTimestamp
+      ) {
+        profileRef.current = synced;
+        setProfile(synced);
+        saveProfile(synced);
+      }
+    };
+    syncKeys();
+    const intervalId = window.setInterval(syncKeys, 15000);
+    window.addEventListener('focus', syncKeys);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncKeys();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', syncKeys);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Always save locally + debounced 5-second cloud auto-save when signed in
   useEffect(() => {
@@ -485,6 +597,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           if (worldRef.current) {
             worldRef.current.heroes = buildHeroCombatUnits(cloudRes.profile);
           }
+          void syncLeaderboardRecord(cloudRes.profile, {
+            id: user.id,
+            username: cloudRes.username ?? username,
+          });
+        } else {
+          void syncLeaderboardRecord(profileRef.current, restoredSession);
         }
       } catch {
         // Safely continue in LocalStorage mode if offline
@@ -497,6 +615,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       if (event === 'SIGNED_OUT' || !session?.user) {
         setAuthSession(null);
         authSessionRef.current = null;
+        return;
+      }
+      if (event === 'SIGNED_IN' && session?.user) {
+        const user = session.user;
+        const username = extractUsernameFromUser(user);
+        const nextSess: CloudPlayerSession = { id: user.id, username };
+        setAuthSession(nextSess);
+        authSessionRef.current = nextSess;
+        void restoreSession();
       }
     });
 
@@ -504,7 +631,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       cancelled = true;
       authListener.subscription.unsubscribe();
     };
-  }, []);
+  }, [syncLeaderboardRecord]);
 
   // Unlock Web Audio cleanly on first mobile tap / interaction, play global button click SFX, & sync mute state
   useEffect(() => {
@@ -609,6 +736,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         maxHP: h.maxHP,
         energy: h.energy,
       }))
+    );
+
+    setBattleStatsSnap(
+      world.heroes
+        .filter((h): h is typeof h & { heroId: string } => Boolean(h.heroId))
+        .map((h) => {
+          const entry = world.battleStats[h.heroId];
+          return entry
+            ? { ...entry }
+            : { heroId: h.heroId, damageDealt: 0, damageTaken: 0, healingDone: 0 };
+        })
     );
 
     const raidBossUnit = world.enemies.find((e) => e.isElementalRaidBoss && e.bossElement);
@@ -791,6 +929,133 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
+    // ==================== LIGHT EVOLUTION DUNGEON (3 WAVES · KEY DEDUCTED ONLY ON WAVE 3 VICTORY) ====================
+    if (curMode === 'LightEvoDungeon') {
+      if (clearedWave < EVO_DUNGEON_WAVES) {
+        const nextWave = clearedWave + 1;
+        const isBossNext = nextWave === EVO_DUNGEON_WAVES;
+        waveRef.current = nextWave;
+        setWave(nextWave);
+        triggerWaveBanner(nextWave, {
+          isBoss: isBossNext,
+          titleOverride: `ดันอีโวธาตุแสง · เวฟ ${nextWave}/${EVO_DUNGEON_WAVES}`,
+          subtitleOverride: isBossNext
+            ? 'BOSS · จ้าวแห่งแสงสวรรค์ (ผู้พิทักษ์หินอีโว)'
+            : 'ฝ่ากองทัพเทพแห่งแสงเพื่อชิงหินอีโวโกคู ×40',
+        });
+
+        world.afterimages = [];
+        for (const h of world.heroes) {
+          h.hp =
+            h.hp > 0
+              ? Math.min(h.maxHP, h.hp + Math.floor(h.maxHP * 0.25))
+              : Math.floor(h.maxHP * 0.45);
+          h.x = h.homeX;
+          h.y = h.homeY;
+          h.state = 'IDLE';
+          h.stateTimer = 0;
+          h.stateDuration = 0;
+          h.isUltimateStrike = false;
+          h.rangedRecoilX = 0;
+          h.pendingAction = null;
+          h.archangelReviveUsed = false;
+          h.invulnTimer = 0;
+          h.shieldHp = 0;
+          h.maxShieldHp = 0;
+          h.aspdStacks = 0;
+        }
+        world.enemies = spawnLightEvoDungeonEnemies(nextWave);
+        syncSquadHudNow();
+        return;
+      }
+
+      // Wave 3 Victory! Deduct 1 Evolution Key ONLY upon clearing the full dungeon
+      const nowMs = Date.now();
+      const refreshed = syncEvoKeyRegen(profileRef.current, nowMs);
+      const wasFullKeys = refreshed.evoKeys >= EVO_KEY_MAX;
+      const nextKeys = Math.max(0, refreshed.evoKeys - 1);
+      const nextKeyTs =
+        nextKeys >= EVO_KEY_MAX
+          ? null
+          : wasFullKeys
+            ? nowMs
+            : (refreshed.lastEvoKeyTimestamp ?? nowMs);
+
+      const goldReward = 650;
+      const expReward = 180;
+      const stonesReward = EVO_DUNGEON_STONE_REWARD;
+
+      let nextExp = refreshed.exp + expReward;
+      let nextLevel = refreshed.level;
+      let bonusGems = 0;
+      const nextOwned = { ...refreshed.ownedHeroes };
+      while (nextExp >= getExpNeeded(nextLevel)) {
+        nextExp -= getExpNeeded(nextLevel);
+        nextLevel += 1;
+        bonusGems += 50;
+        for (const key of Object.keys(nextOwned)) {
+          const curH = nextOwned[key];
+          nextOwned[key] = {
+            ...curH,
+            level: Math.min(curH.levelCap, Math.max(curH.level, nextLevel)),
+          };
+        }
+      }
+
+      const nextTotalStones = (refreshed.gokuEvoStones ?? 0) + stonesReward;
+      const updatedEvoProfile = incrementQuestMetrics(
+        {
+          ...refreshed,
+          gold: refreshed.gold + goldReward,
+          gems: refreshed.gems + bonusGems,
+          level: nextLevel,
+          exp: nextExp,
+          ownedHeroes: nextOwned,
+          gokuEvoStones: nextTotalStones,
+          evoKeys: nextKeys,
+          lastEvoKeyTimestamp: nextKeyTs,
+        },
+        { wavesCleared: 1 }
+      );
+
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedEvoProfile;
+      setProfile(updatedEvoProfile);
+      saveProfile(updatedEvoProfile);
+      void saveToCloudNow(updatedEvoProfile, true);
+
+      world.afterimages = [];
+      world.bossSkillVfx = [];
+      for (const h of world.heroes) {
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.state = 'VICTORY';
+        h.stateTimer = 0;
+        h.stateDuration = 0;
+        h.isUltimateStrike = false;
+        h.rangedRecoilX = 0;
+        h.pendingAction = null;
+        h.archangelReviveUsed = false;
+        h.invulnTimer = 0;
+        h.shieldHp = 0;
+        h.maxShieldHp = 0;
+      }
+
+      setEvoDungeonVictory({
+        gold: goldReward,
+        exp: expReward,
+        stones: stonesReward,
+        keysLeft: nextKeys,
+        totalStones: nextTotalStones,
+      });
+
+      showToast(
+        `พิชิตดันอีโวธาตุแสง! +${stonesReward} หินอีโวโกคู · +${goldReward} ทอง (กุญแจคงเหลือ ${nextKeys}/${EVO_KEY_MAX})`
+      );
+      syncSquadHudNow();
+      return;
+    }
+
     // ==================== STORY PROGRESSION MODE (CHAPTERS 1-1 ~ 6-6) ====================
     if (curMode === 'Campaign') {
       const curCh = storyChapterRef.current;
@@ -876,9 +1141,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       profileRef.current = updatedStoryProfile;
       setProfile(updatedStoryProfile);
       void saveToCloudNow(updatedStoryProfile, true);
-      if (beatPersonalBestWave) {
-        void syncLeaderboardPersonalBest(nextHighestWave);
-      }
+      void syncLeaderboardRecord(updatedStoryProfile);
 
       const firstClearTag = isFirstClear && gemReward > 0 ? ` · เพชรผ่านครั้งแรก +${gemReward}!` : gemReward > 0 ? ` · +${gemReward} เพชร` : '';
       const bossNote = isChapterBoss ? ` · +${bonusStones} ${ELEMENT_INFO[chDef.element].stoneNameThai}` : '';
@@ -921,6 +1184,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         h.aspdStacks = 0;
       }
       world.enemies = spawnStoryStageEnemies(nextPos.chapter, nextPos.stage);
+      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -1051,9 +1315,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     if (isInfiniteMode) {
       currentInfiniteWaveRef.current = nextCurrentInfiniteWave;
       setCurrentInfiniteWave(nextCurrentInfiniteWave);
-    }
-    if (beatPersonalBestWave) {
-      void syncLeaderboardPersonalBest(nextHighestWave);
+      void syncLeaderboardRecord(updatedWaveProfile);
+    } else if (beatPersonalBestWave) {
+      void syncLeaderboardRecord(updatedWaveProfile);
     }
 
     if (dropTplId && curMode === 'InfiniteTower') {
@@ -1101,8 +1365,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       h.aspdStacks = 0;
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
+    resetBattleStats(world);
     syncSquadHudNow();
-  }, [saveToCloudNow, showToast, syncLeaderboardPersonalBest, syncSquadHudNow, triggerWaveBanner]);
+  }, [saveToCloudNow, showToast, syncLeaderboardRecord, syncSquadHudNow, triggerWaveBanner]);
 
   const handleWaveLose = useCallback(() => {
     const world = worldRef.current;
@@ -1125,6 +1390,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       world.lootOrbs = [];
       world.heroes = buildHeroCombatUnits(curProfile);
       world.enemies = spawnElementalRaidEnemies(rElem, waveRef.current);
+      resetBattleStats(world);
+      syncSquadHudNow();
+      return;
+    }
+
+    if (curMode === 'LightEvoDungeon') {
+      // NEVER deduct Evolution Keys on defeat!
+      showToast('พ่ายแพ้ในดันอีโวธาตุแสง — ไม่เสียกุญแจอีโว! รีเซ็ตเวฟ 1/3');
+      waveRef.current = 1;
+      setWave(1);
+      triggerWaveBanner(1, {
+        isBoss: false,
+        titleOverride: `ดันอีโวธาตุแสง · เวฟ 1/${EVO_DUNGEON_WAVES}`,
+        subtitleOverride: 'แพ้ไม่เสียกุญแจ · ฟื้นฟูทีมเต็มพลัง!',
+      });
+      world.heroes = buildHeroCombatUnits(curProfile);
+      world.enemies = spawnLightEvoDungeonEnemies(1);
+      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -1141,6 +1424,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       });
       world.heroes = buildHeroCombatUnits(curProfile);
       world.enemies = spawnStoryStageEnemies(curCh, curSt);
+      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -1156,15 +1440,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     triggerWaveBanner(retryWave);
     world.heroes = buildHeroCombatUnits(curProfile);
     world.enemies = spawnWaveEnemies(retryWave, curMode);
+    resetBattleStats(world);
     syncSquadHudNow();
   }, [showToast, syncSquadHudNow, triggerWaveBanner]);
 
   const handleEnemyKilled = useCallback((isBoss: boolean) => {
     setProfile((prev) => {
-      const next = incrementQuestMetrics(
+      const nextWithQuests = incrementQuestMetrics(
         prev,
         isBoss ? { enemiesKilled: 1, bossesKilled: 1 } : { enemiesKilled: 1 }
       );
+      const next: PlayerProfile = {
+        ...nextWithQuests,
+        totalEnemiesKilled: (prev.totalEnemiesKilled ?? 0) + 1,
+      };
       profileRef.current = next;
       return next;
     });
@@ -1180,7 +1469,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const rawDt = Math.min(0.05, (now - lastTime) / 1000);
       lastTime = now;
 
-      if (!pausedRef.current && !raidVictoryOpenRef.current && worldRef.current) {
+      if (
+        !pausedRef.current &&
+        !raidVictoryOpenRef.current &&
+        !evoDungeonVictoryOpenRef.current &&
+        worldRef.current
+      ) {
         const curProfile = profileRef.current;
         const speed = curProfile.settings.speed;
         const scaledDt = rawDt * speed;
@@ -1225,6 +1519,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     worldRef.current.massiveUlts = [];
     worldRef.current.smokeSparks = [];
     worldRef.current.ultDimTimer = 0;
+    resetBattleStats(worldRef.current);
     syncSquadHudNow();
   };
 
@@ -1528,9 +1823,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const { hero: featuredUrHero, allUrHeroes } = getFeaturedRateUpUrHero(Date.now());
     const nonFeaturedUrHeroes = allUrHeroes.filter((h) => h.id !== featuredUrHero.id);
 
-    // Exact Dual-Banner Drop Rates:
-    // Normal Banner: R 62%, SR 25%, SSR 10%, UR 3%
-    // Limited UR Rate-Up Banner: R 60%, SR 25%, SSR 11.5%, UR 3.5% (75% Featured UR / 25% other URs)
+    // Exact Rebalanced Dual-Banner Drop Rates:
+    // Both Banners: UR 1%, SSR 10%, SR 25%, R 64%
+    // Limited UR Rate-Up Banner: 75% Featured UR / 25% other non-excluded URs when rolling UR
     const rollRarity = (forceSR: boolean, hitSSRPity: boolean, hitURPity: boolean): RarityType => {
       if (hitURPity) return 'UR';
       if (hitSSRPity) return Math.random() <= 0.12 ? 'UR' : 'SSR';
@@ -1582,9 +1877,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             featuredUrHero;
         }
       } else {
-        let pool = HERO_LIST.filter((h) => h.rarity === rarity);
+        // Strictly exclude gachaExcluded heroes (e.g. Goku (God) UR) and SECRET heroes from Gacha pools
+        let pool = getGachaPoolByRarity(rarity);
         if (pool.length === 0) {
-          pool = HERO_LIST.filter((h) => h.rarity === 'SR');
+          pool = getGachaPoolByRarity('SR');
         }
         picked = pool[Math.floor(Math.random() * pool.length)] ?? HERO_LIST[0];
       }
@@ -1867,6 +2163,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const isChBoss = st === STORY_STAGES_PER_CHAPTER;
 
     setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
     setBossWarning(null);
     setIsPaused(false);
     pausedRef.current = false;
@@ -1897,12 +2194,174 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     showToast(`เข้าสู่ด่าน ${ch}-${st} · ${chDef.titleThai}`);
   };
 
+  const handleBuyEvoKey = (): boolean => {
+    const nowMs = Date.now();
+    const cur = syncEvoKeyRegen(profileRef.current, nowMs);
+    if (cur.evoKeys >= EVO_KEY_MAX) {
+      showToast(`กุญแจอีโวเต็มแล้ว (${EVO_KEY_MAX}/${EVO_KEY_MAX})`);
+      return false;
+    }
+    if (cur.gems < EVO_KEY_GEM_COST) {
+      showToast(`เพชรไม่เพียงพอ (ต้องการ ${EVO_KEY_GEM_COST} เพชร)`);
+      return false;
+    }
+    const nextKeys = Math.min(EVO_KEY_MAX, cur.evoKeys + 1);
+    const nextTs = nextKeys >= EVO_KEY_MAX ? null : cur.lastEvoKeyTimestamp;
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems - EVO_KEY_GEM_COST,
+      evoKeys: nextKeys,
+      lastEvoKeyTimestamp: nextTs,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playConfirmChime();
+    showToast(`ซื้อกุญแจอีโว +1 ดอก สำเร็จ! (คงเหลือ ${nextKeys}/${EVO_KEY_MAX})`);
+    return true;
+  };
+
+  const handleStartLightEvoDungeon = (): boolean => {
+    const nowMs = Date.now();
+    const cur = syncEvoKeyRegen(profileRef.current, nowMs);
+    if (
+      cur.evoKeys !== profileRef.current.evoKeys ||
+      cur.lastEvoKeyTimestamp !== profileRef.current.lastEvoKeyTimestamp
+    ) {
+      profileRef.current = cur;
+      setProfile(cur);
+      saveProfile(cur);
+    }
+    if (cur.evoKeys <= 0) {
+      showToast('กุญแจอีโวไม่พอ (0/10) — ซื้อเพิ่ม 150 เพชร หรือรอรีเจนทุก 2 ชั่วโมง');
+      return false;
+    }
+
+    setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
+    setBossWarning(null);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setMode('LightEvoDungeon');
+    modeRef.current = 'LightEvoDungeon';
+    setWave(1);
+    waveRef.current = 1;
+    triggerWaveBanner(1, {
+      isBoss: false,
+      titleOverride: `ดันอีโวธาตุแสง · เวฟ 1/${EVO_DUNGEON_WAVES}`,
+      subtitleOverride: `ชนะครบ 3 เวฟ รับหินอีโวโกคู ×${EVO_DUNGEON_STONE_REWARD} (แพ้ไม่เสียกุญแจ)`,
+    });
+    worldRef.current = createCombatWorld(cur, 1, 'LightEvoDungeon', raidElement, 'Normal');
+    syncSquadHudNow();
+    showToast('เข้าสู่ดันอีโวธาตุแสง! (หักกุญแจเฉพาะตอนชนะเวฟ 3 เท่านั้น)');
+    return true;
+  };
+
+  const handleEvolveHero = (
+    recipeId: string
+  ): { ok: boolean; heroId?: string; isDuplicate?: boolean; message?: string } => {
+    const recipe = EVOLUTION_RECIPES[recipeId];
+    if (!recipe) {
+      return { ok: false, message: 'ไม่พบสูตรวิวัฒนาการนี้' };
+    }
+    const cur = profileRef.current;
+    if (!cur.ownedHeroes[recipe.baseHeroId]) {
+      const baseName = HEROES[recipe.baseHeroId]?.nameThai ?? recipe.baseHeroId;
+      const msg = `ต้องมีฮีโร่ต้นทาง ${baseName} ก่อนจึงจะวิวัฒนาการได้`;
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+    if (recipe.stonesCost > 0 && (cur.gokuEvoStones ?? 0) < recipe.stonesCost) {
+      const msg = `หินอีโวโกคูไม่พอ (ต้องการ ${recipe.stonesCost.toLocaleString()} ชิ้น)`;
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+    const awakeCost = recipe.awakeStonesCost ?? 0;
+    if (awakeCost > 0 && (cur.awakeStones ?? 0) < awakeCost) {
+      const msg = `Awake Stone ไม่พอ (ต้องการ ${awakeCost.toLocaleString()} ชิ้น · รับฟรีได้จากอีเวนท์ GOKU)`;
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+    const killsReq = recipe.killsRequired ?? 0;
+    if (killsReq > 0 && (cur.totalEnemiesKilled ?? 0) < killsReq) {
+      const msg = `คิลศัตรูยังไม่ครบ (${(cur.totalEnemiesKilled ?? 0).toLocaleString()} / ${killsReq.toLocaleString()} ตัว)`;
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+    if (cur.gems < recipe.gemsCost) {
+      const msg = `เพชรไม่พอ (ต้องการ ${recipe.gemsCost.toLocaleString()} เพชร)`;
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+
+    const targetDef = HEROES[recipe.targetHeroId];
+    if (!targetDef) {
+      return { ok: false, message: 'ไม่พบข้อมูลฮีโร่ปลายทาง' };
+    }
+
+    const existing = cur.ownedHeroes[recipe.targetHeroId];
+    const isDuplicate = Boolean(existing);
+    const nextOwned = { ...cur.ownedHeroes };
+
+    if (existing) {
+      nextOwned[recipe.targetHeroId] = {
+        ...existing,
+        shards: (existing.shards ?? 0) + 20,
+      };
+    } else {
+      nextOwned[recipe.targetHeroId] = {
+        id: recipe.targetHeroId,
+        level: Math.min(20, Math.max(1, cur.level)),
+        levelCap: 20,
+        stars: 0,
+        copies: 0,
+        shards: 0,
+        traitId: rollInitialRareTrait().id,
+        equippedDamageId: null,
+        equippedTankId: null,
+        equippedAccessoryId: null,
+      };
+    }
+
+    const updated = incrementQuestMetrics(
+      {
+        ...cur,
+        gems: cur.gems - recipe.gemsCost,
+        gokuEvoStones: Math.max(0, (cur.gokuEvoStones ?? 0) - recipe.stonesCost),
+        awakeStones: Math.max(0, (cur.awakeStones ?? 0) - awakeCost),
+        ownedHeroes: nextOwned,
+      },
+      { anyUpgrades: 1, heroUpgrades: 1 }
+    );
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playWaveClear();
+
+    const rarityLabel = targetDef.rarity === 'SECRET' ? 'SECRET' : targetDef.rarity;
+    const msg = isDuplicate
+      ? `วิวัฒนาการสำเร็จ! ได้รับชิ้นส่วน ${targetDef.nameThai} (${rarityLabel}) +20 ชิ้น!`
+      : `วิวัฒนาการสำเร็จ! ปลดล็อกฮีโร่ ${rarityLabel} พิเศษ ${targetDef.nameThai} แล้ว!`;
+    showToast(msg);
+    return { ok: true, heroId: recipe.targetHeroId, isDuplicate, message: msg };
+  };
+
   const handleSwitchMode = (nextMode: Exclude<GameMode, 'ElementalRaid'>) => {
     if (nextMode === 'Campaign') {
       handleStartStoryStage(profile.maxStoryChapter || 1, profile.maxStoryStage || 1);
       return;
     }
+    if (nextMode === 'LightEvoDungeon') {
+      handleStartLightEvoDungeon();
+      return;
+    }
     setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
     setBossWarning(null);
     setMode(nextMode);
     modeRef.current = nextMode;
@@ -1951,6 +2410,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setCurrentInfiniteWave(1);
     currentInfiniteWaveRef.current = 1;
     setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
     setBossWarning(null);
     setMode('Endless');
     modeRef.current = 'Endless';
@@ -2046,6 +2506,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       let duplicateShardsCount = 0;
 
       for (const hero of HERO_LIST) {
+        // Strictly exclude GOKU (UI) from all redeem codes (Evolution-only SECRET hero)
+        if (hero.id === 'GokuUI') continue;
         const existing = nextOwned[hero.id];
         if (existing) {
           duplicateShardsCount += 1;
@@ -2095,6 +2557,58 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const def = REDEEM_CODES[normalized];
     if (!def) {
       return { ok: false, message: 'รหัสไม่ถูกต้อง' };
+    }
+
+    if (def.unlockHeroId && HEROES[def.unlockHeroId]) {
+      const targetHero = HEROES[def.unlockHeroId];
+      const existing = cur.ownedHeroes[def.unlockHeroId];
+      const isDuplicate = Boolean(existing);
+      const nextOwned = { ...cur.ownedHeroes };
+
+      if (existing) {
+        nextOwned[def.unlockHeroId] = {
+          ...existing,
+          shards: (existing.shards ?? 0) + 20,
+        };
+      } else {
+        nextOwned[def.unlockHeroId] = {
+          id: def.unlockHeroId,
+          level: Math.min(20, Math.max(1, cur.level)),
+          levelCap: 20,
+          stars: 0,
+          copies: 0,
+          shards: 0,
+          traitId: rollInitialRareTrait().id,
+          equippedDamageId: null,
+          equippedTankId: null,
+          equippedAccessoryId: null,
+        };
+      }
+
+      const updated: PlayerProfile = {
+        ...cur,
+        gems: cur.gems + def.gems,
+        gold: cur.gold + def.gold,
+        ownedHeroes: nextOwned,
+        redeemedCodes: [...cur.redeemedCodes, normalized],
+      };
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updated;
+      setProfile(updated);
+      saveProfile(updated);
+      void saveToCloudNow(updated, true);
+      soundFX.playWaveClear();
+
+      const summary = isDuplicate
+        ? `แลกรหัสสำเร็จ! ได้รับชิ้นส่วน ${targetHero.nameThai} (${targetHero.rarity}) +20 ชิ้น!`
+        : `แลกรหัสสำเร็จ! ปลดล็อกฮีโร่พิเศษ ${targetHero.nameThai} (${targetHero.rarity}) เข้าทีมแล้ว!`;
+      showToast(summary);
+      return {
+        ok: true,
+        message: summary,
+        unlockedHeroId: def.unlockHeroId,
+        isDuplicate,
+      };
     }
 
     const updated: PlayerProfile = {
@@ -2235,6 +2749,34 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     return { ok: true, isDuplicate };
   };
 
+  const handleClaimEventGokuAwake = (): { ok: boolean; message?: string } => {
+    const cur = profileRef.current;
+    if (cur.eventGokuAwakeClaimed) {
+      return { ok: false, message: 'คุณรับรางวัลอีเวนท์ GOKU ไปแล้ว' };
+    }
+    if (!cur.ownedHeroes.GokuGod) {
+      const msg = 'ต้องปลดล็อก โกคู (God) ก่อนจึงจะรับ Awake Stone ได้';
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+
+    const updated: PlayerProfile = {
+      ...cur,
+      awakeStones: (cur.awakeStones ?? 0) + 1,
+      eventGokuAwakeClaimed: true,
+    };
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    const msg = 'รับรางวัลอีเวนท์ GOKU สำเร็จ! ได้รับ Awake Stone ×1!';
+    showToast(msg);
+    return { ok: true, message: msg };
+  };
+
   const handleResetSave = () => {
     const fresh = createStarterProfile();
     skipNextCloudDebounceRef.current = true;
@@ -2244,6 +2786,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     currentInfiniteWaveRef.current = 1;
     void saveToCloudNow(fresh, true);
     setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
     setBossWarning(null);
     setMode('Campaign');
     modeRef.current = 'Campaign';
@@ -2317,9 +2860,52 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! ซิงค์เซฟปัจจุบันขึ้นคลาวด์แล้ว`);
     }
     if (loadedProfile) {
-      void syncLeaderboardPersonalBest(loadedProfile.highestWave, nextSession);
+      void syncLeaderboardRecord(loadedProfile, nextSession);
     } else {
-      void syncLeaderboardPersonalBest(profileRef.current.highestWave, nextSession);
+      void syncLeaderboardRecord(profileRef.current, nextSession);
+    }
+  };
+
+  const handleUpdatePlayerName = async (
+    rawName: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const cleanName = rawName.trim();
+    if (cleanName.length < 2 || cleanName.length > 20) {
+      return { ok: false, error: 'ชื่อผู้เล่นต้องมีความยาว 2–20 ตัวอักษร' };
+    }
+    const cur = profileRef.current;
+    const updated: PlayerProfile = {
+      ...cur,
+      playerName: cleanName,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+
+    const activeSession = authSessionRef.current;
+    if (activeSession) {
+      const nextSess: CloudPlayerSession = { ...activeSession, username: cleanName };
+      setAuthSession(nextSess);
+      authSessionRef.current = nextSess;
+      if (isSupabaseConfigured) {
+        await uploadCloudSave(activeSession.id, cleanName, updated);
+        await syncLeaderboardRecord(updated, nextSess);
+        await refreshLeaderboard();
+      }
+    }
+    showToast(`เปลี่ยนชื่อผู้เล่นเป็น "${cleanName}" สำเร็จ!`);
+    return { ok: true };
+  };
+
+  const handleTriggerGoogleLogin = async () => {
+    if (!isSupabaseConfigured) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const res = await signInWithGoogleOAuth();
+    if (!res.ok) {
+      setAuthModalOpen(true);
     }
   };
 
@@ -2349,18 +2935,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
   const isRaidMode = mode === 'ElementalRaid';
   const isStoryMode = mode === 'Campaign';
+  const isEvoDungeonMode = mode === 'LightEvoDungeon';
   const activeStoryChapterDef = getStoryChapter(storyChapter);
-  const isBossWave = isRaidMode || (isStoryMode ? storyStage === STORY_STAGES_PER_CHAPTER : wave % 5 === 0);
+  const isBossWave =
+    isRaidMode ||
+    (isEvoDungeonMode
+      ? wave >= EVO_DUNGEON_WAVES
+      : isStoryMode
+        ? storyStage === STORY_STAGES_PER_CHAPTER
+        : wave % 5 === 0);
   const activeBossElement: ElementType | null = isRaidMode
     ? raidElement
-    : isStoryMode
-      ? activeStoryChapterDef.element
-      : bossHud?.element ??
-        (isBossWave
-          ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
-            BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
-            'Dark'
-          : null);
+    : isEvoDungeonMode
+      ? 'Light'
+      : isStoryMode
+        ? activeStoryChapterDef.element
+        : bossHud?.element ??
+          (isBossWave
+            ? worldRef.current?.enemies.find((e) => e.isBoss)?.element ??
+              BOSS_TEMPLATES[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length]?.element ??
+              'Dark'
+            : null);
   const stageBg = resolveStageBackground({
     mode,
     isBossWave,
@@ -2369,9 +2964,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   });
   const bossIn = isBossWave
     ? 0
-    : isStoryMode
-      ? Math.max(0, STORY_STAGES_PER_CHAPTER - storyStage)
-      : 5 - (wave % 5);
+    : isEvoDungeonMode
+      ? Math.max(0, EVO_DUNGEON_WAVES - wave)
+      : isStoryMode
+        ? Math.max(0, STORY_STAGES_PER_CHAPTER - storyStage)
+        : 5 - (wave % 5);
   const expNeeded = getExpNeeded(profile.level);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, expNeeded)) * 100));
   const summonBadge = Math.floor(profile.gems / 100);
@@ -2721,13 +3318,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           </div>
 
-          {/* Stage / Wave Counter (Story 1-1~6-6, Infinite, Tower, Raid) */}
+          {/* Stage / Wave Counter (Story 1-1~6-6, Infinite, Tower, Raid, Evo Dungeon) */}
           <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
             {isStoryMode && (
               <GlowingElementOrb element={activeStoryChapterDef.element} size={isShortLandscape ? 16 : 19} />
             )}
             {isRaidMode && (
               <GlowingElementOrb element={raidElement} size={isShortLandscape ? 16 : 19} />
+            )}
+            {isEvoDungeonMode && (
+              <GlowingElementOrb element="Light" size={isShortLandscape ? 16 : 19} />
             )}
             <span
               className={`gui-float-text font-pixel-retro text-[11px] font-bold tracking-wide tabular-nums sm:text-xs ${
@@ -2738,9 +3338,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 ? `ด่าน ${storyChapter}-${storyStage}`
                 : isRaidMode
                   ? `RAID W.${wave}`
-                  : mode === 'InfiniteTower'
-                    ? `หอคอย ชั้น ${wave}`
-                    : `WAVE ${wave}`}
+                  : isEvoDungeonMode
+                    ? `ดันอีโวแสง ${wave}/${EVO_DUNGEON_WAVES}`
+                    : mode === 'InfiniteTower'
+                      ? `หอคอย ชั้น ${wave}`
+                      : `WAVE ${wave}`}
             </span>
             <span
               className={`gui-float-text flex items-center gap-1 text-[11px] font-bold tabular-nums ${
@@ -2756,9 +3358,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   ? raidEnrageTier > 0
                     ? `Enrage ${raidEnrageTier}`
                     : ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai
-                  : isBossWave
-                    ? 'คลื่นบอส!'
-                    : `บอสอีก ${bossIn}`}
+                  : isEvoDungeonMode
+                    ? isBossWave
+                      ? 'BOSS แสงสวรรค์ · +40 หินอีโว'
+                      : `แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`
+                    : isBossWave
+                      ? 'คลื่นบอส!'
+                      : `บอสอีก ${bossIn}`}
             </span>
             {mode === 'Endless' && wave > 1 && (
               <button
@@ -2797,41 +3403,48 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </span>
           </div>
 
-          {/* Special Event: Free SECRET Hero (Frameless Pixel Icon + Pulsing Red ! Dot) */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setActiveTab('Events');
-            }}
-            title="อีเว้นท์พิเศษ: รับฟรีฮีโร่ SECRET ลูลูช วิทาเนีย"
-            className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
-              activeTab === 'Events' ? 'scale-105 text-rose-200' : 'text-white'
-            }`}
-          >
-            <span className="relative inline-flex shrink-0">
-              <PixelUiIcon
-                src={UI_ICON_URLS.event}
-                alt="อีเว้นท์"
-                size={isShortLandscape ? 20 : 24}
-                className={
-                  activeTab === 'Events'
-                    ? 'drop-shadow-[0_0_9px_rgba(244,63,94,0.95)]'
-                    : !profile.eventLelouchClaimed
-                      ? 'drop-shadow-[0_0_7px_rgba(244,63,94,0.75)]'
-                      : ''
-                }
-              />
-              {!profile.eventLelouchClaimed && (
-                <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                  !
+          {/* Special Events Hub (Frameless Pixel Icon + Pulsing Red ! Dot) */}
+          {(() => {
+            const hasClaimableEvent =
+              !profile.eventLelouchClaimed ||
+              (Boolean(profile.ownedHeroes.GokuGod) && !profile.eventGokuAwakeClaimed);
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playModalOpen();
+                  setActiveTab('Events');
+                }}
+                title="อีเวนท์พิเศษ: อีเวนท์ GOKU (Awake Stone) & จักรพรรดิกบฏ (ลูลูช)"
+                className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
+                  activeTab === 'Events' ? 'scale-105 text-rose-200' : 'text-white'
+                }`}
+              >
+                <span className="relative inline-flex shrink-0">
+                  <PixelUiIcon
+                    src={UI_ICON_URLS.event}
+                    alt="อีเวนท์"
+                    size={isShortLandscape ? 20 : 24}
+                    className={
+                      activeTab === 'Events'
+                        ? 'drop-shadow-[0_0_9px_rgba(244,63,94,0.95)]'
+                        : hasClaimableEvent
+                          ? 'drop-shadow-[0_0_7px_rgba(244,63,94,0.75)]'
+                          : ''
+                    }
+                  />
+                  {hasClaimableEvent && (
+                    <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                      !
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
-            <span className="gui-float-text text-[11px] font-bold text-rose-200 whitespace-nowrap">
-              อีเว้นท์
-            </span>
-          </button>
+                <span className="gui-float-text text-[11px] font-bold text-rose-200 whitespace-nowrap">
+                  อีเวนท์
+                </span>
+              </button>
+            );
+          })()}
 
           {/* Quests (Frameless Pixel Icon + Floating Red Badge) */}
           <button
@@ -3675,39 +4288,286 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               })}
             </div>
 
-            {/* Frameless Floating Speaker Mute / Unmute Toggle */}
-            <button
-              type="button"
-              data-mute-toggle="true"
-              onClick={() => soundEngine.toggleMute()}
-              aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
-              title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
-              className="pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none"
-            >
-              <span className="relative inline-flex items-center justify-center">
-                <PixelUiIcon
-                  src={UI_ICON_URLS.audio}
-                  alt={muted ? 'ปิดเสียง' : 'เสียง'}
-                  size={isLandscape ? (isShortLandscape ? 24 : 28) : 32}
-                  className={muted ? 'opacity-55 grayscale' : ''}
-                />
-                {muted && (
-                  <span className="pointer-events-none absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 font-mono text-[9px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                    ✕
+            {/* Bottom-Left Frameless Battle Statistics Log + Audio Controls */}
+            <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1' : 'gap-2'}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setBattleLogOpen((prev) => !prev);
+                }}
+                aria-label="เปิดหรือปิดสถิติต่อสู้เรียลไทม์"
+                title="สถิติต่อสู้เรียลไทม์ (DMG / TANK / HEAL)"
+                className={`pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none ${
+                  battleLogOpen ? 'scale-105' : 'opacity-90 hover:opacity-100'
+                }`}
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  <PixelUiIcon
+                    src={UI_ICON_URLS.battleLog}
+                    alt="สถิติต่อสู้"
+                    size={isLandscape ? (isShortLandscape ? 24 : 28) : 32}
+                    className={
+                      battleLogOpen
+                        ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]'
+                        : ''
+                    }
+                  />
+                </span>
+                <span
+                  className={`gui-float-text whitespace-nowrap font-bold leading-none ${
+                    isShortLandscape ? 'text-[9px]' : 'text-[9.5px] sm:text-[10px]'
+                  } ${battleLogOpen ? 'text-amber-200' : 'text-white'}`}
+                >
+                  สถิติต่อสู้
+                </span>
+              </button>
+
+              {/* Frameless Floating Speaker Mute / Unmute Toggle */}
+              <button
+                type="button"
+                data-mute-toggle="true"
+                onClick={() => soundEngine.toggleMute()}
+                aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
+                title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
+                className="pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none"
+              >
+                <span className="relative inline-flex items-center justify-center">
+                  <PixelUiIcon
+                    src={UI_ICON_URLS.audio}
+                    alt={muted ? 'ปิดเสียง' : 'เสียง'}
+                    size={isLandscape ? (isShortLandscape ? 24 : 28) : 32}
+                    className={muted ? 'opacity-55 grayscale' : ''}
+                  />
+                  {muted && (
+                    <span className="pointer-events-none absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 font-mono text-[9px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                      ✕
+                    </span>
+                  )}
+                </span>
+                {!isShortLandscape && (
+                  <span
+                    className={`gui-float-text whitespace-nowrap text-[9.5px] font-bold leading-none ${
+                      muted ? 'text-rose-300' : 'text-amber-200'
+                    }`}
+                  >
+                    {muted ? 'ปิดเสียง' : 'เสียง'}
                   </span>
                 )}
-              </span>
-              {!isShortLandscape && (
-                <span
-                  className={`gui-float-text whitespace-nowrap text-[9.5px] font-bold leading-none ${
-                    muted ? 'text-rose-300' : 'text-amber-200'
-                  }`}
-                >
-                  {muted ? 'ปิดเสียง' : 'เสียง'}
-                </span>
-              )}
-            </button>
+              </button>
+            </div>
           </nav>
+
+          {/* Compact Real-Time Battle Statistics Log Overlay (Semi-Transparent Dark Glass) */}
+          {battleLogOpen && activeTab === 'Play' && (() => {
+            const fmtStat = (v: number): string => {
+              if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M`;
+              if (v >= 10_000) return `${(v / 1_000).toFixed(1)}K`;
+              if (v >= 1_000) return `${(v / 1_000).toFixed(2)}K`;
+              return Math.round(v).toLocaleString();
+            };
+
+            const totalDmg = battleStatsSnap.reduce((s, r) => s + r.damageDealt, 0);
+            const totalTank = battleStatsSnap.reduce((s, r) => s + r.damageTaken, 0);
+            const totalHeal = battleStatsSnap.reduce((s, r) => s + r.healingDone, 0);
+            const maxDmg = Math.max(1, ...battleStatsSnap.map((r) => r.damageDealt));
+            const maxTank = Math.max(1, ...battleStatsSnap.map((r) => r.damageTaken));
+            const maxHeal = Math.max(1, ...battleStatsSnap.map((r) => r.healingDone));
+            const sortedRows = [...battleStatsSnap].sort((a, b) => b.damageDealt - a.damageDealt);
+            const topDpsHeroId = totalDmg > 0 ? sortedRows[0]?.heroId : null;
+            const stageContextLabel =
+              mode === 'Campaign'
+                ? `ด่าน ${storyChapter}-${storyStage}`
+                : mode === 'LightEvoDungeon'
+                  ? `ดันอีโวฯ ${wave}/${EVO_DUNGEON_WAVES}`
+                  : mode === 'ElementalRaid'
+                    ? `เรดบอส W${wave}`
+                    : `คลื่น ${wave}`;
+
+            return (
+              <aside
+                aria-label="สถิติต่อสู้เรียลไทม์"
+                className="pointer-events-auto absolute top-11 left-13 z-35 flex w-[268px] max-h-[calc(100%-3.5rem)] flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950/85 text-white shadow-[0_14px_36px_rgba(0,0,0,0.72)] backdrop-blur-md sm:top-14 sm:left-16 sm:w-[318px]"
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-slate-900/75 px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PixelUiIcon src={UI_ICON_URLS.battleLog} alt="สถิติต่อสู้" size={20} />
+                    <div className="min-w-0">
+                      <h3 className="truncate text-xs font-extrabold tracking-wide text-amber-200">
+                        สถิติต่อสู้
+                      </h3>
+                      <p className="truncate text-[10px] font-semibold text-slate-400">
+                        {stageContextLabel} · อัปเดตสด
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        if (worldRef.current) {
+                          resetBattleStats(worldRef.current);
+                          syncSquadHudNow();
+                        }
+                      }}
+                      title="รีเซ็ตสถิติรอบนี้"
+                      className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/8 px-2 py-1 text-[10px] font-bold text-slate-200 transition hover:border-amber-300/50 hover:bg-amber-400/15 hover:text-amber-200"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>รีเซ็ตสถิติ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setBattleLogOpen(false);
+                      }}
+                      aria-label="ปิดหน้าต่างสถิติต่อสู้"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-white/10 bg-white/5 text-slate-300 transition hover:border-rose-400/50 hover:bg-rose-500/20 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Per-Hero Live Combat Bars */}
+                <div className="flex-1 space-y-2 overflow-y-auto p-2.5">
+                  {sortedRows.map((row) => {
+                    const def = HEROES[row.heroId];
+                    if (!def) return null;
+                    const dmgPct = totalDmg > 0 ? Math.round((row.damageDealt / totalDmg) * 100) : 0;
+                    const tankPct = totalTank > 0 ? Math.round((row.damageTaken / totalTank) * 100) : 0;
+                    const healPct = totalHeal > 0 ? Math.round((row.healingDone / totalHeal) * 100) : 0;
+                    const dmgWidth = totalDmg > 0 ? Math.max(row.damageDealt > 0 ? 4 : 0, (row.damageDealt / maxDmg) * 100) : 0;
+                    const tankWidth = totalTank > 0 ? Math.max(row.damageTaken > 0 ? 4 : 0, (row.damageTaken / maxTank) * 100) : 0;
+                    const healWidth = totalHeal > 0 ? Math.max(row.healingDone > 0 ? 4 : 0, (row.healingDone / maxHeal) * 100) : 0;
+                    const isMvp = topDpsHeroId === row.heroId;
+
+                    return (
+                      <div
+                        key={row.heroId}
+                        className="rounded-lg border border-white/10 bg-slate-900/65 p-2"
+                      >
+                        <div className="mb-1.5 flex items-center gap-2">
+                          <HeroPortraitFrame
+                            heroId={def.id}
+                            size={36}
+                            showRarityTag={false}
+                            showRoleBadge={false}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[11px] font-extrabold text-white">
+                                {def.nameThai}
+                              </span>
+                              {isMvp && (
+                                <span className="shrink-0 rounded bg-amber-400/20 px-1 py-0.5 text-[9px] font-extrabold text-amber-300">
+                                  MVP
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5">
+                              <ElementCrest element={def.element} size={13} />
+                              <RoleEmblem role={def.role} size={13} />
+                              <span className="text-[9.5px] font-semibold text-slate-400">
+                                {def.roleThai}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          {/* 1. Damage Dealt (DMG) — Crimson-Orange */}
+                          <div>
+                            <div className="mb-0.5 flex items-center justify-between text-[10px] leading-none">
+                              <span className="font-bold text-orange-300">ดาเมจที่ทำ</span>
+                              <span
+                                title={row.damageDealt.toLocaleString()}
+                                className="font-mono font-bold text-orange-100 tabular-nums"
+                              >
+                                {fmtStat(row.damageDealt)}{' '}
+                                <span className="text-[9px] text-orange-300/80">({dmgPct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-rose-600 via-orange-500 to-amber-400 transition-[width] duration-150"
+                                style={{ width: `${dmgWidth}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* 2. Damage Taken (TANK) — Amber-Blue */}
+                          <div>
+                            <div className="mb-0.5 flex items-center justify-between text-[10px] leading-none">
+                              <span className="font-bold text-sky-300">ดาเมจที่รับ</span>
+                              <span
+                                title={row.damageTaken.toLocaleString()}
+                                className="font-mono font-bold text-sky-100 tabular-nums"
+                              >
+                                {fmtStat(row.damageTaken)}{' '}
+                                <span className="text-[9px] text-sky-300/80">({tankPct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-sky-600 via-cyan-400 to-amber-300 transition-[width] duration-150"
+                                style={{ width: `${tankWidth}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          {/* 3. Healing / Shield Done (HEAL) — Emerald-Green */}
+                          <div>
+                            <div className="mb-0.5 flex items-center justify-between text-[10px] leading-none">
+                              <span className="font-bold text-emerald-300">ฮีลทั้งหมด</span>
+                              <span
+                                title={row.healingDone.toLocaleString()}
+                                className="font-mono font-bold text-emerald-100 tabular-nums"
+                              >
+                                {fmtStat(row.healingDone)}{' '}
+                                <span className="text-[9px] text-emerald-300/80">({healPct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800/90">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-emerald-600 via-emerald-400 to-teal-300 transition-[width] duration-150"
+                                style={{ width: `${healWidth}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Team Summary Footer */}
+                <div className="grid grid-cols-3 gap-1 border-t border-white/10 bg-slate-900/80 px-2.5 py-1.5 text-center">
+                  <div>
+                    <div className="text-[9px] font-bold text-orange-300/85">รวม DMG</div>
+                    <div className="font-mono text-[10.5px] font-extrabold text-orange-100 tabular-nums">
+                      {fmtStat(totalDmg)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] font-bold text-sky-300/85">รวม TANK</div>
+                    <div className="font-mono text-[10.5px] font-extrabold text-sky-100 tabular-nums">
+                      {fmtStat(totalTank)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[9px] font-bold text-emerald-300/85">รวม HEAL</div>
+                    <div className="font-mono text-[10.5px] font-extrabold text-emerald-100 tabular-nums">
+                      {fmtStat(totalHeal)}
+                    </div>
+                  </div>
+                </div>
+              </aside>
+            );
+          })()}
           {/* Dynamic Stage Backgrounds with Smooth CSS Crossfade Transition */}
           {ALL_STAGE_BACKGROUND_URLS.map((bgUrl) => {
             const isActiveBg = stageBg.url === bgUrl;
@@ -3993,6 +4853,122 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
+          {/* Light Evolution Dungeon Victory Loot Modal */}
+          {evoDungeonVictory && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080F]/82 p-3 backdrop-blur-xs">
+              <ChamferedModalFrame className="relative w-full max-w-md p-3.5 shadow-[0_0_44px_rgba(251,191,36,0.45)]">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PixelUiIcon src={UI_ICON_URLS.evoDungeon} alt="ดันอีโวธาตุแสง" size={32} />
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] font-bold text-amber-300 uppercase">
+                        LIGHT EVOLUTION DUNGEON · CLEARED 3/3
+                      </div>
+                      <h3 className="truncate font-display text-sm font-black text-[#FFF2CC]">
+                        พิชิตดันอีโวธาตุแสงสำเร็จ!
+                      </h3>
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-400/50 bg-amber-950/70 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200 tabular-nums">
+                    <PixelUiIcon src={UI_ICON_URLS.evoKey} alt="กุญแจอีโว" size={14} />
+                    {evoDungeonVictory.keysLeft}/{EVO_KEY_MAX}
+                  </span>
+                </div>
+
+                {/* Featured Loot Banner: Goku Evolution Stones x40 */}
+                <div className="rounded-xl border border-amber-400/70 bg-gradient-to-r from-[#3B1712]/90 via-[#2C1628]/90 to-[#14172D]/95 p-3 shadow-[0_0_24px_rgba(251,191,36,0.22)]">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-amber-300/75 bg-amber-950/70 shadow-[0_0_16px_rgba(244,63,94,0.45)]">
+                        <PixelUiIcon
+                          src={UI_ICON_URLS.evoStoneGoku}
+                          alt="หินอีโวโกคู"
+                          size={38}
+                        />
+                      </div>
+                      <div>
+                        <div className="font-display text-xs font-extrabold text-amber-200">
+                          หินอีโวโกคู (Goku Evo Stone)
+                        </div>
+                        <div className="font-mono text-[10.5px] text-slate-300 tabular-nums">
+                          สะสมแล้ว {evoDungeonVictory.totalStones.toLocaleString()} / 2,000 ชิ้น
+                        </div>
+                      </div>
+                    </div>
+                    <div className="font-mono text-xl font-black text-amber-300 tabular-nums drop-shadow">
+                      +{evoDungeonVictory.stones}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                      <CurrencyKitIcon kind="gold" size={14} />
+                      <span>ทองที่ได้รับ</span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#FFF2CC] tabular-nums">
+                      +{evoDungeonVictory.gold.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#12172A] px-2.5 py-2">
+                    <div className="text-[10px] text-slate-300">EXP ทีม</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                      +{evoDungeonVictory.exp.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      const ok = handleStartLightEvoDungeon();
+                      if (!ok) {
+                        setEvoDungeonVictory(null);
+                        setActiveTab('Modes');
+                      }
+                    }}
+                  >
+                    <RefreshCw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">
+                      {evoDungeonVictory.keysLeft > 0 ? 'ลงดันอีกรอบ' : 'ซื้อกุญแจ'}
+                    </span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px] text-amber-200"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setEvoDungeonVictory(null);
+                      setActiveTab('Heroes');
+                    }}
+                  >
+                    <span className="truncate">ไปหน้าอีโว</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setEvoDungeonVictory(null);
+                      setActiveTab('Modes');
+                    }}
+                  >
+                    <Flag className="h-3 w-3 shrink-0 text-[#E6C786]" />
+                    <span className="truncate">เลือกโหมด</span>
+                  </ChamferButton>
+                </div>
+              </ChamferedModalFrame>
+            </div>
+          )}
+
           {/* Large Center "WAVE X" Arcade Banner */}
           {waveBanner && (
             <div
@@ -4103,17 +5079,33 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onRestartInfiniteWave1={handleRestartInfiniteFromWave1}
             onStartStoryStage={handleStartStoryStage}
             onStartElementalRaid={handleStartElementalRaid}
+            onStartLightEvoDungeon={handleStartLightEvoDungeon}
+            onBuyEvoKey={handleBuyEvoKey}
+            onEvolveHero={handleEvolveHero}
             onResetSave={handleResetSave}
             onClaimQuest={handleClaimQuest}
             onRedeemCode={handleRedeemCode}
             onClaimLoginDay={handleClaimLoginDay}
             onClaimEventLelouch={handleClaimEventLelouch}
+            onClaimEventGokuAwake={handleClaimEventGokuAwake}
             authSession={authSession}
             leaderboardEntries={leaderboardEntries}
             leaderboardLoading={leaderboardLoading}
             leaderboardSource={leaderboardSource}
+            leaderboardSortBy={leaderboardSortBy}
+            leaderboardTotalCount={leaderboardTotalCount}
+            leaderboardError={leaderboardError}
+            onChangeLeaderboardSort={(nextSort) => {
+              setLeaderboardSortBy(nextSort);
+              void refreshLeaderboard(nextSort);
+            }}
             onRefreshLeaderboard={() => {
               void refreshLeaderboard();
+            }}
+            onUpdatePlayerName={handleUpdatePlayerName}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onGoogleLogin={() => {
+              void handleTriggerGoogleLogin();
             }}
           />
         </main>

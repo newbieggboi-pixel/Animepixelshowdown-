@@ -25,7 +25,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: false,
+        detectSessionInUrl: true,
       },
     })
   : null;
@@ -61,16 +61,39 @@ export function usernameToSyntheticEmail(username: string): string {
 
 export function extractUsernameFromUser(user: User | null | undefined): string {
   if (!user) return '';
-  const metaName =
-    typeof user.user_metadata?.username === 'string'
-      ? user.user_metadata.username.trim()
-      : '';
-  if (metaName) return metaName;
+  const meta = user.user_metadata as Record<string, unknown> | undefined;
+  const candidateKeys = ['username', 'full_name', 'name', 'preferred_username'];
+  for (const key of candidateKeys) {
+    const val = meta?.[key];
+    if (typeof val === 'string' && val.trim()) {
+      return val.trim();
+    }
+  }
 
   if (typeof user.email === 'string' && user.email.includes('@')) {
     return user.email.split('@')[0];
   }
   return 'Player';
+}
+
+export async function signInWithGoogleOAuth(): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase || !isSupabaseConfigured) {
+    return { ok: false, error: 'ยังไม่ได้ตั้งค่า Supabase (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)' };
+  }
+  try {
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      },
+    });
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'ไม่สามารถเปิดหน้าล็อกอิน Google ได้ในขณะนี้' };
+  }
 }
 
 export function translateSupabaseAuthError(message: string | undefined | null): string {
@@ -182,22 +205,29 @@ export async function fetchCloudSave(userId: string): Promise<{
   }
 }
 
-// ==================== WAVE LEADERBOARD (public.leaderboard) ====================
+// ==================== LIVE ONLINE LEADERBOARD (public.leaderboard) ====================
 // Expected Supabase table schema:
 // create table if not exists public.leaderboard (
 //   user_id text primary key,
-//   username text not null default 'gueast',
+//   player_name text not null default 'Player',
+//   avatar_hero_id text not null default 'GoldenWarrior',
 //   highest_wave integer not null default 1,
+//   highest_chapter integer not null default 1,
+//   squad_power bigint not null default 0,
 //   updated_at timestamptz not null default now()
 // );
 
-const GUEST_LEADERBOARD_ID_KEY = 'pixel_showdown_guest_id_v1';
-export const GUEST_DISPLAY_NAME = 'gueast';
+export const GUEST_DISPLAY_NAME = 'Guest';
+
+export type LeaderboardSortBy = 'highest_wave' | 'squad_power';
 
 export interface LeaderboardEntry {
   userId: string;
-  username: string;
+  playerName: string;
+  avatarHeroId: string;
   highestWave: number;
+  highestChapter: number;
+  squadPower: number;
   updatedAt: string;
   isCurrentPlayer?: boolean;
 }
@@ -205,163 +235,173 @@ export interface LeaderboardEntry {
 interface LeaderboardRow {
   user_id?: string | null;
   id?: string | null;
+  player_name?: string | null;
   username?: string | null;
+  avatar_hero_id?: string | null;
   highest_wave?: number | null;
+  highest_chapter?: number | null;
+  squad_power?: number | null;
   updated_at?: string | null;
 }
 
-export function getOrCreateGuestLeaderboardId(): string {
-  if (typeof window === 'undefined') return 'guest_local';
-  try {
-    const existing = window.localStorage.getItem(GUEST_LEADERBOARD_ID_KEY);
-    if (existing && existing.trim().length >= 6) return existing.trim();
-    const generated = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-    window.localStorage.setItem(GUEST_LEADERBOARD_ID_KEY, generated);
-    return generated;
-  } catch {
-    return 'guest_local';
-  }
-}
-
-export function resolveLeaderboardIdentity(session: CloudPlayerSession | null): {
+export interface UpsertLeaderboardParams {
   userId: string;
-  username: string;
-  isGuest: boolean;
-} {
-  if (session && session.id) {
-    return {
-      userId: session.id,
-      username: session.username.trim() || GUEST_DISPLAY_NAME,
-      isGuest: false,
-    };
-  }
-  return {
-    userId: getOrCreateGuestLeaderboardId(),
-    username: GUEST_DISPLAY_NAME,
-    isGuest: true,
-  };
+  playerName: string;
+  avatarHeroId: string;
+  highestWave: number;
+  highestChapter: number;
+  squadPower: number;
 }
 
-export async function upsertLeaderboardWave(
-  userId: string,
-  username: string,
-  highestWave: number
-): Promise<{ ok: boolean; offline?: boolean; error?: string }> {
+export async function upsertLeaderboardRecord(
+  params: UpsertLeaderboardParams
+): Promise<{ ok: boolean; error?: string }> {
   if (!supabase || !isSupabaseConfigured) {
-    return { ok: false, offline: true };
+    return { ok: false, error: 'Supabase is not configured' };
   }
 
-  const safeWave = Math.max(1, Math.floor(highestWave));
-  const safeName = username.trim() || GUEST_DISPLAY_NAME;
+  const safeName = params.playerName.trim().slice(0, 20) || 'Player';
+  const safeAvatar = params.avatarHeroId.trim() || 'GoldenWarrior';
+  const safeWave = Math.max(1, Math.floor(params.highestWave));
+  const safeChapter = Math.max(1, Math.floor(params.highestChapter));
+  const safePower = Math.max(0, Math.floor(params.squadPower));
+  const nowIso = new Date().toISOString();
 
   try {
     const { error } = await supabase.from('leaderboard').upsert(
       {
-        user_id: userId,
-        username: safeName,
+        user_id: params.userId,
+        player_name: safeName,
+        avatar_hero_id: safeAvatar,
         highest_wave: safeWave,
-        updated_at: new Date().toISOString(),
+        highest_chapter: safeChapter,
+        squad_power: safePower,
+        updated_at: nowIso,
       },
       { onConflict: 'user_id' }
     );
+
     if (error) {
+      // Fallback for legacy schema that still uses `username` instead of `player_name`
+      const lower = error.message.toLowerCase();
+      if (lower.includes('player_name') || lower.includes('avatar_hero_id') || lower.includes('squad_power')) {
+        const legacyRes = await supabase.from('leaderboard').upsert(
+          {
+            user_id: params.userId,
+            username: safeName,
+            highest_wave: safeWave,
+            updated_at: nowIso,
+          },
+          { onConflict: 'user_id' }
+        );
+        if (!legacyRes.error) return { ok: true };
+        return { ok: false, error: legacyRes.error.message };
+      }
       return { ok: false, error: error.message };
     }
     return { ok: true };
   } catch {
-    return { ok: false, offline: true, error: 'ไม่สามารถอัปเดตอันดับบนคลาวด์ได้' };
+    return { ok: false, error: 'ไม่สามารถอัปเดตอันดับบน Supabase ได้' };
   }
 }
 
-export async function fetchWaveLeaderboard(localPlayer: {
-  userId: string;
-  username: string;
-  highestWave: number;
+export async function fetchLiveLeaderboard(options: {
+  sortBy: LeaderboardSortBy;
+  currentUserId?: string | null;
 }): Promise<{
   entries: LeaderboardEntry[];
-  source: 'cloud' | 'local';
+  totalCount: number;
+  source: 'online' | 'offline';
   error?: string;
 }> {
-  const safeLocalWave = Math.max(1, Math.floor(localPlayer.highestWave));
-  const safeLocalName = localPlayer.username.trim() || GUEST_DISPLAY_NAME;
-  const localEntry: LeaderboardEntry = {
-    userId: localPlayer.userId,
-    username: safeLocalName,
-    highestWave: safeLocalWave,
-    updatedAt: new Date().toISOString(),
-    isCurrentPlayer: true,
-  };
-
   if (!supabase || !isSupabaseConfigured) {
     return {
-      entries: [localEntry],
-      source: 'local',
+      entries: [],
+      totalCount: 0,
+      source: 'offline',
+      error: 'ยังไม่ได้ตั้งค่า VITE_SUPABASE_URL และ VITE_SUPABASE_ANON_KEY',
     };
   }
 
+  const orderColumn = options.sortBy === 'squad_power' ? 'squad_power' : 'highest_wave';
+
   try {
-    const { data, error } = await supabase
+    let query = supabase
       .from('leaderboard')
-      .select('user_id, username, highest_wave, updated_at')
-      .order('highest_wave', { ascending: false })
+      .select('*', { count: 'exact' })
+      .order(orderColumn, { ascending: false, nullsFirst: false })
       .order('updated_at', { ascending: true })
       .limit(50);
 
-    if (error || !Array.isArray(data)) {
+    let { data, count, error } = await query;
+
+    // If squad_power column doesn't exist yet on older table, retry sorting by highest_wave
+    if (error && options.sortBy === 'squad_power' && error.message.toLowerCase().includes('squad_power')) {
+      const retry = await supabase
+        .from('leaderboard')
+        .select('*', { count: 'exact' })
+        .order('highest_wave', { ascending: false })
+        .order('updated_at', { ascending: true })
+        .limit(50);
+      data = retry.data;
+      count = retry.count;
+      error = retry.error;
+    }
+
+    if (error) {
       return {
-        entries: [localEntry],
-        source: 'local',
-        error: error?.message,
+        entries: [],
+        totalCount: 0,
+        source: 'online',
+        error: error.message,
       };
     }
 
+    const rows = Array.isArray(data) ? (data as LeaderboardRow[]) : [];
     const normalized: LeaderboardEntry[] = [];
-    let matchedLocal = false;
 
-    for (const raw of data as LeaderboardRow[]) {
+    for (const raw of rows) {
       const uid = String(raw.user_id ?? raw.id ?? '').trim();
       if (!uid) continue;
-      const isMe = uid === localPlayer.userId;
-      const rawWave = Math.max(1, Math.floor(Number(raw.highest_wave) || 1));
-      const rowName =
-        typeof raw.username === 'string' && raw.username.trim()
-          ? raw.username.trim()
-          : GUEST_DISPLAY_NAME;
+      const rawName =
+        typeof raw.player_name === 'string' && raw.player_name.trim()
+          ? raw.player_name.trim()
+          : typeof raw.username === 'string' && raw.username.trim()
+            ? raw.username.trim()
+            : 'ผู้กล้า';
 
-      if (isMe) {
-        matchedLocal = true;
-        normalized.push({
-          userId: uid,
-          username: safeLocalName,
-          highestWave: Math.max(rawWave, safeLocalWave),
-          updatedAt: raw.updated_at ?? new Date().toISOString(),
-          isCurrentPlayer: true,
-        });
-      } else {
-        normalized.push({
-          userId: uid,
-          username: rowName,
-          highestWave: rawWave,
-          updatedAt: raw.updated_at ?? '',
-          isCurrentPlayer: false,
-        });
-      }
+      normalized.push({
+        userId: uid,
+        playerName: rawName,
+        avatarHeroId:
+          typeof raw.avatar_hero_id === 'string' && raw.avatar_hero_id.trim()
+            ? raw.avatar_hero_id.trim()
+            : 'GoldenWarrior',
+        highestWave: Math.max(1, Math.floor(Number(raw.highest_wave) || 1)),
+        highestChapter: Math.max(1, Math.floor(Number(raw.highest_chapter) || 1)),
+        squadPower: Math.max(0, Math.floor(Number(raw.squad_power) || 0)),
+        updatedAt: raw.updated_at ?? '',
+        isCurrentPlayer: Boolean(options.currentUserId && uid === options.currentUserId),
+      });
     }
 
-    if (!matchedLocal) {
-      normalized.push(localEntry);
+    if (options.sortBy === 'squad_power') {
+      normalized.sort((a, b) => b.squadPower - a.squadPower || b.highestWave - a.highestWave);
+    } else {
+      normalized.sort((a, b) => b.highestWave - a.highestWave || b.squadPower - a.squadPower);
     }
-
-    normalized.sort((a, b) => b.highestWave - a.highestWave);
 
     return {
       entries: normalized.slice(0, 50),
-      source: 'cloud',
+      totalCount: typeof count === 'number' ? count : normalized.length,
+      source: 'online',
     };
   } catch {
     return {
-      entries: [localEntry],
-      source: 'local',
+      entries: [],
+      totalCount: 0,
+      source: 'online',
+      error: 'ไม่สามารถเชื่อมต่อตาราง public.leaderboard ได้ในขณะนี้',
     };
   }
 }
