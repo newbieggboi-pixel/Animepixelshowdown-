@@ -7,7 +7,7 @@ import {
   type ElementType,
   type RarityType,
 } from '../game/data';
-import { PixelHeroSprite, RarityBadge } from '../game/pixelSprites';
+import { PixelHeroSprite, RarityBadge, RoleEmblem } from '../game/pixelSprites';
 import { SPRITE_COL } from '../game/spriteSheet';
 import { soundFX } from '../game/sound';
 import { CurrencyKitIcon, GlowingElementOrb } from './ModernUiKit';
@@ -245,14 +245,21 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
                   </div>
                 )}
 
-                {/* Top Section: Rarity Badge + Pixel-Art Element Emblem */}
+                {/* Top Section: Rarity Badge + Pixel-Art Element & Role Emblems */}
                 <div className="relative z-10 flex w-full flex-col items-center gap-1">
                   <RarityBadge rarity={item.rarity} compact={!isSingle} />
-                  <div
-                    className="flex items-center justify-center rounded-full border border-white/15 bg-slate-950/70 p-0.5"
-                    title={`ธาตุ${elInfo.nameThai}`}
-                  >
-                    <GlowingElementOrb element={elKey} size={isSingle ? 18 : 14} />
+                  <div className="flex items-center gap-1">
+                    <div
+                      className="flex items-center justify-center rounded-full border border-white/15 bg-slate-950/70 p-0.5"
+                      title={`ธาตุ${elInfo.nameThai}`}
+                    >
+                      <GlowingElementOrb element={elKey} size={isSingle ? 18 : 14} />
+                    </div>
+                    {def?.role && (
+                      <div className="flex items-center justify-center rounded-full border border-white/15 bg-slate-950/70 p-0.5">
+                        <RoleEmblem role={def.role} size={isSingle ? 17 : 13} />
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -303,7 +310,7 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
       {/* Bottom Action Bar: Translucent Summon Again x1 & x10 Controls */}
       <div className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-slate-950/80 px-3 py-2 backdrop-blur-md sm:px-5 sm:py-2.5">
         <div className="hidden text-[11px] text-slate-400 sm:block">
-          ฮีโร่ที่ซ้ำถูกแปลงเป็น <strong className="text-amber-300">ชิ้นส่วนฮีโร่ +10</strong> อัตโนมัติสำหรับอัปดาว (0★ → 5★)
+          ฮีโร่ที่ซ้ำถูกแปลงเป็น <strong className="text-amber-300">ชิ้นส่วนฮีโร่ +10</strong> อัตโนมัติสำหรับอัปดาว (0★ → 6★)
         </div>
 
         <div className="ml-auto flex items-center gap-2">

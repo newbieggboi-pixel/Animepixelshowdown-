@@ -1202,6 +1202,73 @@
   animation: gachaStage3FadeIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+/* ==================== UNIT DETAILS: GEAR SLOTS, PEDESTAL & MYTHIC TRAIT SHIMMER ==================== */
+@keyframes mythicRainbowShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.mythic-trait-border {
+  background: linear-gradient(
+    125deg,
+    #f43f5e 0%,
+    #fbbf24 22%,
+    #4ade80 42%,
+    #38bdf8 64%,
+    #c084fc 82%,
+    #f43f5e 100%
+  );
+  background-size: 240% 240%;
+  animation: mythicRainbowShift 3s linear infinite;
+}
+
+.mythic-trait-shimmer {
+  background: linear-gradient(
+    115deg,
+    rgba(244, 63, 94, 0.16) 0%,
+    rgba(251, 191, 36, 0.18) 25%,
+    rgba(56, 189, 248, 0.16) 55%,
+    rgba(192, 132, 252, 0.22) 80%,
+    rgba(244, 63, 94, 0.16) 100%
+  );
+  background-size: 220% 220%;
+  animation: mythicRainbowShift 4.2s ease infinite;
+}
+
+.gear-slot-oct {
+  clip-path: polygon(16% 0%, 84% 0%, 100% 16%, 100% 84%, 84% 100%, 16% 100%, 0% 84%, 0% 16%);
+}
+
+.hero-pedestal-oval {
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(251, 191, 36, 0.42) 0%,
+    rgba(245, 158, 11, 0.18) 46%,
+    rgba(56, 189, 248, 0.06) 72%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 28px rgba(251, 191, 36, 0.35),
+    inset 0 0 18px rgba(254, 240, 138, 0.35);
+}
+
+.unit-details-panel {
+  background: linear-gradient(165deg, rgba(12, 18, 36, 0.88) 0%, rgba(6, 10, 22, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 12px 30px rgba(0, 0, 0, 0.48);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-screen-shake,
   .animate-gear-fail-shake,
@@ -1214,7 +1281,9 @@
   .orb-breathe,
   .ui-gold-sheen::after,
   .gacha-tarot-charge,
-  .gacha-prismatic-border {
+  .gacha-prismatic-border,
+  .mythic-trait-border,
+  .mythic-trait-shimmer {
     animation: none;
   }
 }

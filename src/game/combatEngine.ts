@@ -204,6 +204,9 @@ export interface CombatUnit {
   dmgReductionPct?: number;
   energyRegenMult: number;
   defIgnore: number;
+  lifestealPct: number;
+  skillCooldownRedPct: number;
+  healShieldPct: number;
   energy: number;
   attackTimer: number;
   ultimateMultiplier: number;
@@ -577,6 +580,9 @@ function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
     atkBuffPct: 0,
     critDmgBuffAdd: 0,
     aspdStacks: 0,
+    lifestealPct: 0,
+    skillCooldownRedPct: 0,
+    healShieldPct: 0,
   };
 }
 
@@ -625,6 +631,9 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
         spriteDrawSize: 44,
         ...createBaseUnitState(hx, hy, idx * 1.15),
         activeGearSet: stats.activeSetId,
+        lifestealPct: stats.lifestealPct,
+        skillCooldownRedPct: stats.skillCooldownRedPct,
+        healShieldPct: stats.healShieldPct,
       });
     }
   });
@@ -1252,7 +1261,10 @@ function applyRawHpLossWithShieldAndArchangel(
     // CelestialArchangel 3-Piece Set Passive: Survive first fatal hit with 35% Max HP Shield + 1.5s Invuln
     target.archangelReviveUsed = true;
     target.hp = Math.max(1, Math.floor(target.maxHP * 0.01));
-    const shieldAmt = Math.max(1, Math.floor(target.maxHP * 0.35));
+    const shieldAmt = Math.max(
+      1,
+      Math.floor(target.maxHP * 0.35 * (1 + (target.healShieldPct ?? 0)))
+    );
     target.shieldHp = shieldAmt;
     target.maxShieldHp = shieldAmt;
     target.invulnTimer = 1.5;
@@ -1326,6 +1338,14 @@ function applyImpactDamage(
     const healAmt = Math.max(1, Math.floor(damage * 0.12 * antiHealMult));
     attacker.hp = Math.min(attacker.maxHP, attacker.hp + healAmt);
     spawnDamagePopup(world, attacker.x, attacker.y - 10, healAmt, false, 'ดูดเลือด', true, null);
+  }
+
+  // Trait Lifesteal % (e.g. Berserker +8%, Sovereign Monarch +5%)
+  if (!attacker.isEnemy && attacker.lifestealPct > 0 && damage > 0 && attacker.hp > 0) {
+    const antiHealMult = attacker.antiHealTimer > 0 ? 0.5 : 1.0;
+    const traitHeal = Math.max(1, Math.floor(damage * attacker.lifestealPct * antiHealMult));
+    attacker.hp = Math.min(attacker.maxHP, attacker.hp + traitHeal);
+    spawnDamagePopup(world, attacker.x, attacker.y - 16, traitHeal, false, 'ดูดเลือด', true, null);
   }
 
   // Trigger visible flying Loot Orbs/Chests + Victory Fanfare when an Elemental Raid Boss falls!
@@ -1453,7 +1473,8 @@ function executeMassiveUltimateRelease(
       const lowestAlly = allies.reduce((best, cur) =>
         cur.hp / Math.max(1, cur.maxHP) < best.hp / Math.max(1, best.maxHP) ? cur : best
       );
-      const shieldAmt = Math.max(1, Math.floor(lowestAlly.maxHP * 0.25));
+      const shieldBonusMult = 1 + (unit.healShieldPct ?? 0);
+      const shieldAmt = Math.max(1, Math.floor(lowestAlly.maxHP * 0.25 * shieldBonusMult));
       lowestAlly.shieldHp = Math.min(lowestAlly.maxHP, lowestAlly.shieldHp + shieldAmt);
       lowestAlly.maxShieldHp = Math.max(lowestAlly.maxShieldHp, lowestAlly.shieldHp);
       spawnDamagePopup(
@@ -1497,7 +1518,8 @@ function executeMassiveUltimateRelease(
     for (const ally of allies) {
       if (ally.hp > 0) {
         const healMult = ally.antiHealTimer > 0 ? 0.5 : 1.0;
-        const healAmt = Math.max(1, Math.floor(ally.maxHP * 0.2 * healMult));
+        const healPowerMult = 1 + (unit.healShieldPct ?? 0);
+        const healAmt = Math.max(1, Math.floor(ally.maxHP * 0.2 * healMult * healPowerMult));
         ally.hp = Math.min(ally.maxHP, ally.hp + healAmt);
         spawnDamagePopup(
           world,
@@ -1657,12 +1679,17 @@ export function triggerHeroUltimate(
   const effectiveSkillMult = hero.ultimateMultiplier * (1 + hero.ultDmgBonus);
   const vfx = hero.ultimateVfx || 'FireDragonWave';
 
-  hero.energy = 0;
+  let refundedEnergy = 0;
   // ArcaneMystic 3-Piece Set Passive: Refund +15% Energy immediately after skill/ultimate cast
   if (hero.activeGearSet === 'ArcaneMystic') {
-    hero.energy = 15;
+    refundedEnergy += 15;
     spawnDamagePopup(world, hero.x, hero.y - 8, 15, false, 'คืนพลังงาน +15%', true, 'มนตราหวนคืน!');
   }
+  // Trait Skill Cooldown Reduction %: convert cooldown reduction directly into starting Energy
+  if (hero.skillCooldownRedPct > 0) {
+    refundedEnergy += Math.round(100 * hero.skillCooldownRedPct);
+  }
+  hero.energy = Math.min(95, refundedEnergy);
   hero.attackTimer = 0;
   hero.busyElapsed = 0;
 

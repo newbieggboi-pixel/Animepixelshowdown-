@@ -49,8 +49,10 @@ interface ModeSelectionModalProps {
   currentRaidWave: number;
   currentStoryChapter: number;
   currentStoryStage: number;
+  currentInfiniteWave: number;
   totalSquadCP: number;
   onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid'>) => void;
+  onRestartInfiniteWave1: () => void;
   onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onResetSave: () => void;
@@ -67,8 +69,10 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   currentRaidWave,
   currentStoryChapter,
   currentStoryStage,
+  currentInfiniteWave,
   totalSquadCP,
   onSwitchMode,
+  onRestartInfiniteWave1,
   onStartStoryStage,
   onStartElementalRaid,
   onResetSave,
@@ -92,11 +96,20 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   const totalClearedStages = clearedSet.size;
   const maxCh = profile.maxStoryChapter || 1;
   const maxSt = profile.maxStoryStage || 1;
+  const activeInfiniteWave = Math.max(1, currentInfiniteWave || profile.currentInfiniteWave || 1);
+  const bestInfiniteWave = Math.max(1, profile.highestInfiniteWave ?? profile.highestWave ?? 1);
+  const rewardedInfiniteWave = Math.max(0, profile.highestInfiniteRewardedWave ?? 0);
   const activeChapterDef = getStoryChapter(selectedChapter);
 
   const handleChooseStandardMode = (target: Exclude<GameMode, 'ElementalRaid'>) => {
     soundFX.playConfirmChime();
     onSwitchMode(target);
+    onClose();
+  };
+
+  const handleFreshInfiniteRun = () => {
+    soundFX.playConfirmChime();
+    onRestartInfiniteWave1();
     onClose();
   };
 
@@ -226,18 +239,48 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
               </div>
               <div className="flex flex-wrap items-center gap-1 font-mono text-[9.5px] text-amber-200 tabular-nums">
                 <span className="rounded-xs border border-sky-400/35 bg-slate-950/80 px-1.5 py-0.5 text-sky-200">
-                  สถิติสูงสุด W.{profile.highestWave}
+                  เวฟปัจจุบัน W.{activeInfiniteWave}
                 </span>
+                <span className="rounded-xs border border-amber-400/35 bg-slate-950/80 px-1.5 py-0.5 text-amber-200">
+                  สูงสุด W.{bestInfiniteWave}
+                </span>
+                {rewardedInfiniteWave > 0 && (
+                  <span
+                    className="rounded-xs border border-emerald-400/30 bg-slate-950/80 px-1.5 py-0.5 text-emerald-300"
+                    title="เวฟที่เคยได้รับเพชรครั้งแรกแล้ว (เล่นซ้ำได้เฉพาะทอง & EXP)"
+                  >
+                    เพชรถึง W.{rewardedInfiniteWave}
+                  </span>
+                )}
               </div>
-              <ChamferButton
-                variant={currentMode === 'Endless' ? 'confirm' : 'cancel'}
-                className="w-full"
-                innerClassName="w-full py-1.5 text-[11px]"
-                onClick={() => handleChooseStandardMode('Endless')}
-              >
-                <InfinityIcon className="h-3.5 w-3.5" />
-                <span>{currentMode === 'Endless' ? 'ลุยต่ออินฟินิต' : 'เข้าโหมดอินฟินิต'}</span>
-              </ChamferButton>
+              <div className="space-y-1">
+                <ChamferButton
+                  variant={currentMode === 'Endless' ? 'confirm' : 'cancel'}
+                  className="w-full"
+                  innerClassName="w-full py-1.5 text-[11px]"
+                  onClick={() => handleChooseStandardMode('Endless')}
+                >
+                  <InfinityIcon className="h-3.5 w-3.5" />
+                  <span>
+                    {currentMode === 'Endless'
+                      ? `ลุยต่อ Wave ${activeInfiniteWave}`
+                      : activeInfiniteWave > 1
+                        ? `เล่นต่อ Wave ${activeInfiniteWave}`
+                        : 'เข้าโหมดอินฟินิต'}
+                  </span>
+                </ChamferButton>
+                {activeInfiniteWave > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleFreshInfiniteRun}
+                    className="flex w-full items-center justify-center gap-1 rounded-md border border-slate-600/60 bg-slate-950/75 py-1 text-[9.5px] font-semibold text-slate-300 transition hover:border-amber-400/55 hover:text-amber-200"
+                    title="เริ่มโหมดอินฟินิตใหม่จาก Wave 1 (ด่านที่เคยผ่านแล้วจะได้รับเฉพาะทอง & EXP ไม่ได้รับเพชรซ้ำ)"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>เริ่มใหม่ Wave 1 (ไม่รับเพชรซ้ำ)</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -403,7 +446,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
               onClick={() => handleChooseStandardMode('Endless')}
               className="rounded-md border border-sky-400/40 bg-sky-500/15 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-500/25"
             >
-              อินฟินิต
+              อินฟินิต{activeInfiniteWave > 1 ? ` W.${activeInfiniteWave}` : ''}
             </button>
             <button
               type="button"

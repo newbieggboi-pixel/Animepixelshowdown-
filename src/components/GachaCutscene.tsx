@@ -6,7 +6,7 @@ import {
   type ElementType,
   type RarityType,
 } from '../game/data';
-import { PixelHeroSprite } from '../game/pixelSprites';
+import { PixelHeroSprite, RoleEmblem } from '../game/pixelSprites';
 import { SPRITE_COL } from '../game/spriteSheet';
 import { soundFX } from '../game/sound';
 import { GlowingElementOrb, StarFlare } from './ModernUiKit';
@@ -1071,16 +1071,26 @@ export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete 
                           </div>
                         )}
 
-                        {/* Top Row: Top-Left Element Icon Badge + Top-Right NEW / +10 เศษ Tag */}
+                        {/* Top Row: Top-Left Element + Role Icons + Top-Right NEW / +10 เศษ Tag */}
                         <div className="relative z-10 flex w-full items-start justify-between gap-0.5 px-0.5">
-                          <div
-                            className="flex shrink-0 items-center justify-center rounded-full bg-slate-950/80 p-0.5 shadow"
-                            title={`ธาตุ${elInfo.nameThai}`}
-                          >
-                            <GlowingElementOrb
-                              element={elKey}
-                              size={isSingle ? 20 : 13}
-                            />
+                          <div className="flex items-center gap-0.5">
+                            <div
+                              className="flex shrink-0 items-center justify-center rounded-full bg-slate-950/80 p-0.5 shadow"
+                              title={`ธาตุ${elInfo.nameThai}`}
+                            >
+                              <GlowingElementOrb
+                                element={elKey}
+                                size={isSingle ? 20 : 13}
+                              />
+                            </div>
+                            {def?.role && (
+                              <div className="flex shrink-0 items-center justify-center rounded-full bg-slate-950/80 p-0.5 shadow">
+                                <RoleEmblem
+                                  role={def.role}
+                                  size={isSingle ? 18 : 12}
+                                />
+                              </div>
+                            )}
                           </div>
 
                           {item.isNew ? (

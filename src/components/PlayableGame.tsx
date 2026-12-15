@@ -73,6 +73,7 @@ import {
   incrementQuestMetrics,
   getClaimableQuestCount,
   canClaimDailyLogin,
+  rollInitialRareTrait,
   rollRandomTrait,
   getStarUpgradeRequirement,
   getHeroLevelUpGoldCost,
@@ -86,11 +87,14 @@ import {
   getRaidBossWaveLoot,
   autoEquipBestTeam,
   autoEquipBestGearForHero,
+  getGearOwnerHeroId,
+  syncHeroEquipmentLinks,
   getExpNeeded,
   createStarterProfile,
   loadSavedProfile,
   saveProfile,
   type PlayerProfile,
+  type OwnedHeroData,
   type GameMode,
   type ElementType,
   type RarityType,
@@ -102,6 +106,7 @@ import {
   PixelHeroSprite,
   RarityBadge,
   ElementCrest,
+  RoleEmblem,
   BossIdlePreview,
 } from '../game/pixelSprites';
 import {
@@ -157,11 +162,9 @@ import {
   ItemKitIcon,
   ItemSheetIcon,
   PixelUiIcon,
-  RoleDiamondBadge,
   StarFlare,
   UltimateReadyBar,
   WingedVictoryBanner,
-  resolveHeroRoleKind,
 } from './ModernUiKit';
 
 interface SquadHudSnapshot {
@@ -217,6 +220,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [mode, setMode] = useState<GameMode>('Campaign');
   const [storyChapter, setStoryChapter] = useState<number>(() => profile.maxStoryChapter || 1);
   const [storyStage, setStoryStage] = useState<number>(() => profile.maxStoryStage || 1);
+  const [currentInfiniteWave, setCurrentInfiniteWave] = useState<number>(() =>
+    Math.max(1, profile.currentInfiniteWave || 1)
+  );
   const [raidElement, setRaidElement] = useState<ElementType>('Fire');
   const [wave, setWave] = useState<number>(() =>
     getStoryStageIndex(profile.maxStoryChapter || 1, profile.maxStoryStage || 1)
@@ -322,6 +328,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const modeRef = useRef(mode);
   const storyChapterRef = useRef(storyChapter);
   const storyStageRef = useRef(storyStage);
+  const currentInfiniteWaveRef = useRef(currentInfiniteWave);
   const raidElementRef = useRef(raidElement);
   const pausedRef = useRef(isPaused);
   const raidVictoryOpenRef = useRef(false);
@@ -333,6 +340,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   profileRef.current = profile;
   waveRef.current = wave;
   modeRef.current = mode;
+  currentInfiniteWaveRef.current = currentInfiniteWave;
   raidElementRef.current = raidElement;
   pausedRef.current = isPaused;
   raidVictoryOpenRef.current = raidVictoryLoot !== null;
@@ -469,6 +477,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           skipNextCloudDebounceRef.current = true;
           saveProfile(cloudRes.profile);
           setProfile(cloudRes.profile);
+          profileRef.current = cloudRes.profile;
+          const restoredInf = Math.max(1, cloudRes.profile.currentInfiniteWave || 1);
+          setCurrentInfiniteWave(restoredInf);
+          currentInfiniteWaveRef.current = restoredInf;
           setLastCloudSyncAt(Date.now());
           if (worldRef.current) {
             worldRef.current.heroes = buildHeroCombatUnits(cloudRes.profile);
@@ -913,10 +925,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
+    const prevProfile = profileRef.current;
+    const isInfiniteMode = curMode === 'Endless';
+    const prevRewardedInfWave = prevProfile.highestInfiniteRewardedWave ?? 0;
+    const isNewInfiniteMilestone = !isInfiniteMode || clearedWave > prevRewardedInfWave;
+
     const isBoss = clearedWave % 5 === 0;
     const modeInfo = GAME_MODES[curMode];
     const goldReward = Math.floor((95 + clearedWave * 35) * (isBoss ? 2.5 : 1) * modeInfo.goldMult);
-    const gemReward = isBoss ? 35 + modeInfo.gemBonus : clearedWave % 2 === 0 ? 10 : 0;
+    // In Infinite Mode, grant Gems ONLY when clearedWave > highestInfiniteRewardedWave
+    const gemReward = isNewInfiniteMilestone
+      ? isBoss
+        ? 35 + modeInfo.gemBonus
+        : clearedWave % 2 === 0
+          ? 10
+          : 0
+      : 0;
     const expReward = Math.floor((38 + clearedWave * 14) * (isBoss ? 2 : 1));
     // Equipment drops EXCLUSIVELY in Infinite Tower ('InfiniteTower') — other waves drop Gold, EXP, Gems, and Enhancement Stones
     const dropTplId =
@@ -927,17 +951,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           ? 5
           : 2
         : curMode === 'Endless'
-          ? isBoss
-            ? 3
-            : 1
+          ? isNewInfiniteMilestone
+            ? isBoss
+              ? 3
+              : 1
+            : 0
           : 0;
 
     const allElems: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
     const bonusStoneElem = allElems[clearedWave % allElems.length];
-    const bonusStones = isBoss ? 3 : 0;
-    const bonusTraitTokens = isBoss ? 1 : 0;
+    const bonusStones = isBoss && isNewInfiniteMilestone ? 3 : 0;
+    const bonusTraitTokens = isBoss && isNewInfiniteMilestone ? 1 : 0;
 
-    const prevProfile = profileRef.current;
     let nextExp = prevProfile.exp + expReward;
     let nextLevel = prevProfile.level;
     let bonusGems = 0;
@@ -956,21 +981,37 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       }
     }
 
-    const nextGear = dropTplId
-      ? [
-          ...prevProfile.gearInventory,
-          {
-            uid: `tower-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            templateId: dropTplId,
-            level: 0,
-            limitBroken: false,
-            equippedHeroId: null,
-          },
-        ]
-      : prevProfile.gearInventory;
+    const dropGearUid = dropTplId
+      ? `tower-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      : null;
+    const nextGear =
+      dropTplId && dropGearUid
+        ? [
+            ...prevProfile.gearInventory,
+            {
+              uid: dropGearUid,
+              instanceId: dropGearUid,
+              templateId: dropTplId,
+              level: 0,
+              limitBroken: false,
+              equippedHeroId: null,
+            },
+          ]
+        : prevProfile.gearInventory;
 
+    const nextWave = clearedWave + 1;
     const nextHighestWave = Math.max(prevProfile.highestWave, clearedWave);
     const beatPersonalBestWave = nextHighestWave > prevProfile.highestWave;
+    const nextCurrentInfiniteWave = isInfiniteMode
+      ? nextWave
+      : Math.max(1, prevProfile.currentInfiniteWave ?? 1);
+    const nextHighestInfiniteWave = isInfiniteMode
+      ? Math.max(prevProfile.highestInfiniteWave ?? 1, clearedWave)
+      : Math.max(1, prevProfile.highestInfiniteWave ?? 1);
+    const nextHighestInfiniteRewardedWave =
+      isInfiniteMode && clearedWave > prevRewardedInfWave
+        ? clearedWave
+        : prevRewardedInfWave;
 
     const updatedWaveProfile = incrementQuestMetrics(
       {
@@ -989,6 +1030,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }
             : prevProfile.elementalStones,
         highestWave: nextHighestWave,
+        currentInfiniteWave: nextCurrentInfiniteWave,
+        highestInfiniteWave: nextHighestInfiniteWave,
+        highestInfiniteRewardedWave: nextHighestInfiniteRewardedWave,
         towerFloor:
           curMode === 'InfiniteTower'
             ? Math.max(prevProfile.towerFloor ?? 1, clearedWave + 1)
@@ -1002,7 +1046,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     skipNextCloudDebounceRef.current = true;
     profileRef.current = updatedWaveProfile;
     setProfile(updatedWaveProfile);
+    saveProfile(updatedWaveProfile);
     void saveToCloudNow(updatedWaveProfile, true);
+    if (isInfiniteMode) {
+      currentInfiniteWaveRef.current = nextCurrentInfiniteWave;
+      setCurrentInfiniteWave(nextCurrentInfiniteWave);
+    }
     if (beatPersonalBestWave) {
       void syncLeaderboardPersonalBest(nextHighestWave);
     }
@@ -1021,13 +1070,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         ? ` · +${enhanceStonesGained} หินตีบวก`
         : '';
     const gemNote = gemReward > 0 ? ` · +${gemReward} เพชร` : '';
-    const bossNote = isBoss
+    const bossNote = bonusStones > 0
       ? ` · +${bonusStones} ${ELEMENT_INFO[bonusStoneElem].stoneNameThai} · +1 หินสุ่มนิสัย`
       : '';
+    const replayNote = isInfiniteMode && !isNewInfiniteMilestone ? ' (เล่นซ้ำ · ไม่รับเพชรซ้ำ)' : '';
     const clearLabel = curMode === 'InfiniteTower' ? `หอคอยชั้น ${clearedWave}` : `คลื่น ${clearedWave}`;
-    showToast(`ผ่าน${clearLabel}! +${goldReward.toLocaleString()} ทอง${gemNote}${bossNote}${dropNote}`);
+    showToast(
+      `ผ่าน${clearLabel}! +${goldReward.toLocaleString()} ทอง · +${expReward} EXP${gemNote}${bossNote}${dropNote}${replayNote}`
+    );
 
-    const nextWave = clearedWave + 1;
     waveRef.current = nextWave;
     setWave(nextWave);
     triggerWaveBanner(nextWave);
@@ -1094,8 +1145,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
-    const retryWave = Math.max(1, waveRef.current - 1);
-    showToast(`พ่ายแพ้ที่คลื่น ${waveRef.current} — ฟื้นฟูทีมและเริ่มคลื่น ${retryWave} ใหม่!`);
+    const retryWave = curMode === 'Endless' ? waveRef.current : Math.max(1, waveRef.current - 1);
+    showToast(
+      curMode === 'Endless'
+        ? `พ่ายแพ้ที่คลื่น ${waveRef.current} — ฟื้นฟูทีมและลองคลื่น ${retryWave} ใหม่! (หากติดด่าน สามารถกดเริ่มใหม่ Wave 1 ได้)`
+        : `พ่ายแพ้ที่คลื่น ${waveRef.current} — ฟื้นฟูทีมและเริ่มคลื่น ${retryWave} ใหม่!`
+    );
     waveRef.current = retryWave;
     setWave(retryWave);
     triggerWaveBanner(retryWave);
@@ -1174,35 +1229,49 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleAutoEquipBestTeam = () => {
-    const { bestSquad, updatedInventory, totalCP } = autoEquipBestTeam(
+    const { bestSquad, updatedInventory, updatedOwnedHeroes, totalCP } = autoEquipBestTeam(
       profile.ownedHeroes,
       profile.gearInventory
     );
     const updated: PlayerProfile = {
       ...profile,
       equippedSquad: bestSquad,
+      ownedHeroes: updatedOwnedHeroes,
       gearInventory: updatedInventory,
     };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
     showToast(`จัดตัวที่ดีที่สุดสำเร็จ! พลังรบทีมรวม ${totalCP.toLocaleString()} CP`);
   };
 
   const handleAutoEquipBestGear = (heroId: string) => {
-    const { updatedInventory, changedCount } = autoEquipBestGearForHero(
+    const { updatedInventory, updatedOwnedHeroes, changedCount } = autoEquipBestGearForHero(
       heroId,
       profile.gearInventory,
-      true
+      false,
+      profile.ownedHeroes
     );
-    const updated: PlayerProfile = { ...profile, gearInventory: updatedInventory };
+    const updated: PlayerProfile = {
+      ...profile,
+      ownedHeroes: updatedOwnedHeroes ?? profile.ownedHeroes,
+      gearInventory: updatedInventory,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
     showToast(
       changedCount > 0
-        ? `สวมใส่อุปกรณ์ที่ดีที่สุดให้ ${HEROES[heroId]?.nameThai} แล้ว (${changedCount} ชิ้น)`
-        : 'สวมใส่อุปกรณ์ที่ดีที่สุดอยู่แล้ว'
+        ? `ใส่อุปกรณ์อัตโนมัติให้ ${HEROES[heroId]?.nameThai} แล้ว (${changedCount} ชิ้น)`
+        : 'สวมใส่อุปกรณ์ที่ดีที่สุดที่มีอยู่แล้ว (ไม่ดึงของจากตัวอื่น)'
     );
   };
 
@@ -1226,36 +1295,111 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleEquipGear = (gearUid: string, heroId: string) => {
-    const target = profile.gearInventory.find((g) => g.uid === gearUid);
+    const target = profile.gearInventory.find(
+      (g) => g.uid === gearUid || g.instanceId === gearUid
+    );
     const tpl = target ? GEAR_TEMPLATES[target.templateId] : null;
     const heroDef = HEROES[heroId];
-    if (!target || !tpl || !heroDef) return;
+    const targetHero = profile.ownedHeroes[heroId];
+    if (!target || !tpl || !heroDef || !targetHero) return;
+
+    const prevOwnerId = getGearOwnerHeroId(target, profile.ownedHeroes);
 
     const nextInv = profile.gearInventory.map((g) => {
-      if (g.uid === gearUid) return { ...g, equippedHeroId: heroId };
+      if (g.uid === target.uid) {
+        return { ...g, instanceId: g.instanceId || g.uid, equippedHeroId: heroId };
+      }
       const gTpl = GEAR_TEMPLATES[g.templateId];
-      if (g.equippedHeroId === heroId && gTpl && gTpl.slot === tpl.slot) {
+      if (g.equippedHeroId === heroId && gTpl && gTpl.slotType === tpl.slotType) {
         return { ...g, equippedHeroId: null };
       }
       return g;
     });
-    const updated: PlayerProfile = { ...profile, gearInventory: nextInv };
+
+    const nextOwned: Record<string, OwnedHeroData> = { ...profile.ownedHeroes };
+    const matchesTarget = (id?: string | null) =>
+      Boolean(id && (id === target.uid || (target.instanceId && id === target.instanceId)));
+
+    if (prevOwnerId && prevOwnerId !== heroId && nextOwned[prevOwnerId]) {
+      const prevOwner = nextOwned[prevOwnerId];
+      nextOwned[prevOwnerId] = {
+        ...prevOwner,
+        equippedDamageId: matchesTarget(prevOwner.equippedDamageId) ? null : prevOwner.equippedDamageId,
+        equippedTankId: matchesTarget(prevOwner.equippedTankId) ? null : prevOwner.equippedTankId,
+        equippedAccessoryId: matchesTarget(prevOwner.equippedAccessoryId)
+          ? null
+          : prevOwner.equippedAccessoryId,
+      };
+    }
+
+    nextOwned[heroId] = {
+      ...targetHero,
+      equippedDamageId:
+        tpl.slotType === 'offense' ? target.uid : targetHero.equippedDamageId ?? null,
+      equippedTankId:
+        tpl.slotType === 'tank' ? target.uid : targetHero.equippedTankId ?? null,
+      equippedAccessoryId:
+        tpl.slotType === 'accessory' ? target.uid : targetHero.equippedAccessoryId ?? null,
+    };
+
+    const synced = syncHeroEquipmentLinks(nextOwned, nextInv);
+    const updated: PlayerProfile = {
+      ...profile,
+      ownedHeroes: synced.ownedHeroes,
+      gearInventory: synced.gearInventory,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUpgrade();
-    showToast(`สวมใส่ ${tpl.nameThai} ให้ ${heroDef.nameThai} แล้ว`);
+    showToast(
+      prevOwnerId && prevOwnerId !== heroId && HEROES[prevOwnerId]
+        ? `ถอด ${tpl.nameThai} จาก ${HEROES[prevOwnerId].nameThai} มาใส่ให้ ${heroDef.nameThai} แล้ว`
+        : `สวมใส่ ${tpl.nameThai} ให้ ${heroDef.nameThai} แล้ว`
+    );
   };
 
   const handleUnequipGear = (gearUid: string) => {
-    const target = profile.gearInventory.find((g) => g.uid === gearUid);
+    const target = profile.gearInventory.find(
+      (g) => g.uid === gearUid || g.instanceId === gearUid
+    );
     const tpl = target ? GEAR_TEMPLATES[target.templateId] : null;
-    if (!target || !tpl || !target.equippedHeroId) return;
+    if (!target || !tpl) return;
+    const ownerId = getGearOwnerHeroId(target, profile.ownedHeroes);
+    if (!ownerId) return;
 
     const nextInv = profile.gearInventory.map((g) =>
-      g.uid === gearUid ? { ...g, equippedHeroId: null } : g
+      g.uid === target.uid ? { ...g, equippedHeroId: null } : g
     );
-    const updated: PlayerProfile = { ...profile, gearInventory: nextInv };
+    const nextOwned: Record<string, OwnedHeroData> = { ...profile.ownedHeroes };
+    const matchesTarget = (id?: string | null) =>
+      Boolean(id && (id === target.uid || (target.instanceId && id === target.instanceId)));
+
+    if (nextOwned[ownerId]) {
+      const owner = nextOwned[ownerId];
+      nextOwned[ownerId] = {
+        ...owner,
+        equippedDamageId: matchesTarget(owner.equippedDamageId) ? null : owner.equippedDamageId,
+        equippedTankId: matchesTarget(owner.equippedTankId) ? null : owner.equippedTankId,
+        equippedAccessoryId: matchesTarget(owner.equippedAccessoryId)
+          ? null
+          : owner.equippedAccessoryId,
+      };
+    }
+    const synced = syncHeroEquipmentLinks(nextOwned, nextInv);
+    const updated: PlayerProfile = {
+      ...profile,
+      ownedHeroes: synced.ownedHeroes,
+      gearInventory: synced.gearInventory,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
     setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playUiClick();
     showToast(`ถอด ${tpl.nameThai} ออกจากฮีโร่แล้ว`);
@@ -1317,13 +1461,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleLimitBreakGear = (gearUid: string) => {
-    const target = profile.gearInventory.find((g) => g.uid === gearUid);
+    const target = profile.gearInventory.find((g) => g.uid === gearUid || g.instanceId === gearUid);
     const tpl = target ? GEAR_TEMPLATES[target.templateId] : null;
     if (!target || !tpl || target.limitBroken || target.level < GEAR_LIMIT_BREAK_LEVEL) return;
 
     const reqDupes = getGearLimitBreakReq(tpl.rarity);
     const unusedDupes = profile.gearInventory.filter(
-      (g) => g.uid !== target.uid && g.templateId === target.templateId && g.equippedHeroId === null
+      (g) =>
+        g.uid !== target.uid &&
+        g.templateId === target.templateId &&
+        getGearOwnerHeroId(g, profile.ownedHeroes) === null
     );
     if (unusedDupes.length < reqDupes) {
       showToast(
@@ -1335,18 +1482,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const consumedUids = new Set(unusedDupes.slice(0, reqDupes).map((d) => d.uid));
     const nextInv = profile.gearInventory
       .filter((g) => !consumedUids.has(g.uid))
-      .map((g) => (g.uid === gearUid ? { ...g, limitBroken: true } : g));
+      .map((g) => (g.uid === target.uid ? { ...g, limitBroken: true } : g));
 
+    const synced = syncHeroEquipmentLinks(profile.ownedHeroes, nextInv);
     const updated = incrementQuestMetrics(
       {
         ...profile,
-        gearInventory: nextInv,
+        ownedHeroes: synced.ownedHeroes,
+        gearInventory: synced.gearInventory,
       },
       { anyUpgrades: 1 }
     );
     skipNextCloudDebounceRef.current = true;
     profileRef.current = updated;
     setProfile(updated);
+    saveProfile(updated);
     void saveToCloudNow(updated, true);
     rebuildSquadInArena(updated);
     soundFX.playLimitBreak();
@@ -1443,7 +1593,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const rInfo = RARITY_INFO[resolvedRarity];
 
       if (!existing) {
-        const rolledTrait = rollRandomTrait();
+        const rolledTrait = rollInitialRareTrait();
         nextOwned[picked.id] = {
           id: picked.id,
           level: Math.min(20, Math.max(1, profile.level)),
@@ -1452,6 +1602,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           copies: 0,
           shards: 0,
           traitId: rolledTrait.id,
+          equippedDamageId: null,
+          equippedTankId: null,
+          equippedAccessoryId: null,
         };
         results.push({
           heroId: picked.id,
@@ -1753,12 +1906,60 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setBossWarning(null);
     setMode(nextMode);
     modeRef.current = nextMode;
+
+    const resumeWave =
+      nextMode === 'Endless'
+        ? Math.max(1, currentInfiniteWaveRef.current || profileRef.current.currentInfiniteWave || 1)
+        : nextMode === 'InfiniteTower'
+          ? Math.max(1, profileRef.current.towerFloor || 1)
+          : 1;
+
+    setWave(resumeWave);
+    waveRef.current = resumeWave;
+    triggerWaveBanner(resumeWave);
+    worldRef.current = createCombatWorld(
+      profileRef.current,
+      resumeWave,
+      nextMode,
+      raidElement,
+      'Normal'
+    );
+    syncSquadHudNow();
+    showToast(
+      nextMode === 'Endless' && resumeWave > 1
+        ? `กลับมาลุยโหมดอินฟินิตต่อที่ Wave ${resumeWave}!`
+        : nextMode === 'InfiniteTower' && resumeFloorNote(resumeWave)
+          ? `เข้าสู่หอคอยไร้สิ้นสุด ชั้น ${resumeWave}!`
+          : `เปลี่ยนโหมดเป็น: ${GAME_MODES[nextMode].nameThai}`
+    );
+  };
+
+  const resumeFloorNote = (w: number) => w > 1;
+
+  const handleRestartInfiniteFromWave1 = () => {
+    const cur = profileRef.current;
+    const updated: PlayerProfile = {
+      ...cur,
+      currentInfiniteWave: 1,
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    setCurrentInfiniteWave(1);
+    currentInfiniteWaveRef.current = 1;
+    setRaidVictoryLoot(null);
+    setBossWarning(null);
+    setMode('Endless');
+    modeRef.current = 'Endless';
     setWave(1);
     waveRef.current = 1;
     triggerWaveBanner(1);
-    worldRef.current = createCombatWorld(profile, 1, nextMode, raidElement, 'Normal');
+    worldRef.current = createCombatWorld(updated, 1, 'Endless', raidElement, 'Normal');
     syncSquadHudNow();
-    showToast(`เปลี่ยนโหมดเป็น: ${GAME_MODES[nextMode].nameThai}`);
+    showToast('เริ่มโหมดอินฟินิตใหม่จาก Wave 1 (ด่านที่เคยผ่านแล้วจะได้รับเฉพาะทองและ EXP ไม่รับเพชรซ้ำ)');
   };
 
   const handleStartElementalRaid = (element: ElementType, targetWave: number) => {
@@ -1834,13 +2035,66 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     if (!normalized) {
       return { ok: false, message: 'รหัสไม่ถูกต้อง' };
     }
-    const def = REDEEM_CODES[normalized];
-    if (!def) {
-      return { ok: false, message: 'รหัสไม่ถูกต้อง' };
-    }
     const cur = profileRef.current;
     if (cur.redeemedCodes.includes(normalized)) {
       return { ok: false, message: 'คุณใช้รหัสนี้ไปแล้ว' };
+    }
+
+    if (normalized === 'admin') {
+      const nextOwned: Record<string, OwnedHeroData> = { ...cur.ownedHeroes };
+      let newlyUnlockedCount = 0;
+      let duplicateShardsCount = 0;
+
+      for (const hero of HERO_LIST) {
+        const existing = nextOwned[hero.id];
+        if (existing) {
+          duplicateShardsCount += 1;
+          nextOwned[hero.id] = {
+            ...existing,
+            shards: (existing.shards ?? 0) + 20,
+          };
+        } else {
+          newlyUnlockedCount += 1;
+          nextOwned[hero.id] = {
+            id: hero.id,
+            level: 1,
+            levelCap: 20,
+            stars: 0,
+            copies: 0,
+            shards: 0,
+            traitId: rollInitialRareTrait().id,
+            equippedDamageId: null,
+            equippedTankId: null,
+            equippedAccessoryId: null,
+          };
+        }
+      }
+
+      const updated: PlayerProfile = {
+        ...cur,
+        ownedHeroes: nextOwned,
+        redeemedCodes: [...cur.redeemedCodes, 'admin'],
+      };
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updated;
+      setProfile(updated);
+      saveProfile(updated);
+      void saveToCloudNow(updated, true);
+      soundFX.playWaveClear();
+
+      const summary = `ปลดล็อกฮีโร่ทั้งหมดในเกมสำเร็จ! (เพิ่มฮีโร่ใหม่ ${newlyUnlockedCount} ตัว${duplicateShardsCount > 0 ? ` · ฮีโร่ที่มีอยู่แล้ว ${duplicateShardsCount} ตัว รับ +20 ชิ้นส่วน` : ''})`;
+      showToast('ปลดล็อกฮีโร่ทั้งหมดในเกมสำเร็จ!');
+      return {
+        ok: true,
+        message: summary,
+        unlockedAllHeroes: true,
+        newlyUnlockedCount,
+      };
+    }
+
+    const def = REDEEM_CODES[normalized];
+    if (!def) {
+      return { ok: false, message: 'รหัสไม่ถูกต้อง' };
     }
 
     const updated: PlayerProfile = {
@@ -1852,6 +2106,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     skipNextCloudDebounceRef.current = true;
     profileRef.current = updated;
     setProfile(updated);
+    saveProfile(updated);
     void saveToCloudNow(updated, true);
 
     const summary = `แลกรับของรางวัลสำเร็จ! (+${def.gems.toLocaleString()} เพชร · +${def.gold.toLocaleString()} ทอง)`;
@@ -1906,7 +2161,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             stars: 0,
             copies: 0,
             shards: 0,
-            traitId: rollRandomTrait().id,
+            traitId: rollInitialRareTrait().id,
+            equippedDamageId: null,
+            equippedTankId: null,
+            equippedAccessoryId: null,
           };
         }
         updated = { ...updated, ownedHeroes: nextOwned };
@@ -1951,9 +2209,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         stars: 0,
         copies: 0,
         shards: 0,
-        traitId: rollRandomTrait().id,
+        traitId: rollInitialRareTrait().id,
         equippedDamageId: null,
         equippedTankId: null,
+        equippedAccessoryId: null,
       };
     }
 
@@ -1981,6 +2240,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     skipNextCloudDebounceRef.current = true;
     profileRef.current = fresh;
     setProfile(fresh);
+    setCurrentInfiniteWave(1);
+    currentInfiniteWaveRef.current = 1;
     void saveToCloudNow(fresh, true);
     setRaidVictoryLoot(null);
     setBossWarning(null);
@@ -2016,6 +2277,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       saveProfile(loadedProfile);
       setProfile(loadedProfile);
       profileRef.current = loadedProfile;
+      const loadedInf = Math.max(1, loadedProfile.currentInfiniteWave || 1);
+      setCurrentInfiniteWave(loadedInf);
+      currentInfiniteWaveRef.current = loadedInf;
       if (authMode === 'register') {
         setRaidVictoryLoot(null);
         setBossWarning(null);
@@ -2037,7 +2301,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         storyChapterRef.current = ch;
         setStoryStage(st);
         storyStageRef.current = st;
-        rebuildSquadInArena(loadedProfile);
+        if (modeRef.current === 'Endless') {
+          setWave(loadedInf);
+          waveRef.current = loadedInf;
+          worldRef.current = createCombatWorld(loadedProfile, loadedInf, 'Endless', raidElement, 'Normal');
+          syncSquadHudNow();
+        } else {
+          rebuildSquadInArena(loadedProfile);
+        }
         showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
       }
     } else if (authMode === 'register') {
@@ -2104,7 +2375,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const expNeeded = getExpNeeded(profile.level);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, expNeeded)) * 100));
   const summonBadge = Math.floor(profile.gems / 100);
-  const unequippedGearBadge = profile.gearInventory.filter((g) => !g.equippedHeroId).length;
+  const unequippedGearBadge = profile.gearInventory.filter(
+    (g) => getGearOwnerHeroId(g, profile.ownedHeroes) === null
+  ).length;
   const raidEnrageTier = Math.floor(wave / 5);
   const nowForBadges = dateKeyTick ? new Date() : new Date();
   const claimableQuestCount = getClaimableQuestCount(profile, nowForBadges);
@@ -2260,10 +2533,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 </span>
               </div>
 
-              {/* Row 2: Pixel-Art Element Icon + Trait + Glowing Golden Stars */}
+              {/* Row 2: Pixel-Art Element + Role Icons + Trait + Glowing Golden Stars */}
               <div className="flex min-w-0 items-center justify-between gap-1 text-[9px] leading-none text-slate-400">
                 <span className="flex min-w-0 flex-1 items-center gap-1 truncate">
                   <GlowingElementOrb element={def.element} size={12} />
+                  <RoleEmblem role={def.role} size={12} />
                   {!isShortLandscape && owned.traitId && TRAITS[owned.traitId] ? (
                     <span className="truncate">{TRAITS[owned.traitId].nameThai}</span>
                   ) : null}
@@ -2349,7 +2623,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center justify-between gap-1">
                 <div className="flex min-w-0 flex-1 items-center gap-1">
-                  <RoleDiamondBadge role={resolveHeroRoleKind(def)} size={18} />
+                  <RoleEmblem role={def.role} size={16} />
                   <RarityBadge rarity={def.rarity} compact />
                   <span
                     className={`truncate font-display text-xs font-bold sm:text-sm ${rInfo.textClass}`}
@@ -2486,6 +2760,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     ? 'คลื่นบอส!'
                     : `บอสอีก ${bossIn}`}
             </span>
+            {mode === 'Endless' && wave > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  handleRestartInfiniteFromWave1();
+                }}
+                title="เริ่มโหมดอินฟินิตใหม่จาก Wave 1 (ไม่รับเพชรซ้ำในเวฟที่ผ่านแล้ว)"
+                className="gui-float-btn rounded border border-sky-400/40 bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-sky-200 hover:border-amber-400 hover:text-amber-200"
+              >
+                ↻ W.1
+              </button>
+            )}
           </div>
         </div>
 
@@ -3797,6 +4084,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             currentRaidWave={wave}
             currentStoryChapter={storyChapter}
             currentStoryStage={storyStage}
+            currentInfiniteWave={currentInfiniteWave}
             onAutoEquipBestTeam={handleAutoEquipBestTeam}
             onAutoEquipBestGear={handleAutoEquipBestGear}
             onToggleHeroInSquad={handleToggleHeroInSquad}
@@ -3812,6 +4100,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onLimitBreakGear={handleLimitBreakGear}
             onSummon={handleSummon}
             onSwitchMode={handleSwitchMode}
+            onRestartInfiniteWave1={handleRestartInfiniteFromWave1}
             onStartStoryStage={handleStartStoryStage}
             onStartElementalRaid={handleStartElementalRaid}
             onResetSave={handleResetSave}

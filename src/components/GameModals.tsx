@@ -2,13 +2,8 @@ import React, { useState, useCallback, useEffect } from 'react';
 import {
   X,
   Sparkles,
-  ArrowUpCircle,
   Check,
-  Dices,
-  Star,
   Recycle,
-  LockOpen,
-  Gem,
   Sword,
   Zap,
   Gift,
@@ -33,20 +28,14 @@ import {
   UI_ICON_URLS,
   RARITY_INFO,
   ELEMENT_INFO,
-  GEAR_SLOTS,
   GEAR_TEMPLATES,
-  GEAR_SLOT_INFO,
+  GEAR_SLOT_TYPE_INFO,
   GEAR_RARITY_INFO,
   GEAR_SETS,
-  GEAR_SET_LIST,
   MAX_GEAR_LEVEL,
   GEAR_LIMIT_BREAK_LEVEL,
-  TRAITS,
-  TRAIT_LIST,
-  TRAIT_RARITY_INFO,
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
-  MAX_HERO_STARS,
   DAILY_QUESTS,
   WEEKLY_QUESTS,
   SEVEN_DAY_LOGIN_REWARDS,
@@ -54,23 +43,19 @@ import {
   refreshQuestResets,
   calculateHeroStats,
   getFeaturedRateUpUrHero,
-  getStarUpgradeRequirement,
-  getHeroLevelUpGoldCost,
-  getBreakthroughRequirement,
   getGearStats,
   getGearScore,
   getGearEnhanceCostGems,
   getGearEnhanceSuccessRate,
   getGearLimitBreakReq,
   countGearDuplicates,
-  getHeroGearSetStatus,
+  getGearOwnerHeroId,
   type PlayerProfile,
-  type GearSlot,
+  type GearSlotType,
   type GearInstance,
   type GameMode,
   type ElementType,
   type RarityType,
-  type TraitRarity,
   type QuestCategory,
 } from '../game/data';
 import { HeroPortraitFrame, PixelHeroSprite, RarityBadge } from '../game/pixelSprites';
@@ -86,10 +71,10 @@ import {
 } from './ModernUiKit';
 import { GachaCutscene } from './GachaCutscene';
 import { ModeSelectionModal } from './ModeSelectionModal';
+import { UnitDetailsModal } from './UnitDetailsModal';
 
 const GACHA_ALTAR_BG = '/src/assets/images/gacha_astral_altar_1796804545294.jpg';
 const ALL_ELEMENTS: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
-const TRAIT_RARITY_ORDER: TraitRarity[] = ['Common', 'Rare', 'Epic', 'Mythic'];
 
 export interface SummonPullResult {
   heroId: string;
@@ -107,6 +92,8 @@ export interface SummonPullResult {
 export interface RedeemCodeResult {
   ok: boolean;
   message: string;
+  unlockedAllHeroes?: boolean;
+  newlyUnlockedCount?: number;
 }
 
 export interface LoginClaimResult {
@@ -127,7 +114,6 @@ export type GameTab =
   | 'Login7'
   | 'Leaderboard'
   | 'Events';
-type HeroSubTab = 'roster' | 'gear' | 'traits' | 'stars';
 
 function formatGearStatSummary(gear: GearInstance): string {
   const s = getGearStats(gear);
@@ -154,6 +140,7 @@ interface GameModalsProps {
   currentRaidWave: number;
   currentStoryChapter: number;
   currentStoryStage: number;
+  currentInfiniteWave: number;
   onAutoEquipBestTeam: () => void;
   onAutoEquipBestGear: (heroId: string) => void;
   onToggleHeroInSquad: (heroId: string) => void;
@@ -169,6 +156,7 @@ interface GameModalsProps {
   onLimitBreakGear: (gearUid: string) => void;
   onSummon: (count: 1 | 10, banner: 'limited' | 'standard') => SummonPullResult[] | null;
   onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid'>) => void;
+  onRestartInfiniteWave1: () => void;
   onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onResetSave: () => void;
@@ -193,6 +181,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   currentRaidWave,
   currentStoryChapter,
   currentStoryStage,
+  currentInfiniteWave,
   onAutoEquipBestTeam,
   onAutoEquipBestGear,
   onToggleHeroInSquad,
@@ -208,6 +197,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onLimitBreakGear,
   onSummon,
   onSwitchMode,
+  onRestartInfiniteWave1,
   onStartStoryStage,
   onStartElementalRaid,
   onResetSave,
@@ -221,11 +211,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
   leaderboardSource,
   onRefreshLeaderboard,
 }) => {
-  const [heroSubTab, setHeroSubTab] = useState<HeroSubTab>('roster');
   const [selectedTraitHeroId, setSelectedTraitHeroId] = useState<string>(
     () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'GoldenWarrior'
   );
-  const [slotFilter, setSlotFilter] = useState<'All' | GearSlot | 'Items'>('All');
+  const [slotFilter, setSlotFilter] = useState<'All' | GearSlotType | 'Items'>('All');
   const [selectedBagGearUid, setSelectedBagGearUid] = useState<string | null>(null);
   const [summonBanner, setSummonBanner] = useState<'limited' | 'standard'>('limited');
   const [pendingCutscenePulls, setPendingCutscenePulls] = useState<SummonPullResult[] | null>(null);
@@ -245,6 +234,18 @@ export const GameModals: React.FC<GameModalsProps> = ({
   } | null>(null);
   const [secretCelebration, setSecretCelebration] = useState<{
     isDuplicate: boolean;
+  } | null>(null);
+  const [pendingStealConfirm, setPendingStealConfirm] = useState<{
+    gearUid: string;
+    gearName: string;
+    ownerHeroId: string;
+    ownerName: string;
+    targetHeroId: string;
+    targetName: string;
+  } | null>(null);
+  const [adminUnlockCelebration, setAdminUnlockCelebration] = useState<{
+    totalHeroes: number;
+    newlyUnlockedCount: number;
   } | null>(null);
   const [bannerNowMs, setBannerNowMs] = useState<number>(() => Date.now());
 
@@ -295,21 +296,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
     return owned ? sum + calculateHeroStats(owned, profile.gearInventory).combatPower : sum;
   }, 0);
 
-  const ownedHeroList = HERO_LIST.filter((h) => Boolean(profile.ownedHeroes[h.id])).sort((a, b) => {
-    const cpA = calculateHeroStats(profile.ownedHeroes[a.id], profile.gearInventory).combatPower;
-    const cpB = calculateHeroStats(profile.ownedHeroes[b.id], profile.gearInventory).combatPower;
-    return cpB - cpA;
-  });
-
-  const readyToStarUpCount = ownedHeroList.reduce((acc, hero) => {
-    const owned = profile.ownedHeroes[hero.id];
-    const req = owned ? getStarUpgradeRequirement(owned.stars, hero.rarity) : null;
-    if (req && (owned.shards ?? 0) >= req.shardsNeeded && profile.gold >= req.goldCost) {
-      return acc + 1;
-    }
-    return acc;
-  }, 0);
-
   const handleSummonClick = (count: 1 | 10) => {
     const res = onSummon(count, summonBanner);
     if (res && res.length > 0) {
@@ -318,15 +304,23 @@ export const GameModals: React.FC<GameModalsProps> = ({
     }
   };
 
-  const selectedTraitOwned = profile.ownedHeroes[selectedTraitHeroId];
-  const selectedTraitDef = HEROES[selectedTraitHeroId];
-  const selectedTrait = selectedTraitOwned?.traitId ? TRAITS[selectedTraitOwned.traitId] : null;
-  const selectedTraitStats = selectedTraitOwned
-    ? calculateHeroStats(selectedTraitOwned, profile.gearInventory)
-    : null;
-  const selectedHeroGearSetStatus = selectedTraitOwned
-    ? getHeroGearSetStatus(selectedTraitOwned.id, profile.gearInventory)
-    : null;
+  const requestEquipGear = (gear: GearInstance, targetHeroId: string) => {
+    const ownerHeroId = getGearOwnerHeroId(gear, profile.ownedHeroes);
+    const tpl = GEAR_TEMPLATES[gear.templateId];
+    if (ownerHeroId && ownerHeroId !== targetHeroId) {
+      soundFX.playUiClick();
+      setPendingStealConfirm({
+        gearUid: gear.uid,
+        gearName: tpl?.nameThai ?? 'อุปกรณ์',
+        ownerHeroId,
+        ownerName: HEROES[ownerHeroId]?.nameThai ?? ownerHeroId,
+        targetHeroId,
+        targetName: HEROES[targetHeroId]?.nameThai ?? targetHeroId,
+      });
+      return;
+    }
+    onEquipGear(gear.uid, targetHeroId);
+  };
 
   return (
     <>
@@ -334,7 +328,29 @@ export const GameModals: React.FC<GameModalsProps> = ({
         <GachaCutscene pulls={pendingCutscenePulls} onComplete={handleCutsceneFinish} />
       )}
 
-      {activeTab !== 'Play' && (
+      {activeTab === 'Heroes' && (
+        <UnitDetailsModal
+          profile={profile}
+          selectedHeroId={selectedTraitHeroId}
+          onSelectHeroId={setSelectedTraitHeroId}
+          onClose={onClose}
+          onAutoEquipBestTeam={onAutoEquipBestTeam}
+          onAutoEquipBestGear={onAutoEquipBestGear}
+          onToggleHeroInSquad={onToggleHeroInSquad}
+          onRerollTrait={onRerollTrait}
+          onUpgradeHeroStar={onUpgradeHeroStar}
+          onLevelUpHero={onLevelUpHero}
+          onBreakthroughHero={onBreakthroughHero}
+          onRequestEquipGear={requestEquipGear}
+          onUnequipGear={onUnequipGear}
+          onTriggerEnhanceGear={handleTriggerEnhance}
+          onLimitBreakGear={onLimitBreakGear}
+          shakingGearUid={shakingGearUid}
+          enhanceFeedback={enhanceFeedback}
+        />
+      )}
+
+      {activeTab !== 'Play' && activeTab !== 'Heroes' && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-[#06080F]/86 p-2 sm:p-3 backdrop-blur-xs"
           role="dialog"
@@ -349,29 +365,26 @@ export const GameModals: React.FC<GameModalsProps> = ({
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <PixelUiIcon
                   src={
-                    activeTab === 'Heroes'
-                      ? UI_ICON_URLS.heroes
-                      : activeTab === 'Bag'
-                        ? UI_ICON_URLS.bag
-                        : activeTab === 'Summon'
-                          ? UI_ICON_URLS.summon
-                          : activeTab === 'Modes'
-                            ? UI_ICON_URLS.stage
-                            : activeTab === 'Quests'
-                              ? UI_ICON_URLS.quest
-                              : activeTab === 'Redeem'
-                                ? UI_ICON_URLS.redeem
-                                : activeTab === 'Login7'
-                                  ? UI_ICON_URLS.login7
-                                  : activeTab === 'Events'
-                                    ? UI_ICON_URLS.event
-                                    : UI_ICON_URLS.rank
+                    activeTab === 'Bag'
+                      ? UI_ICON_URLS.bag
+                      : activeTab === 'Summon'
+                        ? UI_ICON_URLS.summon
+                        : activeTab === 'Modes'
+                          ? UI_ICON_URLS.stage
+                          : activeTab === 'Quests'
+                            ? UI_ICON_URLS.quest
+                            : activeTab === 'Redeem'
+                              ? UI_ICON_URLS.redeem
+                              : activeTab === 'Login7'
+                                ? UI_ICON_URLS.login7
+                                : activeTab === 'Events'
+                                  ? UI_ICON_URLS.event
+                                  : UI_ICON_URLS.rank
                   }
                   alt={activeTab}
                   size={24}
                 />
                 <h2 className="gui-float-text font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
-                  {activeTab === 'Heroes' && 'ทำเนียบฮีโร่ · นิสัย · อัปดาว'}
                   {activeTab === 'Bag' && 'กระเป๋าอุปกรณ์ & ไอเทม'}
                   {activeTab === 'Summon' && 'แท่นอัญเชิญจันทราทมิฬ'}
                   {activeTab === 'Modes' && 'เลือกโหมดด่าน & บอสเรด'}
@@ -381,11 +394,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
                   {activeTab === 'Events' && 'อีเว้นท์พิเศษ: จักรพรรดิกบฏ'}
                 </h2>
-                {activeTab === 'Heroes' && (
-                  <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
-                    CP {totalSquadCP.toLocaleString()} · {Object.keys(profile.ownedHeroes).length}/{HERO_LIST.length}
-                  </span>
-                )}
                 {activeTab === 'Bag' && (
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 tabular-nums">
                     <span>{profile.gearInventory.length} ชิ้น</span>
@@ -460,1079 +468,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
             {/* Compact Scrollable Modal Body */}
             <div className="min-h-0 flex-1 overflow-y-auto p-2.5 sm:p-3.5">
-              {/* ================= HEROES TAB ================= */}
-              {activeTab === 'Heroes' && (
-                <div className="space-y-2.5">
-                  {/* Slim Hairline Sub-Navigation & Auto-Equip */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-                    <div className="no-scrollbar flex items-center gap-3 overflow-x-auto">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFX.playUiClick();
-                          setHeroSubTab('roster');
-                        }}
-                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
-                          heroSubTab === 'roster'
-                            ? 'border-amber-400 text-amber-200'
-                            : 'border-transparent text-slate-400 hover:text-slate-100'
-                        }`}
-                      >
-                        <LockOpen className="h-3 w-3" />
-                        จัดทีม &amp; อัปเลเวล
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFX.playUiClick();
-                          setHeroSubTab('gear');
-                        }}
-                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
-                          heroSubTab === 'gear'
-                            ? 'border-amber-400 text-amber-200'
-                            : 'border-transparent text-slate-400 hover:text-slate-100'
-                        }`}
-                      >
-                        <Sword className="h-3 w-3" />
-                        อุปกรณ์ (Gear)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFX.playUiClick();
-                          setHeroSubTab('traits');
-                        }}
-                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
-                          heroSubTab === 'traits'
-                            ? 'border-amber-400 text-amber-200'
-                            : 'border-transparent text-slate-400 hover:text-slate-100'
-                        }`}
-                      >
-                        <Dices className="h-3 w-3" />
-                        นิสัย ({profile.traitTokens})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFX.playUiClick();
-                          setHeroSubTab('stars');
-                        }}
-                        className={`gui-float-btn flex items-center gap-1 border-b-2 bg-transparent pb-1 text-[11px] font-bold whitespace-nowrap shadow-none ${
-                          heroSubTab === 'stars'
-                            ? 'border-amber-400 text-amber-200'
-                            : 'border-transparent text-slate-400 hover:text-slate-100'
-                        }`}
-                      >
-                        <Star className="h-3 w-3 text-amber-300" />
-                        อัปดาว{readyToStarUpCount > 0 ? ` (${readyToStarUpCount})` : ''}
-                      </button>
-                    </div>
-
-                    <ChamferButton
-                      variant="confirm"
-                      shimmer
-                      innerClassName="px-3 py-1 text-[11px]"
-                      onClick={() => {
-                        soundFX.playConfirmChime();
-                        onAutoEquipBestTeam();
-                      }}
-                    >
-                      <Sparkles className="h-3 w-3 text-[#FFF2CC]" />
-                      <span>จัดทีมดีสุด</span>
-                    </ChamferButton>
-                  </div>
-
-                  {/* ---------- SUB-TAB 1: COMPACT MULTI-COLUMN HERO ROSTER ---------- */}
-                  {heroSubTab === 'roster' && (
-                    <div className="space-y-2.5">
-                      {/* Slim Elemental Stones & Gold Bar */}
-                      <div className="no-scrollbar flex items-center justify-between gap-2 overflow-x-auto rounded-lg border border-[#E6C786]/25 bg-[#0D1120] px-2.5 py-1.5 text-[11px]">
-                        <span className="shrink-0 font-semibold text-[#E6C786]">หินธาตุ:</span>
-                        <div className="flex items-center gap-2.5 font-mono tabular-nums">
-                          {ALL_ELEMENTS.map((el) => (
-                            <span
-                              key={el}
-                              className={`inline-flex items-center gap-1 ${ELEMENT_INFO[el].textClass} whitespace-nowrap`}
-                            >
-                              <GlowingElementOrb element={el} size={14} />
-                              <strong>{profile.elementalStones[el] ?? 0}</strong>
-                            </span>
-                          ))}
-                          <span className="text-[#E6C786]/35">|</span>
-                          <span className="inline-flex items-center gap-1 text-[#FFF2CC] whitespace-nowrap">
-                            <CurrencyKitIcon kind="gold" size={14} />
-                            <strong>{profile.gold.toLocaleString()}</strong>
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Compact 3 / 4 / 5 Column Hero Roster Grid */}
-                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
-                        {HERO_LIST.slice()
-                          .sort((a, b) => {
-                            const ownedA = profile.ownedHeroes[a.id] ? 1 : 0;
-                            const ownedB = profile.ownedHeroes[b.id] ? 1 : 0;
-                            if (ownedA !== ownedB) return ownedB - ownedA;
-                            const cpA = profile.ownedHeroes[a.id]
-                              ? calculateHeroStats(profile.ownedHeroes[a.id], profile.gearInventory)
-                                  .combatPower
-                              : a.baseATK * 3;
-                            const cpB = profile.ownedHeroes[b.id]
-                              ? calculateHeroStats(profile.ownedHeroes[b.id], profile.gearInventory)
-                                  .combatPower
-                              : b.baseATK * 3;
-                            return cpB - cpA;
-                          })
-                          .map((hero, heroIdx) => {
-                            const owned = profile.ownedHeroes[hero.id];
-                            const inSquad = profile.equippedSquad.includes(hero.id);
-                            const rarity = RARITY_INFO[hero.rarity];
-                            const elem = ELEMENT_INFO[hero.element];
-                            const stats = owned
-                              ? calculateHeroStats(owned, profile.gearInventory)
-                              : null;
-                            const equippedCount = profile.gearInventory.filter(
-                              (g) => g.equippedHeroId === hero.id
-                            ).length;
-
-                            const lvCost = owned ? getHeroLevelUpGoldCost(owned.level) : 0;
-                            const btReq = owned
-                              ? getBreakthroughRequirement(owned.levelCap, hero.element)
-                              : null;
-                            const isAtCap = owned ? owned.level >= owned.levelCap : false;
-                            const ownedElemStones = profile.elementalStones[hero.element] ?? 0;
-                            const canBreakthrough = Boolean(
-                              btReq &&
-                                isAtCap &&
-                                profile.gold >= btReq.goldCost &&
-                                ownedElemStones >= btReq.stonesCost
-                            );
-                            const starReq = owned
-                              ? getStarUpgradeRequirement(owned.stars, hero.rarity)
-                              : null;
-                            const heroShards = owned?.shards ?? 0;
-                            const canStarUp = Boolean(
-                              starReq &&
-                                heroShards >= starReq.shardsNeeded &&
-                                profile.gold >= starReq.goldCost
-                            );
-                            const starCount = owned
-                              ? Math.max(0, Math.min(MAX_HERO_STARS, owned.stars))
-                              : 0;
-
-                            return (
-                              <div
-                                key={hero.id}
-                                style={{ '--stagger-i': Math.min(heroIdx, 8) } as React.CSSProperties}
-                                className={`ui-card-stagger relative flex flex-col justify-between gap-1.5 rounded-xl border p-2 backdrop-blur-md transition-all ${
-                                  inSquad
-                                    ? hero.rarity === 'SECRET'
-                                      ? 'border-rose-500 bg-gradient-to-b from-rose-950/85 via-purple-950/85 to-slate-950/95 shadow-[0_0_18px_rgba(244,63,94,0.38)]'
-                                      : hero.rarity === 'UR'
-                                        ? 'border-amber-400/70 bg-gradient-to-b from-purple-950/75 via-slate-900/90 to-slate-950/95 shadow-[0_0_14px_rgba(251,191,36,0.22)]'
-                                        : 'border-amber-400/50 bg-slate-900/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                                    : owned
-                                      ? hero.rarity === 'SECRET'
-                                        ? 'border-rose-500/75 bg-gradient-to-b from-rose-950/55 via-purple-950/55 to-slate-950/90 hover:border-rose-400'
-                                        : 'border-white/10 bg-slate-900/65 hover:border-amber-400/35'
-                                      : 'border-white/5 bg-slate-950/70 opacity-55'
-                                }`}
-                              >
-                                {/* Top: Sprite + Compact Identity */}
-                                <div className="flex flex-col items-center text-center">
-                                  <div className="flex w-full items-center justify-between gap-1">
-                                    <RarityBadge rarity={hero.rarity} compact />
-                                    {owned ? (
-                                      <span className="font-mono text-[10px] font-bold text-slate-200 tabular-nums whitespace-nowrap">
-                                        Lv.{owned.level}
-                                      </span>
-                                    ) : (
-                                      <span className="font-mono text-[9px] text-slate-500">ล็อก</span>
-                                    )}
-                                  </div>
-
-                                  <div className="my-1">
-                                    <HeroPortraitFrame heroId={hero.id} size={44} showRarityTag={false} />
-                                  </div>
-
-                                  {/* Glowing Golden Stars (0★..5★) */}
-                                  {owned && (
-                                    <div
-                                      className="mb-0.5 flex items-center justify-center gap-0.5 font-mono text-[10px] leading-none"
-                                      title={`ระดับดาว ${starCount}/${MAX_HERO_STARS} (+${starCount * 15}% พลัง & อัลติ)`}
-                                    >
-                                      {Array.from({ length: MAX_HERO_STARS }).map((_, sIdx) => (
-                                        <span
-                                          key={sIdx}
-                                          className={
-                                            sIdx < starCount ? 'star-glow-gold' : 'text-slate-700'
-                                          }
-                                        >
-                                          ★
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-
-                                  <h3
-                                    className={`w-full truncate font-display text-[11px] font-bold leading-tight ${rarity.textClass}`}
-                                    title={hero.nameThai}
-                                  >
-                                    {hero.nameThai}
-                                  </h3>
-
-                                  {stats ? (
-                                    <div className="mt-0.5 w-full space-y-0.5 font-mono text-[9px] tabular-nums">
-                                      <div className="flex items-center justify-center gap-1.5 text-slate-200">
-                                        <span className="text-rose-300">ATK {stats.atk}</span>
-                                        <span className="text-slate-600">·</span>
-                                        <span className="text-emerald-300">HP {stats.hp}</span>
-                                      </div>
-                                      <div className="truncate text-[9px] text-slate-400">
-                                        CP {stats.combatPower.toLocaleString()} · เกียร์ {equippedCount}/3
-                                      </div>
-                                      <div className="truncate text-[9px] text-amber-200/85">
-                                        ชิ้นส่วน {heroShards}
-                                        {starReq ? `/${starReq.shardsNeeded}` : ' · MAX 5★'}
-                                      </div>
-                                    </div>
-                                  ) : (
-                                    <div className="mt-0.5 truncate text-[9px] text-slate-500">
-                                      สุ่มจากแท่นอัญเชิญ
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Compact Action Buttons */}
-                                {owned && (
-                                  <div className="space-y-1 border-t border-white/10 pt-1.5">
-                                    {!isAtCap ? (
-                                      <button
-                                        type="button"
-                                        disabled={profile.gold < lvCost}
-                                        onClick={() => onLevelUpHero(hero.id)}
-                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
-                                          profile.gold >= lvCost
-                                            ? 'border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/35'
-                                            : 'cursor-not-allowed border-white/5 bg-slate-950/60 text-slate-500'
-                                        }`}
-                                      >
-                                        <ArrowUpCircle className="h-3 w-3 shrink-0" />
-                                        <span className="truncate">อัป +1 ({lvCost})</span>
-                                      </button>
-                                    ) : btReq ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => onBreakthroughHero(hero.id)}
-                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
-                                          canBreakthrough
-                                            ? 'border-amber-400 bg-amber-500/30 text-amber-100'
-                                            : 'border-white/10 bg-slate-900 text-slate-300'
-                                        }`}
-                                        title={`ปลดลิมิต Lv.${btReq.toCap} (${btReq.goldCost} ทอง + ${ownedElemStones}/${btReq.stonesCost} หิน${elem.nameThai})`}
-                                      >
-                                        <LockOpen className="h-3 w-3 shrink-0" />
-                                        <span className="truncate">ปลด Lv.{btReq.toCap}</span>
-                                      </button>
-                                    ) : (
-                                      <div className="py-0.5 text-center font-mono text-[9px] font-bold text-amber-300">
-                                        MAX Lv.80
-                                      </div>
-                                    )}
-
-                                    {/* Inline Star-Up Button (อัปดาว) */}
-                                    {starReq ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => onUpgradeHeroStar(hero.id)}
-                                        title={`อัปดาว ★${starReq.nextStar} (ใช้ ${starReq.shardsNeeded} ชิ้นส่วน + ${starReq.goldCost.toLocaleString()} ทอง · เพิ่มพลังและอัลติ +15%)`}
-                                        className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${
-                                          canStarUp
-                                            ? 'border-amber-300/85 bg-gradient-to-r from-amber-600/70 to-yellow-500/55 text-amber-50 shadow-[0_0_10px_rgba(251,191,36,0.3)]'
-                                            : 'border-white/10 bg-slate-950/70 text-slate-400 hover:border-amber-400/35 hover:text-amber-200'
-                                        }`}
-                                      >
-                                        <Star className="h-2.5 w-2.5 shrink-0 text-amber-300" />
-                                        <span className="truncate">
-                                          อัปดาว ★{starReq.nextStar} ({heroShards}/{starReq.shardsNeeded})
-                                        </span>
-                                      </button>
-                                    ) : (
-                                      <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 py-0.5 text-center font-mono text-[9px] font-bold text-amber-300">
-                                        ★★★★★ MAX
-                                      </div>
-                                    )}
-
-                                    <div className="grid grid-cols-2 gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          soundFX.playUiClick();
-                                          setSelectedTraitHeroId(hero.id);
-                                          setHeroSubTab('gear');
-                                        }}
-                                        className="ui-spring-btn flex items-center justify-center gap-0.5 rounded-lg border border-sky-400/35 bg-sky-950/50 py-0.5 text-[10px] font-semibold text-sky-200 hover:border-sky-400"
-                                        title="จัดการอุปกรณ์สวมใส่ 3 ช่อง"
-                                      >
-                                        <Sword className="h-2.5 w-2.5 shrink-0" />
-                                        <span>เกียร์</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          soundFX.playUiClick();
-                                          onToggleHeroInSquad(hero.id);
-                                        }}
-                                        className={`ui-spring-btn flex items-center justify-center gap-0.5 rounded-lg border py-0.5 text-[10px] font-bold whitespace-nowrap ${
-                                          inSquad
-                                            ? 'border-emerald-400/65 bg-emerald-600/25 text-emerald-200 hover:border-rose-400 hover:bg-rose-600/35 hover:text-white'
-                                            : 'border-white/15 bg-slate-800/80 text-slate-200 hover:border-emerald-400 hover:bg-emerald-600 hover:text-white'
-                                        }`}
-                                      >
-                                        {inSquad ? (
-                                          <>
-                                            <Check className="h-2.5 w-2.5 shrink-0" />
-                                            <span>ในทีม</span>
-                                          </>
-                                        ) : (
-                                          <span>ลงทีม</span>
-                                        )}
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ---------- SUB-TAB 2: COMPACT 3-SLOT HERO EQUIPMENT ---------- */}
-                  {heroSubTab === 'gear' && (
-                    <div className="space-y-2.5">
-                      {/* Hero Selector Strip */}
-                      <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
-                        {ownedHeroList.map((hero) => {
-                          const isSelected = hero.id === selectedTraitHeroId;
-                          const setStat = getHeroGearSetStatus(hero.id, profile.gearInventory);
-                          const eqCount = Object.keys(setStat.slotMap).length;
-                          return (
-                            <button
-                              key={hero.id}
-                              type="button"
-                              onClick={() => {
-                                soundFX.playUiClick();
-                                setSelectedTraitHeroId(hero.id);
-                              }}
-                              className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-left transition-colors ${
-                                isSelected
-                                  ? 'border-[#E6C786] bg-[#232A4B]'
-                                  : 'border-slate-800 bg-[#181E34] hover:border-slate-600'
-                              }`}
-                            >
-                              <HeroPortraitFrame heroId={hero.id} size={32} showRarityTag={false} />
-                              <div>
-                                <div
-                                  className={`font-display text-[11px] font-bold whitespace-nowrap ${
-                                    RARITY_INFO[hero.rarity].textClass
-                                  }`}
-                                >
-                                  {hero.nameThai}
-                                </div>
-                                <div className="font-mono text-[10px] text-slate-300 tabular-nums whitespace-nowrap">
-                                  เกียร์ {eqCount}/3
-                                  {setStat.activeSet ? ' · เซ็ท 3/3' : ''}
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {selectedTraitDef &&
-                        selectedTraitOwned &&
-                        selectedTraitStats &&
-                        selectedHeroGearSetStatus && (
-                          <>
-                            {/* Compact Selected Hero Stat Summary & Auto-Equip Button */}
-                            <div className="rounded-lg border border-[#E6C786]/65 bg-[#12172B] px-2.5 py-2">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <HeroPortraitFrame heroId={selectedTraitDef.id} size={42} showRarityTag={false} />
-                                  <div className="min-w-0">
-                                    <div className="flex items-center gap-1.5">
-                                      <h3
-                                        className={`truncate font-display text-sm font-bold ${
-                                          RARITY_INFO[selectedTraitDef.rarity].textClass
-                                        }`}
-                                      >
-                                        {selectedTraitDef.nameThai}
-                                      </h3>
-                                      <span className="font-mono text-[11px] font-bold text-[#E6C786] tabular-nums">
-                                        CP {selectedTraitStats.combatPower.toLocaleString()}
-                                      </span>
-                                    </div>
-                                    <p className="truncate font-mono text-[10px] text-slate-300 tabular-nums">
-                                      ATK {selectedTraitStats.atk} · HP {selectedTraitStats.hp} · DEF{' '}
-                                      {selectedTraitStats.def} · Crit{' '}
-                                      {(selectedTraitStats.critRate * 100).toFixed(1)}%
-                                    </p>
-                                  </div>
-                                </div>
-
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/30 bg-[#0A0E1C] px-2 py-0.5 font-mono text-[11px] text-sky-200 tabular-nums">
-                                    <CurrencyKitIcon kind="gem" size={13} />
-                                    {profile.gems.toLocaleString()}
-                                  </span>
-                                  <ChamferButton
-                                    variant="confirm"
-                                    shimmer
-                                    innerClassName="px-2.5 py-1 text-[11px]"
-                                    onClick={() => onAutoEquipBestGear(selectedTraitDef.id)}
-                                  >
-                                    <Sparkles className="h-3 w-3 text-[#FFF2CC]" />
-                                    <span>สวมดีสุด</span>
-                                  </ChamferButton>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* 3 Dedicated Equipment Slots: Weapon, Armor, Relic */}
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                              {GEAR_SLOTS.map((slot) => {
-                                const slotInfo = GEAR_SLOT_INFO[slot];
-                                const gear = selectedHeroGearSetStatus.slotMap[slot] ?? null;
-                                const tpl = gear ? GEAR_TEMPLATES[gear.templateId] : null;
-                                const rarity = tpl ? GEAR_RARITY_INFO[tpl.rarity] : null;
-                                const isAtMax = gear ? gear.level >= MAX_GEAR_LEVEL : false;
-                                const needsLB = gear
-                                  ? gear.level === GEAR_LIMIT_BREAK_LEVEL && !gear.limitBroken
-                                  : false;
-                                const enhanceCost = gear ? getGearEnhanceCostGems(gear) : 0;
-                                const enhanceRate = gear ? getGearEnhanceSuccessRate(gear) : 0;
-                                const dupesOwned = gear
-                                  ? countGearDuplicates(gear, profile.gearInventory)
-                                  : 0;
-                                const dupesReq = tpl ? getGearLimitBreakReq(tpl.rarity) : 0;
-                                const isShaking = gear && shakingGearUid === gear.uid;
-                                const fb = gear && enhanceFeedback?.uid === gear.uid ? enhanceFeedback : null;
-
-                                return (
-                                  <div
-                                    key={slot}
-                                    className={`rounded-lg border bg-[#111629] ${
-                                      tpl?.rarity === 'UR' || tpl?.rarity === 'SSR'
-                                        ? 'border-[#E6C786]/75'
-                                        : 'border-slate-800'
-                                    } ${isShaking ? 'animate-gear-fail-shake' : ''}`}
-                                  >
-                                    <div className="flex h-full flex-col justify-between gap-2 p-2">
-                                      <div className="flex items-center justify-between border-b border-[#E6C786]/18 pb-1">
-                                        <span className="font-display text-[11px] font-bold text-[#FFF2CC]">
-                                          {slotInfo.nameThai}
-                                        </span>
-                                        <span className="font-mono text-[9px] text-slate-400">
-                                          {slotInfo.focusThai}
-                                        </span>
-                                      </div>
-
-                                      {gear && tpl && rarity ? (
-                                        <>
-                                          <div className="flex items-start gap-2">
-                                            <ItemSheetIcon
-                                              slice={tpl.iconSlice}
-                                              iconUrl={tpl.iconUrl}
-                                              rarity={tpl.rarity}
-                                              size={42}
-                                              alt={tpl.nameThai}
-                                            />
-                                            <div className="min-w-0 flex-1">
-                                              <div className="flex items-center justify-between gap-1">
-                                                <span
-                                                  className={`truncate font-display text-xs font-bold ${rarity.textClass}`}
-                                                >
-                                                  {tpl.nameThai}
-                                                </span>
-                                                <span className="shrink-0 rounded border border-[#E6C786]/45 bg-[#090D18] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#FFF2CC] tabular-nums">
-                                                  +{gear.level}
-                                                </span>
-                                              </div>
-                                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                                                <span className={`font-bold ${rarity.textClass}`}>
-                                                  [{tpl.rarity}]
-                                                </span>
-                                                <span className="text-slate-300">
-                                                  {GEAR_SETS[tpl.setId]?.nameThai}
-                                                </span>
-                                                {gear.limitBroken && (
-                                                  <span className="font-bold text-emerald-300">
-                                                    · ปลดลิมิตแล้ว
-                                                  </span>
-                                                )}
-                                              </div>
-                                              <p className="mt-1 font-mono text-[11px] text-amber-200 tabular-nums">
-                                                {formatGearStatSummary(gear)}
-                                              </p>
-                                            </div>
-                                          </div>
-
-                                          {fb && (
-                                            <div
-                                              className={`rounded px-2 py-1 text-center font-mono text-[11px] font-bold ${
-                                                fb.ok
-                                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                                  : 'bg-rose-500/20 text-rose-300'
-                                              }`}
-                                            >
-                                              {fb.msg}
-                                            </div>
-                                          )}
-
-                                          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800/80 pt-2">
-                                            {needsLB ? (
-                                              <ChamferButton
-                                                variant="confirm"
-                                                shimmer={dupesOwned >= dupesReq}
-                                                disabled={dupesOwned < dupesReq}
-                                                className="flex-1"
-                                                innerClassName="w-full px-2.5 py-1.5 font-mono text-[11px] tabular-nums"
-                                                onClick={() => onLimitBreakGear(gear.uid)}
-                                              >
-                                                <LockOpen className="h-3.5 w-3.5 text-[#FFF2CC]" />
-                                                <span>
-                                                  ปลดลิมิต ({dupesOwned}/{dupesReq} ซ้ำ)
-                                                </span>
-                                              </ChamferButton>
-                                            ) : (
-                                              <ChamferButton
-                                                variant="confirm"
-                                                disabled={isAtMax || profile.gems < enhanceCost}
-                                                className="flex-1"
-                                                innerClassName="w-full px-2.5 py-1.5 font-mono text-[11px] tabular-nums"
-                                                onClick={() => handleTriggerEnhance(gear.uid)}
-                                              >
-                                                <Gem className="h-3.5 w-3.5 text-sky-300" />
-                                                <span>
-                                                  {isAtMax
-                                                    ? 'สูงสุด +10'
-                                                    : `+${gear.level + 1} (${enhanceRate}% · ${enhanceCost} เพชร)`}
-                                                </span>
-                                              </ChamferButton>
-                                            )}
-
-                                            <button
-                                              type="button"
-                                              onClick={() => onUnequipGear(gear.uid)}
-                                              className="ui-spring-btn rounded border border-slate-700 bg-[#0D111E] px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-rose-400 hover:text-rose-200"
-                                            >
-                                              ถอด
-                                            </button>
-                                          </div>
-                                        </>
-                                      ) : (
-                                        <div className="flex flex-1 flex-col items-center justify-center rounded-lg border border-dashed border-slate-700/70 bg-[#0A0D18]/70 py-6 text-center">
-                                          <span className="text-xs font-semibold text-slate-400">
-                                            ยังไม่ได้สวมใส่{slotInfo.shortThai}
-                                          </span>
-                                          <span className="mt-0.5 text-[10px] text-slate-500">
-                                            เลือกสวมใส่จากคลังด้านล่าง
-                                          </span>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-
-                            {/* 3-Piece Gear Set Bonus Card */}
-                            <div
-                              className={`rounded-xl border p-3.5 ${
-                                selectedHeroGearSetStatus.activeSet
-                                  ? 'border-[#E6C786] bg-gradient-to-r from-[#241D14]/90 via-[#171A2F] to-[#121628] shadow-[0_0_20px_rgba(230,199,134,0.22)]'
-                                  : 'border-slate-800 bg-[#0F1322]'
-                              }`}
-                            >
-                              {selectedHeroGearSetStatus.activeSet ? (
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div>
-                                    <div className="flex items-center gap-2">
-                                      <Zap className="h-4 w-4 text-[#E6C786]" />
-                                      <span className="font-display text-sm font-bold text-[#FFF2CC]">
-                                        เอฟเฟกต์เซ็ท 3/3 ทำงาน: {selectedHeroGearSetStatus.activeSet.nameThai}
-                                      </span>
-                                    </div>
-                                    <p className="mt-1 text-xs text-amber-200">
-                                      <strong>{selectedHeroGearSetStatus.activeSet.bonusDescThai}</strong>
-                                      {' · '}
-                                      {selectedHeroGearSetStatus.activeSet.passiveNameThai}:{' '}
-                                      {selectedHeroGearSetStatus.activeSet.passiveDescThai}
-                                    </p>
-                                  </div>
-                                  <span className="rounded border border-[#E6C786]/70 bg-[#E6C786]/15 px-2.5 py-1 font-mono text-xs font-bold text-[#FFF2CC]">
-                                    ACTIVE 3/3
-                                  </span>
-                                </div>
-                              ) : (
-                                <div className="space-y-2">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-display text-xs font-bold text-slate-200">
-                                      สวมใส่อุปกรณ์เซ็ทเดียวกันครบ 3 ชิ้น (อาวุธ + เกราะ + เครื่องประดับ) เพื่อเปิดใช้สกิลเซ็ทพิเศษ
-                                    </span>
-                                  </div>
-                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                                    {GEAR_SET_LIST.map((setDef) => {
-                                      const count = selectedHeroGearSetStatus.setCounts[setDef.id] ?? 0;
-                                      const rInfo = GEAR_RARITY_INFO[setDef.rarity];
-                                      return (
-                                        <div
-                                          key={setDef.id}
-                                          className="rounded-lg border border-slate-800 bg-[#14192C] p-2 text-[11px]"
-                                        >
-                                          <div className="flex items-center justify-between gap-1 font-bold">
-                                            <span className={rInfo.textClass}>
-                                              [{setDef.rarity}] {setDef.nameThai}
-                                            </span>
-                                            <span className="font-mono text-slate-300 tabular-nums">
-                                              {count}/3
-                                            </span>
-                                          </div>
-                                          <div className="mt-0.5 text-amber-200/90">{setDef.bonusDescThai}</div>
-                                          <div className="mt-0.5 text-slate-400">{setDef.passiveDescThai}</div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Compact Multi-Column Equippable Inventory Strip for Selected Hero */}
-                            <div className="space-y-2">
-                              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                <h4 className="font-display text-xs font-bold text-[#FFF2CC]">
-                                  คลังอุปกรณ์ ({profile.gearInventory.length} ชิ้น)
-                                </h4>
-                                <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-lg border border-[#E6C786]/25 bg-[#0B0E17] p-0.5">
-                                  {(['All', 'Weapon', 'Armor', 'Relic'] as const).map((slot) => (
-                                    <button
-                                      key={slot}
-                                      type="button"
-                                      onClick={() => {
-                                        soundFX.playUiClick();
-                                        setSlotFilter(slot);
-                                      }}
-                                      className={`ui-spring-btn rounded px-2 py-1 text-xs font-semibold whitespace-nowrap ${
-                                        slotFilter === slot
-                                          ? 'ui-gold-bevel text-[#FFF2CC]'
-                                          : 'text-slate-400 hover:text-slate-100'
-                                      }`}
-                                    >
-                                      {slot === 'All' ? 'ทั้งหมด' : GEAR_SLOT_INFO[slot].shortThai}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-
-                              <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-5 md:grid-cols-6">
-                                {profile.gearInventory
-                                  .filter((g) => {
-                                    const tpl = GEAR_TEMPLATES[g.templateId];
-                                    return (
-                                      tpl &&
-                                      (slotFilter === 'All' ||
-                                        slotFilter === 'Items' ||
-                                        tpl.slot === slotFilter)
-                                    );
-                                  })
-                                  .sort((a, b) => getGearScore(b) - getGearScore(a))
-                                  .map((gear) => {
-                                    const tpl = GEAR_TEMPLATES[gear.templateId];
-                                    if (!tpl) return null;
-                                    const rarity = GEAR_RARITY_INFO[tpl.rarity];
-                                    const isEquippedByThisHero =
-                                      gear.equippedHeroId === selectedTraitDef.id;
-                                    const ownerName = gear.equippedHeroId
-                                      ? HEROES[gear.equippedHeroId]?.nameThai
-                                      : null;
-                                    const isShaking = shakingGearUid === gear.uid;
-
-                                    return (
-                                      <div
-                                        key={gear.uid}
-                                        className={`relative flex flex-col items-center justify-between gap-1 rounded-lg border p-1.5 text-center ${
-                                          isEquippedByThisHero
-                                            ? 'border-[#E6C786] bg-[#1C2138] shadow-[0_0_10px_rgba(230,199,134,0.3)]'
-                                            : `${rarity.borderClass} bg-[#111629]`
-                                        } ${isShaking ? 'animate-gear-fail-shake' : ''}`}
-                                        title={`${tpl.nameThai} +${gear.level} · ${formatGearStatSummary(gear)}`}
-                                      >
-                                        <span className="pointer-events-none absolute top-1 left-1 font-mono text-[9px] font-bold text-slate-300">
-                                          {tpl.rarity}
-                                        </span>
-                                        <span className="pointer-events-none absolute top-1 right-1 rounded bg-[#090D18]/90 px-1 font-mono text-[10px] font-bold text-[#FFF2CC] tabular-nums">
-                                          +{gear.level}
-                                        </span>
-
-                                        <div className="mt-2.5 flex h-10 w-10 items-center justify-center">
-                                          <ItemSheetIcon
-                                            slice={tpl.iconSlice}
-                                            iconUrl={tpl.iconUrl}
-                                            rarity={tpl.rarity}
-                                            size={40}
-                                            alt={tpl.nameThai}
-                                          />
-                                        </div>
-
-                                        <div
-                                          className={`w-full truncate font-display text-[11px] font-bold leading-tight ${rarity.textClass}`}
-                                        >
-                                          {tpl.nameThai}
-                                        </div>
-                                        <div className="w-full truncate font-mono text-[9px] text-slate-300 tabular-nums">
-                                          {ownerName ? `ใส่: ${ownerName}` : formatGearStatSummary(gear)}
-                                        </div>
-
-                                        {isEquippedByThisHero ? (
-                                          <button
-                                            type="button"
-                                            onClick={() => onUnequipGear(gear.uid)}
-                                            className="w-full rounded border border-slate-600 bg-slate-800 py-0.5 text-[10px] font-semibold text-slate-200 hover:border-rose-400 hover:text-rose-200"
-                                          >
-                                            ถอด
-                                          </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              onEquipGear(gear.uid, selectedTraitDef.id)
-                                            }
-                                            className="w-full rounded border border-[#E6C786]/65 bg-amber-600/30 py-0.5 text-[10px] font-bold text-[#FFF2CC] hover:bg-amber-600/45"
-                                          >
-                                            สวมใส่
-                                          </button>
-                                        )}
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-                            </div>
-                          </>
-                        )}
-                    </div>
-                  )}
-
-                  {/* ---------- SUB-TAB 2: COMPACT HERO TRAIT REROLL ---------- */}
-                  {heroSubTab === 'traits' && (
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-purple-500/40 bg-[#0F1322] px-3 py-2">
-                        <div className="font-display text-xs font-bold text-white">
-                          หินสุ่มนิสัยคงเหลือ:{' '}
-                          <span className="font-mono text-amber-300 tabular-nums">
-                            {profile.traitTokens.toLocaleString()} ชิ้น
-                          </span>
-                        </div>
-                        <p className="text-[11px] text-slate-400">
-                          ฟาร์มเพิ่มได้จากบอสเรดธาตุและคลื่นบอส
-                        </p>
-                      </div>
-
-                      {/* Select Owned Hero Strip */}
-                      <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
-                        {ownedHeroList.map((hero) => {
-                          const owned = profile.ownedHeroes[hero.id];
-                          const hTrait = owned?.traitId ? TRAITS[owned.traitId] : null;
-                          const isSelected = hero.id === selectedTraitHeroId;
-                          return (
-                            <button
-                              key={hero.id}
-                              type="button"
-                              onClick={() => setSelectedTraitHeroId(hero.id)}
-                              className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2 py-1 text-left transition-colors ${
-                                isSelected
-                                  ? 'border-amber-400 bg-[#232A4B]'
-                                  : 'border-slate-800 bg-[#181E34] hover:border-slate-600'
-                              }`}
-                            >
-                              <HeroPortraitFrame heroId={hero.id} size={32} showRarityTag={false} />
-                              <div>
-                                <div
-                                  className={`font-display text-[11px] font-bold whitespace-nowrap ${
-                                    RARITY_INFO[hero.rarity].textClass
-                                  }`}
-                                >
-                                  {hero.nameThai}
-                                </div>
-                                <div
-                                  className={`text-[10px] whitespace-nowrap ${
-                                    hTrait
-                                      ? TRAIT_RARITY_INFO[hTrait.rarity].textClass
-                                      : 'text-slate-400'
-                                  }`}
-                                >
-                                  {hTrait ? hTrait.nameThai : 'ไม่มีนิสัย'}
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Compact Trait Reroll Panel */}
-                      {selectedTraitDef && selectedTraitOwned && selectedTraitStats && (
-                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-5">
-                          <div className="flex flex-col items-center justify-between gap-2.5 rounded-xl border border-slate-700 bg-[#181E34] p-3 text-center sm:col-span-2">
-                            <div className="flex items-center gap-2.5 text-left sm:flex-col sm:text-center">
-                              <HeroPortraitFrame heroId={selectedTraitDef.id} size={56} />
-                              <div>
-                                <h3
-                                  className={`font-display text-sm font-bold ${
-                                    RARITY_INFO[selectedTraitDef.rarity].textClass
-                                  }`}
-                                >
-                                  {selectedTraitDef.nameThai}
-                                </h3>
-                                <p className="font-mono text-[10px] text-slate-300 tabular-nums">
-                                  ★{selectedTraitOwned.stars} · Lv.{selectedTraitOwned.level}/
-                                  {selectedTraitOwned.levelCap} · CP{' '}
-                                  {selectedTraitStats.combatPower.toLocaleString()}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div
-                              className={`w-full rounded-lg border bg-[#0F1322] p-2.5 ${
-                                selectedTrait
-                                  ? TRAIT_RARITY_INFO[selectedTrait.rarity].borderClass
-                                  : 'border-slate-700'
-                              }`}
-                            >
-                              <div className="text-[10px] font-semibold text-slate-400">
-                                นิสัยปัจจุบัน (
-                                {selectedTrait
-                                  ? TRAIT_RARITY_INFO[selectedTrait.rarity].nameThai
-                                  : '-'}
-                                )
-                              </div>
-                              <div
-                                className={`mt-0.5 font-display text-base font-bold ${
-                                  selectedTrait
-                                    ? TRAIT_RARITY_INFO[selectedTrait.rarity].textClass
-                                    : 'text-slate-200'
-                                }`}
-                              >
-                                {selectedTrait ? selectedTrait.nameThai : 'ยังไม่ได้สุ่ม'}
-                              </div>
-                              <div className="mt-0.5 font-mono text-[11px] font-semibold text-amber-200">
-                                {selectedTrait ? selectedTrait.descThai : '-'}
-                              </div>
-                            </div>
-
-                            <ChamferButton
-                              variant="confirm"
-                              shimmer={profile.traitTokens >= 1}
-                              disabled={profile.traitTokens < 1}
-                              className="w-full"
-                              innerClassName="w-full py-1.5 text-xs"
-                              onClick={() => onRerollTrait(selectedTraitDef.id)}
-                            >
-                              <Dices className="h-3.5 w-3.5 text-[#FFF2CC]" />
-                              <span>สุ่มนิสัยใหม่ (1 หิน)</span>
-                            </ChamferButton>
-                          </div>
-
-                          {/* Compact Trait Probability Reference Table */}
-                          <div className="space-y-1.5 rounded-xl border border-slate-800 bg-[#0F1322] p-2.5 sm:col-span-3">
-                            <h4 className="font-display text-xs font-bold text-slate-100">
-                              อัตราการออกและรายการนิสัย
-                            </h4>
-                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                              {TRAIT_RARITY_ORDER.map((tier) => {
-                                const tInfo = TRAIT_RARITY_INFO[tier];
-                                const tierTraits = TRAIT_LIST.filter((t) => t.rarity === tier);
-                                return (
-                                  <div
-                                    key={tier}
-                                    className="rounded-lg border border-slate-800/90 bg-[#151B2F] p-2"
-                                  >
-                                    <div className="flex items-center justify-between text-[11px] font-bold">
-                                      <span className={tInfo.textClass}>
-                                        {tInfo.nameThai} ({tier})
-                                      </span>
-                                      <span className="font-mono text-slate-300 tabular-nums">
-                                        {tInfo.ratePct}%
-                                      </span>
-                                    </div>
-                                    <div className="mt-1 space-y-0.5">
-                                      {tierTraits.map((tr) => (
-                                        <div
-                                          key={tr.id}
-                                          className="flex items-center justify-between gap-1 text-[10px]"
-                                        >
-                                          <span className="truncate font-semibold text-slate-100">
-                                            {tr.nameThai}
-                                          </span>
-                                          <span className="shrink-0 font-mono text-[10px] text-amber-300">
-                                            {tr.descThai}
-                                          </span>
-                                        </div>
-                                      ))}
-                                    </div>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* ---------- SUB-TAB 3: HERO STAR-UP PROGRESSION (0★ -> 5★) ---------- */}
-                  {heroSubTab === 'stars' && (
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/20 bg-slate-900/75 px-3 py-2 backdrop-blur-sm">
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-200">
-                          <span className="inline-flex items-center gap-1 font-display font-bold text-amber-200">
-                            <Star className="h-3.5 w-3.5 text-amber-400" />
-                            อัปดาว 0★ → 5★
-                          </span>
-                          <span className="text-slate-600">·</span>
-                          <span className="text-slate-300">
-                            เพิ่ม <strong className="text-emerald-300">+15% HP / ATK / DEF & สกิลไม้ตาย</strong> ต่อดาว · ตัวซ้ำแปลงเป็นชิ้นส่วน <strong className="text-amber-300">+10</strong> อัตโนมัติ
-                          </span>
-                        </div>
-
-                        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/80 px-2.5 py-1 font-mono text-[11px] font-bold text-amber-200 tabular-nums">
-                          <CurrencyKitIcon kind="gold" size={14} />
-                          <span>{profile.gold.toLocaleString()}</span>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
-                        {ownedHeroList.map((hero) => {
-                          const owned = profile.ownedHeroes[hero.id];
-                          const rInfo = RARITY_INFO[hero.rarity];
-                          const req = getStarUpgradeRequirement(owned.stars, hero.rarity);
-                          const curShards = owned.shards ?? 0;
-                          const canUpgrade = Boolean(
-                            req &&
-                              curShards >= req.shardsNeeded &&
-                              profile.gold >= req.goldCost
-                          );
-                          const starCount = Math.max(0, Math.min(MAX_HERO_STARS, owned.stars));
-                          const shardPct = req
-                            ? Math.min(100, Math.round((curShards / Math.max(1, req.shardsNeeded)) * 100))
-                            : 100;
-
-                          return (
-                            <div
-                              key={hero.id}
-                              className={`flex flex-col justify-between gap-2 rounded-xl border p-2.5 backdrop-blur-sm transition-all ${
-                                canUpgrade
-                                  ? 'border-amber-400/70 bg-gradient-to-b from-amber-950/35 to-slate-900/90 shadow-[0_0_16px_rgba(251,191,36,0.16)]'
-                                  : 'border-white/10 bg-slate-900/75'
-                              }`}
-                            >
-                              <div className="flex items-center gap-2">
-                                <HeroPortraitFrame heroId={hero.id} size={42} showRarityTag={false} />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1">
-                                    <RarityBadge rarity={hero.rarity} compact />
-                                    <h3
-                                      className={`truncate font-display text-xs font-bold ${rInfo.textClass}`}
-                                    >
-                                      {hero.nameThai}
-                                    </h3>
-                                  </div>
-                                  <div className="mt-0.5 flex items-center gap-0.5 font-mono text-xs leading-none">
-                                    {Array.from({ length: MAX_HERO_STARS }).map((_, sIdx) => (
-                                      <span
-                                        key={sIdx}
-                                        className={
-                                          sIdx < starCount ? 'star-glow-gold' : 'text-slate-700'
-                                        }
-                                      >
-                                        ★
-                                      </span>
-                                    ))}
-                                  </div>
-                                  <div className="mt-1 font-mono text-[10px] text-emerald-300 tabular-nums">
-                                    โบนัสดาว: +{starCount * 15}%
-                                    {req ? (
-                                      <span className="text-amber-300"> → +{req.nextStar * 15}%</span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              </div>
-
-                              {/* Shard Progress Bar */}
-                              <div className="space-y-1">
-                                <div className="flex items-center justify-between font-mono text-[10px] tabular-nums">
-                                  <span className="text-slate-300">
-                                    ชิ้นส่วน:{' '}
-                                    <strong className={req && curShards >= req.shardsNeeded ? 'text-emerald-300' : 'text-sky-300'}>
-                                      {curShards}
-                                    </strong>
-                                    {req ? `/${req.shardsNeeded}` : ' (MAX)'}
-                                  </span>
-                                  {req && (
-                                    <span
-                                      className={
-                                        profile.gold >= req.goldCost ? 'text-amber-200' : 'text-rose-300'
-                                      }
-                                    >
-                                      {req.goldCost.toLocaleString()} ทอง
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
-                                  <div
-                                    className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-amber-200 transition-all duration-200"
-                                    style={{ width: `${shardPct}%` }}
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="border-t border-white/10 pt-1.5">
-                                {req ? (
-                                  <button
-                                    type="button"
-                                    disabled={!canUpgrade}
-                                    onClick={() => onUpgradeHeroStar(hero.id)}
-                                    className={`ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border py-1 font-display text-[11px] font-bold whitespace-nowrap ${
-                                      canUpgrade
-                                        ? 'border-amber-300/85 bg-gradient-to-r from-amber-600/80 to-yellow-500/65 text-amber-50 shadow-[0_0_12px_rgba(251,191,36,0.3)] hover:brightness-110'
-                                        : 'cursor-not-allowed border-white/10 bg-slate-950/70 text-slate-500'
-                                    }`}
-                                  >
-                                    <Star className="h-3 w-3 text-amber-300" />
-                                    <span>อัปดาว ★{req.nextStar}</span>
-                                  </button>
-                                ) : (
-                                  <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 py-1 text-center font-mono text-[10px] font-bold text-amber-300">
-                                    ★★★★★ MAX STAR
-                                  </div>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* ================= BAG / COMPACT MULTI-COLUMN INVENTORY TAB ================= */}
               {activeTab === 'Bag' && (() => {
                 const filteredBagGear = profile.gearInventory
                   .filter((g) => {
                     if (slotFilter === 'Items') return false;
                     const tpl = GEAR_TEMPLATES[g.templateId];
-                    return tpl && (slotFilter === 'All' || tpl.slot === slotFilter);
+                    return tpl && (slotFilter === 'All' || tpl.slotType === slotFilter);
                   })
                   .sort((a, b) => getGearScore(b) - getGearScore(a));
 
@@ -1602,9 +544,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         {(
                           [
                             { id: 'All', label: 'ทั้งหมด' },
-                            { id: 'Weapon', label: 'อาวุธ' },
-                            { id: 'Armor', label: 'ชุดเกราะ' },
-                            { id: 'Relic', label: 'เครื่องประดับ' },
+                            { id: 'offense', label: 'ช่องโจมตี' },
+                            { id: 'tank', label: 'ช่องป้องกัน' },
+                            { id: 'accessory', label: 'ช่องของตกแต่ง' },
                             { id: 'Items', label: 'ไอเทม' },
                           ] as const
                         ).map((tab) => (
@@ -1643,8 +585,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       const dupesOwned = countGearDuplicates(inspectedGear, profile.gearInventory);
                       const dupesReq = getGearLimitBreakReq(inspectedTpl.rarity);
                       const canAffordGems = profile.gems >= costGems && !isAtMax && !needsLB;
-                      const ownerName = inspectedGear.equippedHeroId
-                        ? HEROES[inspectedGear.equippedHeroId]?.nameThai
+                      const ownerHeroId = getGearOwnerHeroId(inspectedGear, profile.ownedHeroes);
+                      const ownerName = ownerHeroId
+                        ? HEROES[ownerHeroId]?.nameThai ?? ownerHeroId
                         : null;
                       const fb =
                         enhanceFeedback?.uid === inspectedGear.uid ? enhanceFeedback : null;
@@ -1652,6 +595,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         selectedTraitHeroId && profile.ownedHeroes[selectedTraitHeroId]
                           ? selectedTraitHeroId
                           : profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0];
+                      const isWornByTarget = ownerHeroId === targetHeroId;
 
                       return (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E6C786]/45 bg-[#12172B] px-2.5 py-2">
@@ -1664,7 +608,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               alt={inspectedTpl.nameThai}
                             />
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className={`truncate font-display text-xs font-bold ${rInfo.textClass}`}
                                 >
@@ -1674,9 +618,24 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                   +{inspectedGear.level}
                                   {inspectedGear.limitBroken ? ' LB' : ''}
                                 </span>
-                                {ownerName && (
-                                  <span className="truncate text-[10px] text-emerald-300">
-                                    ({ownerName})
+                                {ownerHeroId && (
+                                  <span
+                                    className={`inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] font-bold ${
+                                      isWornByTarget
+                                        ? 'border-emerald-400/60 bg-emerald-950/85 text-emerald-200'
+                                        : 'border-amber-400/55 bg-amber-950/85 text-amber-200'
+                                    }`}
+                                  >
+                                    <HeroPortraitFrame
+                                      heroId={ownerHeroId}
+                                      size={14}
+                                      showRarityTag={false}
+                                    />
+                                    <span className="truncate">
+                                      {isWornByTarget
+                                        ? 'กำลังสวมใส่'
+                                        : `สวมใส่โดย: ${ownerName}`}
+                                    </span>
                                   </span>
                                 )}
                               </div>
@@ -1701,15 +660,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  if (inspectedGear.equippedHeroId === targetHeroId) {
+                                  if (isWornByTarget) {
                                     onUnequipGear(inspectedGear.uid);
                                   } else {
-                                    onEquipGear(inspectedGear.uid, targetHeroId);
+                                    requestEquipGear(inspectedGear, targetHeroId);
                                   }
                                 }}
                                 className="rounded border border-sky-400/50 bg-sky-950/60 px-2 py-1 text-[10px] font-bold text-sky-200 hover:bg-sky-900/70"
                               >
-                                {inspectedGear.equippedHeroId === targetHeroId
+                                {isWornByTarget
                                   ? 'ถอดออก'
                                   : `สวมให้ ${HEROES[targetHeroId]?.nameThai.slice(0, 8) ?? 'ทีม'}`}
                               </button>
@@ -1780,15 +739,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 type="button"
                                 onClick={() => {
                                   soundFX.playUiClick();
-                                  setHeroSubTab(
-                                    mat.id === 'mat_trait'
-                                      ? 'traits'
-                                      : mat.id === 'mat_star' || mat.id === 'mat_soul'
-                                        ? 'stars'
-                                        : mat.id === 'mat_enhance'
-                                          ? 'gear'
-                                          : 'roster'
-                                  );
                                   onSwitchTab?.('Heroes');
                                 }}
                                 className="w-full rounded border border-[#E6C786]/45 bg-[#1B223C] py-0.5 text-[10px] font-semibold text-[#FFF2CC] hover:border-[#E6C786]"
@@ -1819,14 +769,16 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           const isAtMax = gear.level >= MAX_GEAR_LEVEL;
                           const needsLB =
                             gear.level === GEAR_LIMIT_BREAK_LEVEL && !gear.limitBroken;
-                          const ownerName = gear.equippedHeroId
-                            ? HEROES[gear.equippedHeroId]?.nameThai
+                          const ownerHeroId = getGearOwnerHeroId(gear, profile.ownedHeroes);
+                          const ownerName = ownerHeroId
+                            ? HEROES[ownerHeroId]?.nameThai ?? ownerHeroId
                             : null;
                           const isShaking = shakingGearUid === gear.uid;
                           const targetHeroId =
                             selectedTraitHeroId && profile.ownedHeroes[selectedTraitHeroId]
                               ? selectedTraitHeroId
                               : profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0];
+                          const isWornByTarget = ownerHeroId === targetHeroId;
 
                           const rarityGlow =
                             tpl.rarity === 'UR'
@@ -1839,14 +791,14 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
                           return (
                             <div
-                              key={gear.uid}
+                              key={gear.instanceId || gear.uid}
                               onClick={() => setSelectedBagGearUid(gear.uid)}
                               className={`relative flex cursor-pointer flex-col items-center justify-between gap-1 rounded-lg border p-1.5 text-center transition-all ${
                                 isSelected
                                   ? 'border-[#FFF2CC] bg-[#1D2442] ring-1 ring-[#E6C786]/70'
                                   : `${rarity.borderClass} bg-[#111629] hover:bg-[#171E36]`
                               } ${rarityGlow} ${isShaking ? 'animate-gear-fail-shake' : ''}`}
-                              title={`${tpl.nameThai} +${gear.level} · ${formatGearStatSummary(gear)}`}
+                              title={`${tpl.nameThai} +${gear.level} · ${formatGearStatSummary(gear)}${ownerName ? ` · สวมใส่โดย: ${ownerName}` : ''}`}
                             >
                               {/* Rarity tag & Level badge */}
                               <span
@@ -1877,14 +829,31 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 {tpl.nameThai}
                               </div>
 
-                              {/* Equipped / Slot indicator */}
-                              <div className="w-full truncate text-[9px] text-slate-400">
-                                {ownerName ? (
-                                  <span className="text-emerald-300">{ownerName}</span>
-                                ) : (
-                                  GEAR_SLOT_INFO[tpl.slot].shortThai
-                                )}
-                              </div>
+                              {/* Equipped Owner Pill Badge / Slot indicator */}
+                              {ownerHeroId ? (
+                                <div
+                                  className={`inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 text-[8.5px] font-bold ${
+                                    isWornByTarget
+                                      ? 'border-emerald-400/60 bg-emerald-950/85 text-emerald-200'
+                                      : 'border-amber-400/55 bg-amber-950/85 text-amber-200'
+                                  }`}
+                                >
+                                  <HeroPortraitFrame
+                                    heroId={ownerHeroId}
+                                    size={13}
+                                    showRarityTag={false}
+                                  />
+                                  <span className="truncate">
+                                    {isWornByTarget
+                                      ? 'กำลังสวมใส่'
+                                      : `สวมใส่โดย: ${ownerName}`}
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="w-full truncate text-[9px] text-slate-400">
+                                  {GEAR_SLOT_TYPE_INFO[tpl.slotType].shortThai}
+                                </div>
+                              )}
 
                               {/* Slim Action Button */}
                               <button
@@ -1894,26 +863,26 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                   setSelectedBagGearUid(gear.uid);
                                   if (needsLB) {
                                     onLimitBreakGear(gear.uid);
-                                  } else if (gear.equippedHeroId) {
+                                  } else if (ownerHeroId) {
                                     if (!isAtMax) handleTriggerEnhance(gear.uid);
                                     else onUnequipGear(gear.uid);
                                   } else if (targetHeroId) {
-                                    onEquipGear(gear.uid, targetHeroId);
+                                    requestEquipGear(gear, targetHeroId);
                                   }
                                 }}
                                 className={`w-full rounded border py-0.5 text-[10px] font-bold whitespace-nowrap ${
                                   needsLB
                                     ? 'border-amber-400/70 bg-amber-600/35 text-amber-100'
-                                    : gear.equippedHeroId
+                                    : ownerHeroId
                                       ? 'border-emerald-400/50 bg-emerald-950/60 text-emerald-200 hover:bg-emerald-900/70'
                                       : 'border-[#E6C786]/60 bg-amber-600/25 text-[#FFF2CC] hover:bg-amber-600/40'
                                 }`}
                               >
                                 {needsLB
                                   ? 'ปลดลิมิต'
-                                  : gear.equippedHeroId
+                                  : ownerHeroId
                                     ? isAtMax
-                                      ? 'สวมอยู่'
+                                      ? 'ถอด'
                                       : 'ตีบวก'
                                     : 'สวมใส่'}
                               </button>
@@ -2376,8 +1345,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   currentRaidWave={currentRaidWave}
                   currentStoryChapter={currentStoryChapter}
                   currentStoryStage={currentStoryStage}
+                  currentInfiniteWave={currentInfiniteWave}
                   totalSquadCP={totalSquadCP}
                   onSwitchMode={onSwitchMode}
+                  onRestartInfiniteWave1={onRestartInfiniteWave1}
                   onStartStoryStage={onStartStoryStage}
                   onStartElementalRaid={onStartElementalRaid}
                   onResetSave={onResetSave}
@@ -2581,7 +1552,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         const res = onRedeemCode(redeemInput);
                         setRedeemFeedback(res);
                         if (res.ok) {
-                          soundFX.playConfirmChime();
+                          if (res.unlockedAllHeroes) {
+                            soundFX.playWaveClear();
+                            setAdminUnlockCelebration({
+                              totalHeroes: HERO_LIST.length,
+                              newlyUnlockedCount: res.newlyUnlockedCount ?? 0,
+                            });
+                          } else {
+                            soundFX.playConfirmChime();
+                          }
                           setRedeemInput('');
                         } else {
                           soundFX.playUiClick();
@@ -3328,6 +2307,143 @@ export const GameModals: React.FC<GameModalsProps> = ({
           </div>
         );
       })()}
+
+      {/* Confirmation Prompt before moving equipment worn by another hero */}
+      {pendingStealConfirm && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="relative w-full max-w-sm rounded-2xl border border-amber-400/70 bg-gradient-to-b from-[#171C34] to-[#0B0F1E] p-4 shadow-[0_0_32px_rgba(251,191,36,0.3)]">
+            <div className="flex items-center justify-center gap-3">
+              <div className="flex flex-col items-center gap-1">
+                <HeroPortraitFrame heroId={pendingStealConfirm.ownerHeroId} size={46} showRarityTag={false} />
+                <span className="max-w-[90px] truncate text-[10px] font-bold text-amber-200">
+                  {pendingStealConfirm.ownerName}
+                </span>
+              </div>
+              <span className="font-mono text-sm font-black text-amber-400">➜</span>
+              <div className="flex flex-col items-center gap-1">
+                <HeroPortraitFrame heroId={pendingStealConfirm.targetHeroId} size={46} showRarityTag={false} />
+                <span className="max-w-[90px] truncate text-[10px] font-bold text-emerald-300">
+                  {pendingStealConfirm.targetName}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-3 text-center">
+              <div className="font-display text-xs font-bold text-[#FFF2CC]">
+                ยืนยันการย้ายอุปกรณ์ ({pendingStealConfirm.gearName})
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                อุปกรณ์นี้ถูกสวมใส่โดย{' '}
+                <span className="font-bold text-amber-300">{pendingStealConfirm.ownerName}</span>{' '}
+                ต้องการถอดมาใส่ให้ตัวนี้หรือไม่?
+              </p>
+            </div>
+
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <ChamferButton
+                variant="cancel"
+                className="w-full"
+                innerClassName="w-full py-1.5 text-xs"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setPendingStealConfirm(null);
+                }}
+              >
+                <span>ยกเลิก</span>
+              </ChamferButton>
+              <ChamferButton
+                variant="confirm"
+                shimmer
+                className="w-full"
+                innerClassName="w-full py-1.5 text-xs"
+                onClick={() => {
+                  const confirmData = pendingStealConfirm;
+                  setPendingStealConfirm(null);
+                  onEquipGear(confirmData.gearUid, confirmData.targetHeroId);
+                }}
+              >
+                <span>ถอดมาสวมใส่</span>
+              </ChamferButton>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Celebratory Admin All-Hero Unlock Popup */}
+      {adminUnlockCelebration && (
+        <div
+          className="fixed inset-0 z-[72] flex items-center justify-center bg-black/85 p-3 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="relative w-full max-w-md overflow-hidden rounded-2xl border-2 border-amber-400 bg-gradient-to-b from-[#231942] via-[#12172F] to-[#080B16] p-4 shadow-[0_0_50px_rgba(251,191,36,0.45)]">
+            <button
+              type="button"
+              onClick={() => setAdminUnlockCelebration(null)}
+              className="absolute top-3 right-3 rounded-lg border border-white/15 bg-slate-900/80 p-1 text-slate-300 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="flex flex-col items-center gap-2.5 text-center">
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-amber-500/20 px-3 py-0.5 font-mono text-[10px] font-black tracking-wider text-amber-200 uppercase">
+                <Crown className="h-3.5 w-3.5 text-amber-300" />
+                ADMIN UNLOCK ALL HEROES
+              </span>
+
+              <h3 className="bg-gradient-to-r from-amber-200 via-rose-200 to-cyan-200 bg-clip-text font-display text-lg font-black text-transparent">
+                ปลดล็อกฮีโร่ทั้งหมดในเกมสำเร็จ!
+              </h3>
+
+              <p className="text-xs text-slate-200">
+                ปลดล็อกครบทั้ง <span className="font-mono font-bold text-amber-300">{adminUnlockCelebration.totalHeroes}</span> ตัว
+                (R / SR / SSR / UR / SECRET รวมถึง ลูลูช วิทาเนีย และ หลิน เยว่ซิน)
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5 py-1">
+                {['LelouchViBritannia', 'LinYuexin', 'CurseKingSukuna', 'ShadowMonarch', 'SlimeMonarch'].map(
+                  (hid) => (
+                    <HeroPortraitFrame key={hid} heroId={hid} size={44} showRarityTag />
+                  )
+                )}
+              </div>
+
+              <div className="mt-1 flex w-full gap-2">
+                <ChamferButton
+                  variant="confirm"
+                  shimmer
+                  className="w-full"
+                  innerClassName="w-full py-2 text-xs"
+                  onClick={() => {
+                    soundFX.playConfirmChime();
+                    setAdminUnlockCelebration(null);
+                  }}
+                >
+                  <span>รับทราบ!</span>
+                </ChamferButton>
+                {onSwitchTab && (
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-2 text-xs"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setAdminUnlockCelebration(null);
+                      onSwitchTab('Heroes');
+                    }}
+                  >
+                    <span>ดูฮีโร่ทั้งหมด</span>
+                  </ChamferButton>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

@@ -30,6 +30,7 @@ import type { ItemSheetSliceKey } from './itemSheetTexture';
 
 export type GearSlot = 'Weapon' | 'Armor' | 'Relic';
 export type GearCategory = 'damage' | 'tank';
+export type GearSlotType = 'offense' | 'tank' | 'accessory';
 export type GearRarity = 'N' | 'R' | 'SR' | 'SSR' | 'UR';
 export type GearSetId =
   | 'NoviceTraveler'
@@ -40,12 +41,92 @@ export type GearSetId =
   | 'CelestialArchangel';
 export type GameMode = 'Endless' | 'InfiniteTower' | 'Campaign' | 'Dungeon' | 'ElementalRaid';
 export type RaidDifficulty = 'Normal' | 'Hard' | 'Hell';
-export type TraitRarity = 'Common' | 'Rare' | 'Epic' | 'Mythic';
+export type TraitRarity = 'Rare' | 'Epic' | 'Legendary' | 'Mythic';
+export type HeroRole = 'tank' | 'fighter' | 'caster' | 'support' | 'marksman' | 'assassin';
+
+export const HERO_ROLE_ORDER: HeroRole[] = [
+  'tank',
+  'fighter',
+  'caster',
+  'support',
+  'marksman',
+  'assassin',
+];
+
+export const HERO_ROLE_INFO: Record<
+  HeroRole,
+  {
+    id: HeroRole;
+    nameThai: string;
+    shortThai: string;
+    iconUrl: string;
+    combatTraitThai: string;
+    colorHex: string;
+    badgeClass: string;
+  }
+> = {
+  tank: {
+    id: 'tank',
+    nameThai: 'แทงค์',
+    shortThai: 'แทงค์',
+    iconUrl: '/assets/roles/role_tank.png',
+    combatTraitThai: 'แนวหน้าทนทานสูง · รับดาเมจแทนทีม',
+    colorHex: '#60A5FA',
+    badgeClass: 'border-sky-400/55 bg-sky-500/15 text-sky-200',
+  },
+  fighter: {
+    id: 'fighter',
+    nameThai: 'ไฟเตอร์',
+    shortThai: 'ไฟเตอร์',
+    iconUrl: '/assets/roles/role_fighter.png',
+    combatTraitThai: 'ต่อสู้ประชิดสมดุล · ดาเมจ & ยืนระยะ',
+    colorHex: '#FB923C',
+    badgeClass: 'border-orange-400/55 bg-orange-500/15 text-orange-200',
+  },
+  caster: {
+    id: 'caster',
+    nameThai: 'แคสเตอร์',
+    shortThai: 'แคสเตอร์',
+    iconUrl: '/assets/roles/role_caster.png',
+    combatTraitThai: 'จอมเวทระยะไกล · สกิลรุนแรง & ควบคุมสนาม',
+    colorHex: '#C084FC',
+    badgeClass: 'border-purple-400/55 bg-purple-500/15 text-purple-200',
+  },
+  support: {
+    id: 'support',
+    nameThai: 'ซัพพอร์ต',
+    shortThai: 'ซัพพอร์ต',
+    iconUrl: '/assets/roles/role_support.png',
+    combatTraitThai: 'สนับสนุนทีม · ฟื้นฟู HP & บัฟเกราะ',
+    colorHex: '#34D399',
+    badgeClass: 'border-emerald-400/55 bg-emerald-500/15 text-emerald-200',
+  },
+  marksman: {
+    id: 'marksman',
+    nameThai: 'มาร์กแมน',
+    shortThai: 'มาร์กแมน',
+    iconUrl: '/assets/roles/role_marksman.png',
+    combatTraitThai: 'โจมตีระยะไกลต่อเนื่อง · คริติคอลแม่นยำ',
+    colorHex: '#FACC15',
+    badgeClass: 'border-amber-400/55 bg-amber-500/15 text-amber-200',
+  },
+  assassin: {
+    id: 'assassin',
+    nameThai: 'แอซซาซิน',
+    shortThai: 'แอซซาซิน',
+    iconUrl: '/assets/roles/role_assassin.png',
+    combatTraitThai: 'สังหารว่องไว · คริดาเมจ & สปีดสูงมาก',
+    colorHex: '#F43F5E',
+    badgeClass: 'border-rose-400/55 bg-rose-500/15 text-rose-200',
+  },
+};
 
 export interface TraitDefinition {
   id: string;
   nameThai: string;
+  nameEng: string;
   rarity: TraitRarity;
+  iconUrl: string;
   descThai: string;
   atkPct?: number;
   hpPct?: number;
@@ -56,6 +137,9 @@ export interface TraitDefinition {
   critDmgAdd?: number;
   ultDmgPct?: number;
   energyRegenPct?: number;
+  lifestealPct?: number;
+  skillCooldownRedPct?: number;
+  healShieldPct?: number;
 }
 
 export interface HeroDefinition {
@@ -65,9 +149,12 @@ export interface HeroDefinition {
   titleThai: string;
   rarity: RarityType;
   element: ElementType;
+  role: HeroRole;
   attackType: AttackType;
   projectileStyle: ProjectileStyle;
   roleThai: string;
+  passiveNameThai: string;
+  passiveDescThai: string;
   baseHP: number;
   baseATK: number;
   baseDEF: number;
@@ -87,12 +174,13 @@ export interface OwnedHeroData {
   id: string;
   level: number;
   levelCap: 20 | 40 | 60 | 80;
-  stars: number; // 0 to 5
+  stars: number; // 0 to 6
   copies: number; // Legacy duplicate counter (kept for save migration)
   shards: number; // Hero Shards (ชิ้นส่วนฮีโร่: +10 per duplicate)
   traitId: string | null;
-  equippedDamageId?: string | null; // Slot 1: ช่องอุปกรณ์ดาเมจ
-  equippedTankId?: string | null; // Slot 2: ช่องอุปกรณ์แทงค์
+  equippedDamageId?: string | null; // Slot 1: ช่องโจมตี (OFFENSE - Weapons)
+  equippedTankId?: string | null; // Slot 2: ช่องป้องกัน (TANK - Armor)
+  equippedAccessoryId?: string | null; // Slot 3: ช่องของตกแต่ง (ACCESSORY - Relics)
 }
 
 export interface GearSetDefinition {
@@ -116,6 +204,7 @@ export interface GearTemplate {
   nameThai: string;
   descriptionThai: string;
   slot: GearSlot;
+  slotType: GearSlotType;
   category: GearCategory;
   rarity: GearRarity;
   setId: GearSetId;
@@ -383,6 +472,7 @@ export function resolveStageBackground(params: {
 
 export interface GearInstance {
   uid: string;
+  instanceId?: string;
   templateId: string;
   level: number; // 0..10 (+5 Limit Break gate)
   limitBroken: boolean;
@@ -400,6 +490,9 @@ export interface EffectiveHeroStats {
   ultStarMultiplier: number;
   dmgReductionPct: number;
   energyRegenMult: number;
+  lifestealPct: number;
+  skillCooldownRedPct: number;
+  healShieldPct: number;
   combatPower: number;
   activeSetId: GearSetId | null;
 }
@@ -439,6 +532,7 @@ export interface RedeemCodeDefinition {
   titleThai: string;
   gems: number;
   gold: number;
+  unlockAllHeroes?: boolean;
 }
 
 export interface LoginRewardDefinition {
@@ -458,6 +552,9 @@ export interface PlayerProfile {
   urPityCount: number; // 150-pull hard UR pity
   totalPulls: number;
   highestWave: number;
+  currentInfiniteWave: number; // Active Endless/Infinite Mode wave persisted across mode switches & reloads
+  highestInfiniteWave: number; // Highest Endless/Infinite Mode wave reached/cleared
+  highestInfiniteRewardedWave: number; // Highest Endless wave that has granted Gems (default 0)
   towerFloor: number; // Infinite Tower (หอคอยไร้สิ้นสุด) current/highest floor
   campaignStage: number;
   maxStoryChapter: number; // 1..6 highest unlocked Story chapter
@@ -485,7 +582,7 @@ export interface PlayerProfile {
 
 export const UR_PITY_THRESHOLD = 150;
 export const SSR_PITY_THRESHOLD = 50;
-export const MAX_HERO_STARS = 5;
+export const MAX_HERO_STARS = 6;
 export const HERO_DUPLICATE_SHARDS = 10;
 export const HERO_STAR_BOOST_PER_LEVEL = 0.15; // +15% HP, ATK, DEF & Ultimate multiplier per star
 
@@ -697,137 +794,293 @@ export const ELEMENT_INFO: Record<
   },
 };
 
-// ==================== TRAIT / PERSONALITY SYSTEM (ระบบนิสัยตัวละคร) ====================
+// ==================== TRAIT / PERSONALITY SYSTEM (ระบบนิสัยตัวละคร 22 นิสัย) ====================
 export const TRAIT_RARITY_INFO: Record<
   TraitRarity,
   { nameThai: string; ratePct: number; colorHex: string; textClass: string; borderClass: string }
 > = {
-  Common: {
-    nameThai: 'ธรรมดา',
-    ratePct: 60,
-    colorHex: '#94A3B8',
-    textClass: 'text-slate-300',
-    borderClass: 'border-slate-500/60',
-  },
   Rare: {
-    nameThai: 'หายาก',
-    ratePct: 25,
+    nameThai: 'หายาก (Rare)',
+    ratePct: 55,
     colorHex: '#38BDF8',
     textClass: 'text-sky-300',
     borderClass: 'border-sky-400/70',
   },
   Epic: {
-    nameThai: 'มหากาพย์',
-    ratePct: 12,
-    colorHex: '#C084FC',
+    nameThai: 'มหากาพย์ (Epic)',
+    ratePct: 30,
+    colorHex: '#A855F7',
     textClass: 'text-purple-300',
     borderClass: 'border-purple-400/80',
   },
-  Mythic: {
-    nameThai: 'ตำนานเทพ',
-    ratePct: 3,
-    colorHex: '#F59E0B',
+  Legendary: {
+    nameThai: 'ตำนาน (Legendary)',
+    ratePct: 12.5,
+    colorHex: '#FBBF24',
     textClass: 'text-amber-300',
     borderClass: 'border-amber-400',
+  },
+  Mythic: {
+    nameThai: 'มิทิก (Mythic)',
+    ratePct: 2.5,
+    colorHex: '#F472B6',
+    textClass: 'text-fuchsia-200',
+    borderClass: 'border-fuchsia-400',
   },
 };
 
 export const TRAITS: Record<string, TraitDefinition> = {
-  // Common (60%)
-  strong: {
-    id: 'strong',
-    nameThai: 'แข็งแกร่ง',
-    rarity: 'Common',
-    descThai: '+8% ATK',
-    atkPct: 0.08,
-  },
-  tough: {
-    id: 'tough',
-    nameThai: 'อึดถึก',
-    rarity: 'Common',
-    descThai: '+10% HP',
-    hpPct: 0.1,
-  },
-  swift: {
-    id: 'swift',
-    nameThai: 'ว่องไว',
-    rarity: 'Common',
-    descThai: '+8% SPD',
-    spdPct: 0.08,
-  },
-  // Rare (25%)
-  berserk: {
-    id: 'berserk',
-    nameThai: 'บ้าคลั่ง',
-    rarity: 'Rare',
-    descThai: '+15% ATK, -5% DEF',
-    atkPct: 0.15,
-    defPct: -0.05,
-  },
-  precise: {
-    id: 'precise',
-    nameThai: 'แม่นยำ',
-    rarity: 'Rare',
-    descThai: '+12% CRIT Rate',
-    critRateAdd: 0.12,
-  },
-  iron_fortress: {
-    id: 'iron_fortress',
-    nameThai: 'ปราการเหล็ก',
-    rarity: 'Rare',
-    descThai: '+18% DEF',
-    defPct: 0.18,
-  },
-  // Epic (12%)
-  destroyer: {
-    id: 'destroyer',
-    nameThai: 'จอมทำลายล้าง',
-    rarity: 'Epic',
-    descThai: '+22% ATK, +15% CRIT DMG',
-    atkPct: 0.22,
-    critDmgAdd: 0.15,
-  },
-  arcane_emperor: {
-    id: 'arcane_emperor',
-    nameThai: 'จักรพรรดิเวทย์',
-    rarity: 'Epic',
-    descThai: '+20% Ultimate DMG & +15% Energy Regen',
-    ultDmgPct: 0.2,
-    energyRegenPct: 0.15,
-  },
-  // Mythic (3%)
-  undefeated_king: {
-    id: 'undefeated_king',
-    nameThai: 'ราชันย์ไร้พ่าย',
-    rarity: 'Mythic',
-    descThai: '+30% All Stats',
-    allStatsPct: 0.3,
-  },
+  // ===== MYTHIC (3 traits — 2.5% total, Prismatic Rainbow Aura) =====
   god_of_war: {
     id: 'god_of_war',
-    nameThai: 'เทพเจ้าแห่งสงคราม',
+    nameThai: 'เทพเจ้าสงคราม',
+    nameEng: 'God of War',
     rarity: 'Mythic',
-    descThai: '+40% ATK & +25% CRIT DMG',
+    iconUrl: '/assets/traits/trait_god_of_war.png',
+    descThai: '+40% ATK, +25% CRIT DMG',
     atkPct: 0.4,
     critDmgAdd: 0.25,
   },
+  sovereign_monarch: {
+    id: 'sovereign_monarch',
+    nameThai: 'ราชันย์ไร้พ่าย',
+    nameEng: 'Sovereign Monarch',
+    rarity: 'Mythic',
+    iconUrl: '/assets/traits/trait_sovereign_monarch.png',
+    descThai: '+35% All Stats (HP/ATK/DEF) & +15% Skill DMG',
+    allStatsPct: 0.35,
+    ultDmgPct: 0.15,
+  },
+  flash_transcendence: {
+    id: 'flash_transcendence',
+    nameThai: 'เทพแห่งความเร็ว',
+    nameEng: 'Flash Transcendence',
+    rarity: 'Mythic',
+    iconUrl: '/assets/traits/trait_flash_transcendence.png',
+    descThai: '+45% ATK Speed, +20% CRIT Rate & -20% Skill Cooldown',
+    spdPct: 0.45,
+    critRateAdd: 0.2,
+    skillCooldownRedPct: 0.2,
+  },
+
+  // ===== LEGENDARY (5 traits — 12.5% total, Radiant Gold Aura) =====
+  berserker: {
+    id: 'berserker',
+    nameThai: 'จอมคลั่งกระหายเลือด',
+    nameEng: 'Berserker',
+    rarity: 'Legendary',
+    iconUrl: '/assets/traits/trait_berserker.png',
+    descThai: '+30% ATK, +15% ดูดเลือด (Lifesteal)',
+    atkPct: 0.3,
+    lifestealPct: 0.15,
+  },
+  unbreakable_bastion: {
+    id: 'unbreakable_bastion',
+    nameThai: 'ปราการเหล็กไหล',
+    nameEng: 'Unbreakable Bastion',
+    rarity: 'Legendary',
+    iconUrl: '/assets/traits/trait_unbreakable_bastion.png',
+    descThai: '+40% HP, +30% DEF',
+    hpPct: 0.4,
+    defPct: 0.3,
+  },
+  deadeye_assassin: {
+    id: 'deadeye_assassin',
+    nameThai: 'เนตรสังหาร',
+    nameEng: 'Deadeye Assassin',
+    rarity: 'Legendary',
+    iconUrl: '/assets/traits/trait_deadeye_assassin.png',
+    descThai: '+25% CRIT Rate, +40% CRIT DMG',
+    critRateAdd: 0.25,
+    critDmgAdd: 0.4,
+  },
+  archmage: {
+    id: 'archmage',
+    nameThai: 'จอมเวทผู้รอบรู้',
+    nameEng: 'Archmage',
+    rarity: 'Legendary',
+    iconUrl: '/assets/traits/trait_archmage.png',
+    descThai: '+35% Ultimate Skill DMG & +20% ฟื้นพลังงาน',
+    ultDmgPct: 0.35,
+    energyRegenPct: 0.2,
+  },
+  divine_guardian: {
+    id: 'divine_guardian',
+    nameThai: 'ผู้พิทักษ์ศักดิ์สิทธิ์',
+    nameEng: 'Divine Guardian',
+    rarity: 'Legendary',
+    iconUrl: '/assets/traits/trait_divine_guardian.png',
+    descThai: '+25% HP & +20% แรงฮีล/โล่ป้องกัน',
+    hpPct: 0.25,
+    healShieldPct: 0.2,
+  },
+
+  // ===== EPIC (6 traits — 30% total, Vibrant Purple Aura) =====
+  fierce: {
+    id: 'fierce',
+    nameThai: 'ดุดัน',
+    nameEng: 'Fierce',
+    rarity: 'Epic',
+    iconUrl: '/assets/traits/trait_fierce.png',
+    descThai: '+22% ATK',
+    atkPct: 0.22,
+  },
+  tenacious: {
+    id: 'tenacious',
+    nameThai: 'ทรหด',
+    nameEng: 'Tenacious',
+    rarity: 'Epic',
+    iconUrl: '/assets/traits/trait_tenacious.png',
+    descThai: '+25% HP',
+    hpPct: 0.25,
+  },
+  sharpshooter: {
+    id: 'sharpshooter',
+    nameThai: 'แม่นยำ',
+    nameEng: 'Sharpshooter',
+    rarity: 'Epic',
+    iconUrl: '/assets/traits/trait_sharpshooter.png',
+    descThai: '+15% CRIT Rate',
+    critRateAdd: 0.15,
+  },
+  swift: {
+    id: 'swift',
+    nameThai: 'ปราดเปรียว',
+    nameEng: 'Swift',
+    rarity: 'Epic',
+    iconUrl: '/assets/traits/trait_swift.png',
+    descThai: '+22% ATK Speed',
+    spdPct: 0.22,
+  },
+  ironclad: {
+    id: 'ironclad',
+    nameThai: 'เกราะหนา',
+    nameEng: 'Ironclad',
+    rarity: 'Epic',
+    iconUrl: '/assets/traits/trait_ironclad.png',
+    descThai: '+25% DEF',
+    defPct: 0.25,
+  },
+  devastator: {
+    id: 'devastator',
+    nameThai: 'ทำลายล้าง',
+    nameEng: 'Devastator',
+    rarity: 'Epic',
+    iconUrl: '/assets/traits/trait_devastator.png',
+    descThai: '+28% CRIT DMG',
+    critDmgAdd: 0.28,
+  },
+
+  // ===== RARE (8 traits — 55% total, Cool Cyan-Blue Aura) =====
+  brave: {
+    id: 'brave',
+    nameThai: 'กล้าหาญ',
+    nameEng: 'Brave',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_brave.png',
+    descThai: '+12% ATK',
+    atkPct: 0.12,
+  },
+  sturdy: {
+    id: 'sturdy',
+    nameThai: 'แข็งแกร่ง',
+    nameEng: 'Sturdy',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_sturdy.png',
+    descThai: '+14% HP',
+    hpPct: 0.14,
+  },
+  enduring: {
+    id: 'enduring',
+    nameThai: 'อดทน',
+    nameEng: 'Enduring',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_enduring.png',
+    descThai: '+14% DEF',
+    defPct: 0.14,
+  },
+  agile: {
+    id: 'agile',
+    nameThai: 'ว่องไว',
+    nameEng: 'Agile',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_agile.png',
+    descThai: '+12% ATK Speed',
+    spdPct: 0.12,
+  },
+  keen: {
+    id: 'keen',
+    nameThai: 'เฉียบคม',
+    nameEng: 'Keen',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_keen.png',
+    descThai: '+8% CRIT Rate',
+    critRateAdd: 0.08,
+  },
+  heavy: {
+    id: 'heavy',
+    nameThai: 'รุนแรง',
+    nameEng: 'Heavy',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_heavy.png',
+    descThai: '+15% CRIT DMG',
+    critDmgAdd: 0.15,
+  },
+  balanced: {
+    id: 'balanced',
+    nameThai: 'สมดุล',
+    nameEng: 'Balanced',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_balanced.png',
+    descThai: '+8% HP, +8% ATK, +8% DEF',
+    hpPct: 0.08,
+    atkPct: 0.08,
+    defPct: 0.08,
+  },
+  focused: {
+    id: 'focused',
+    nameThai: 'มุ่งมั่น',
+    nameEng: 'Focused',
+    rarity: 'Rare',
+    iconUrl: '/assets/traits/trait_focused.png',
+    descThai: '+12% Skill DMG',
+    ultDmgPct: 0.12,
+  },
+};
+
+const LEGACY_TRAIT_ID_MAP: Record<string, string> = {
+  strong: 'brave',
+  tough: 'sturdy',
+  swift: 'agile',
+  berserk: 'fierce',
+  precise: 'sharpshooter',
+  iron_fortress: 'ironclad',
+  destroyer: 'devastator',
+  arcane_emperor: 'archmage',
+  undefeated_king: 'sovereign_monarch',
+  god_of_war: 'god_of_war',
 };
 
 export const TRAIT_LIST: TraitDefinition[] = Object.values(TRAITS);
 
-export function rollRandomTrait(): TraitDefinition {
-  const roll = Math.random() * 100;
-  let rarity: TraitRarity = 'Common';
-  if (roll < 3) rarity = 'Mythic';
-  else if (roll < 15) rarity = 'Epic';
-  else if (roll < 40) rarity = 'Rare';
-  else rarity = 'Common';
-
-  const pool = TRAIT_LIST.filter((t) => t.rarity === rarity);
-  return pool[Math.floor(Math.random() * pool.length)] ?? TRAITS.strong;
+export function rollInitialRareTrait(): TraitDefinition {
+  const rarePool = TRAIT_LIST.filter((t) => t.rarity === 'Rare');
+  return rarePool[Math.floor(Math.random() * rarePool.length)] ?? TRAITS.brave;
 }
 
-// ==================== STAR UPGRADE PROGRESSION (0★ -> 5★) ====================
+export function rollRandomTrait(): TraitDefinition {
+  const roll = Math.random() * 100;
+  let rarity: TraitRarity = 'Rare';
+  if (roll < 2.5) rarity = 'Mythic';
+  else if (roll < 15.0) rarity = 'Legendary';
+  else if (roll < 45.0) rarity = 'Epic';
+  else rarity = 'Rare';
+
+  const pool = TRAIT_LIST.filter((t) => t.rarity === rarity);
+  return pool[Math.floor(Math.random() * pool.length)] ?? TRAITS.brave;
+}
+
+// ==================== STAR UPGRADE PROGRESSION (0★ -> 6★) ====================
 export interface StarUpgradeRequirement {
   nextStar: number;
   shardsNeeded: number;
@@ -840,6 +1093,7 @@ const STAR_UPGRADE_TABLE: Record<number, { shards: number; gold: number }> = {
   3: { shards: 30, gold: 3500 },
   4: { shards: 40, gold: 7000 },
   5: { shards: 50, gold: 12000 },
+  6: { shards: 60, gold: 20000 },
 };
 
 export function getStarUpgradeRequirement(
@@ -1185,6 +1439,56 @@ export const RAID_DIFFICULTY_INFO: Record<
 
 export const GEAR_SLOTS: GearSlot[] = ['Weapon', 'Armor', 'Relic'];
 export const GEAR_CATEGORIES: GearCategory[] = ['damage', 'tank'];
+export const GEAR_SLOT_TYPES: GearSlotType[] = ['offense', 'tank', 'accessory'];
+
+export const GEAR_SLOT_TYPE_INFO: Record<
+  GearSlotType,
+  {
+    id: GearSlotType;
+    nameThai: string;
+    shortThai: string;
+    engLabel: string;
+    slotTitleThai: string;
+    focusThai: string;
+    accentTextClass: string;
+    badgeClass: string;
+    slotBorderClass: string;
+  }
+> = {
+  offense: {
+    id: 'offense',
+    nameThai: 'อาวุธ (Offense)',
+    shortThai: 'โจมตี',
+    engLabel: 'OFFENSE',
+    slotTitleThai: 'ช่องโจมตี (OFFENSE)',
+    focusThai: 'เฉพาะอาวุธ: ATK · CRIT Rate · Skill DMG',
+    accentTextClass: 'text-rose-300',
+    badgeClass: 'border-rose-400/55 bg-rose-500/15 text-rose-200',
+    slotBorderClass: 'border-rose-400/50',
+  },
+  tank: {
+    id: 'tank',
+    nameThai: 'เกราะป้องกัน (Tank)',
+    shortThai: 'ป้องกัน',
+    engLabel: 'TANK',
+    slotTitleThai: 'ช่องป้องกัน (TANK)',
+    focusThai: 'เฉพาะชุดเกราะ/โล่: HP · DEF · ลดดาเมจ',
+    accentTextClass: 'text-cyan-300',
+    badgeClass: 'border-cyan-400/55 bg-cyan-500/15 text-cyan-200',
+    slotBorderClass: 'border-cyan-400/50',
+  },
+  accessory: {
+    id: 'accessory',
+    nameThai: 'เครื่องประดับ (Accessory)',
+    shortThai: 'ของตกแต่ง',
+    engLabel: 'ACCESSORY',
+    slotTitleThai: 'ช่องของตกแต่ง (ACCESSORY)',
+    focusThai: 'เฉพาะแหวน/มงกุฎ/คัมภีร์/เครื่องราง: SPD · CRIT DMG · Energy%',
+    accentTextClass: 'text-amber-300',
+    badgeClass: 'border-amber-400/55 bg-amber-500/15 text-amber-200',
+    slotBorderClass: 'border-amber-400/50',
+  },
+};
 
 export const GEAR_CATEGORY_INFO: Record<
   GearCategory,
@@ -1201,7 +1505,7 @@ export const GEAR_CATEGORY_INFO: Record<
   damage: {
     nameThai: 'อุปกรณ์ดาเมจ',
     shortThai: 'ดาเมจ',
-    slotTitleThai: 'ช่องอุปกรณ์ดาเมจ',
+    slotTitleThai: 'ช่องอุปกรณ์โจมตี',
     focusThai: 'ATK · Crit Rate · Crit DMG · Skill DMG',
     accentTextClass: 'text-rose-300',
     badgeClass: 'border-rose-400/55 bg-rose-500/15 text-rose-200',
@@ -1210,7 +1514,7 @@ export const GEAR_CATEGORY_INFO: Record<
   tank: {
     nameThai: 'อุปกรณ์แทงค์',
     shortThai: 'แทงค์',
-    slotTitleThai: 'ช่องอุปกรณ์แทงค์',
+    slotTitleThai: 'ช่องอุปกรณ์ป้องกัน',
     focusThai: 'HP · DEF · ลดดาเมจ',
     accentTextClass: 'text-cyan-300',
     badgeClass: 'border-cyan-400/55 bg-cyan-500/15 text-cyan-200',
@@ -1221,7 +1525,7 @@ export const GEAR_CATEGORY_INFO: Record<
 export const GEAR_SLOT_INFO: Record<GearSlot, { nameThai: string; shortThai: string; focusThai: string }> = {
   Weapon: { nameThai: 'อาวุธโจมตี', shortThai: 'อาวุธ', focusThai: 'ATK · ATK% · Crit Rate' },
   Armor: { nameThai: 'ชุดเกราะป้องกัน', shortThai: 'ชุดเกราะ', focusThai: 'HP · HP% · DEF' },
-  Relic: { nameThai: 'เครื่องประดับ', shortThai: 'เครื่องประดับ', focusThai: 'Skill DMG / DEF · Energy%' },
+  Relic: { nameThai: 'เครื่องประดับ', shortThai: 'เครื่องประดับ', focusThai: 'CRIT DMG / SPD · Energy%' },
 };
 
 export const MAX_GEAR_LEVEL = 10;
@@ -1475,9 +1779,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'เพลิงมังกรสังหารผู้ไร้พ่าย',
     rarity: 'SR',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลเดี่ยว 2.1x',
+    roleThai: 'ไฟเตอร์ · ตีใกล้ 2.1x',
+    passiveNameThai: 'จิตวิญญาณมังกรเพลิง',
+    passiveDescThai: 'เสริมหมัดเพลิงระยะประชิด สร้างความเสียหายต่อเนื่องใส่แนวหน้าอย่างหนักหน่วง',
     baseHP: 1050,
     baseATK: 95,
     baseDEF: 38,
@@ -1501,9 +1808,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'สายฟ้ามรกตผู้สืบทอดพลัง',
     rarity: 'SR',
     element: 'Wind',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลเดี่ยว 2.1x',
+    roleThai: 'ไฟเตอร์ · ตีใกล้ 2.1x',
+    passiveNameThai: 'วันฟอร์ออลฟูลคาวล์',
+    passiveDescThai: 'ห่อหุ้มร่างกายด้วยกระแสลมมรกต เพิ่มความคล่องตัวและแรงปะทะแนวหน้า',
     baseHP: 1050,
     baseATK: 95,
     baseDEF: 38,
@@ -1527,9 +1837,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'อัสนีสีครามแห่งความมืดมิด',
     rarity: 'UR',
     element: 'Light',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · อัลติทั้งสนาม 5.5x',
+    roleThai: 'ไฟเตอร์ · อัลติทั้งสนาม 5.5x',
+    passiveNameThai: 'เนตรสังสาระสีคราม',
+    passiveDescThai: 'ปลดปล่อยอัลติเมทสายฟ้าทลายทั้งสนาม พร้อมเจาะทะลวงเกราะศัตรู 25%',
     baseHP: 3600,
     baseATK: 360,
     baseDEF: 145,
@@ -1553,9 +1866,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ราชาแห่งกองทัพวิญญาณทมิฬ',
     rarity: 'UR',
     element: 'Dark',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · อัลติทั้งสนาม 5.5x',
+    roleThai: 'แอซซาซิน · อัลติทั้งสนาม 5.5x',
+    passiveNameThai: 'อำนาจราชันย์เงา',
+    passiveDescThai: 'คมมีดทมิฬสปีดสูงพร้อมเจาะเกราะ 25% กวาดล้างศัตรูทั่วสนามในพริบตา',
     baseHP: 3600,
     baseATK: 360,
     baseDEF: 145,
@@ -1579,9 +1895,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'คมเลื่อยโลหิตคลั่งไร้ปรานี',
     rarity: 'SSR',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลทะลวง 2.8x',
+    roleThai: 'ไฟเตอร์ · สกิลทะลวง 2.8x',
+    passiveNameThai: 'เครื่องยนต์โลหิตคลั่ง',
+    passiveDescThai: 'เร่งคมเลื่อยเฉือนทะลวงแนวหน้าและแนวหลังพร้อมโอกาสคริติคอลสูง',
     baseHP: 1850,
     baseATK: 175,
     baseDEF: 70,
@@ -1605,9 +1924,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'เทพอัสนีความเร็วเหนือเสียง',
     rarity: 'UR',
     element: 'Light',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · อัลติทั้งสนาม 5.5x',
+    roleThai: 'แอซซาซิน · อัลติทั้งสนาม 5.5x',
+    passiveNameThai: 'กันมุลอัสนีเหนือเสียง',
+    passiveDescThai: 'ความเร็วโจมตีระดับแนวหน้า เร่งจังหวะฟันสายฟ้าและคริติคอลต่อเนื่อง',
     baseHP: 3600,
     baseATK: 360,
     baseDEF: 145,
@@ -1631,9 +1953,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'เพลงดาบคู่ดาราประกายแสง',
     rarity: 'SR',
     element: 'Water',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลเดี่ยว 2.1x',
+    roleThai: 'ไฟเตอร์ · ตีใกล้ 2.1x',
+    passiveNameThai: 'สมาธิดาบคู่',
+    passiveDescThai: 'ออกดาบคู่ประชิดได้อย่างฉับไว เก็บพลังงานท่าไม้ตายได้รวดเร็ว',
     baseHP: 1050,
     baseATK: 95,
     baseDEF: 38,
@@ -1657,9 +1982,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'จอมมารแปดดาราแห่งมหาพายุ',
     rarity: 'UR',
     element: 'Water',
+    role: 'support',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · อัลติทั้งสนาม 5.5x',
+    roleThai: 'ซัพพอร์ต · อัลติฮีล & ล้างสนาม 5.5x',
+    passiveNameThai: 'มหาปราชญ์ราฟาเอล',
+    passiveDescThai: 'ยิงเวทวารีจากแนวหลังพร้อมฟื้นฟูพลังชีวิต 20% HP ให้เพื่อนร่วมทีมเมื่อใช้อัลติ',
     baseHP: 3600,
     baseATK: 360,
     baseDEF: 145,
@@ -1683,9 +2011,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ดาบใหญ่ปราบเวทมนตร์ทมิฬ',
     rarity: 'R',
     element: 'Dark',
+    role: 'tank',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    roleThai: 'แทงค์ · แนวหน้า 1.6x',
+    passiveNameThai: 'ดาบต้านทานเวทมนตร์',
+    passiveDescThai: 'ยืนหยัดในแนวหน้ารับแรงปะทะแทนแนวหลังด้วยดาบใหญ่สีดำทมิฬ',
     baseHP: 600,
     baseATK: 55,
     baseDEF: 20,
@@ -1709,9 +2040,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ราชาตาเดียวแห่งคาคุยะสีเลือด',
     rarity: 'SSR',
     element: 'Dark',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลทะลวง 2.8x',
+    roleThai: 'ไฟเตอร์ · สกิลทะลวง 2.8x',
+    passiveNameThai: 'คาคุยะเลือดเดือด',
+    passiveDescThai: 'แทงหอกคาคุยะทะลวงศัตรูเป็นเส้นตรงพร้อมความเสียหายคริติคอลรุนแรง',
     baseHP: 1850,
     baseATK: 175,
     baseDEF: 70,
@@ -1735,9 +2069,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'เปลวออร่าสีทองเหนือขีดจำกัด',
     rarity: 'SSR',
     element: 'Light',
+    role: 'marksman',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · สกิลทะลวง 2.8x',
+    roleThai: 'มาร์กแมน · ยิงทะลวง 2.8x',
+    passiveNameThai: 'พลังซุปเปอร์ไซย่า',
+    passiveDescThai: 'ยิงบอลพลังแสงระยะไกลต่อเนื่องพร้อมลำแสงคลื่นเต่าทะลวงทั้งแถว',
     baseHP: 1850,
     baseATK: 175,
     baseDEF: 70,
@@ -1761,9 +2098,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ผู้ไร้เทียมทานแห่งมิติไร้ขีดจำกัด',
     rarity: 'UR',
     element: 'Dark',
+    role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · อัลติทั้งสนาม 5.5x',
+    roleThai: 'แคสเตอร์ · อัลติทั้งสนาม 5.5x',
+    passiveNameThai: 'มุเก็นไร้ขีดจำกัด',
+    passiveDescThai: 'ควบคุมพลังเวทสีม่วงจากระยะไกล เจาะเกราะ 25% ล้างศัตรูทั่วสนาม',
     baseHP: 3600,
     baseATK: 360,
     baseDEF: 145,
@@ -1787,9 +2127,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ราชันย์โจรสลัดหมัดเพลิง',
     rarity: 'SSR',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลทะลวง 2.8x',
+    roleThai: 'ไฟเตอร์ · สกิลทะลวง 2.8x',
+    passiveNameThai: 'ฮาคิราชันย์เกียร์สี่',
+    passiveDescThai: 'หมัดเพลิงเรดฮอว์กเสริมแรงทะลวงแนวหลังและยืนแลกแนวหน้าได้แกร่ง',
     baseHP: 1850,
     baseATK: 175,
     baseDEF: 70,
@@ -1813,9 +2156,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'จ้าววิถีดาบมรกตไร้พ่าย',
     rarity: 'SSR',
     element: 'Wind',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลทะลวง 2.8x',
+    roleThai: 'ไฟเตอร์ · สกิลทะลวง 2.8x',
+    passiveNameThai: 'สมาธิฮาคิสามดาบ',
+    passiveDescThai: 'ฟาดฟันพายุมังกรเขียวทะลวงแนวหน้าและแนวหลังด้วยคริดาเมจสูง',
     baseHP: 1850,
     baseATK: 175,
     baseDEF: 70,
@@ -1839,9 +2185,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'หัวใจอันเร่าร้อนแห่งปราณเพลิง',
     rarity: 'SSR',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลทะลวง 2.8x',
+    roleThai: 'ไฟเตอร์ · สกิลทะลวง 2.8x',
+    passiveNameThai: 'จิตวิญญาณปราณเพลิง',
+    passiveDescThai: 'เร่งปราณเพลิงออกดาบรวดเร็วและคริติคอลทะลวงแนวศัตรู',
     baseHP: 1850,
     baseATK: 175,
     baseDEF: 70,
@@ -1865,9 +2214,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'จอมอสูรผู้ปกครองอารามสงฆ์ซ่อนมาร',
     rarity: 'UR',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · อัลติทั้งสนาม 5.5x',
+    roleThai: 'ไฟเตอร์ · อัลติทั้งสนาม 5.5x',
+    passiveNameThai: 'กายาคำสาปไร้เทียมทาน',
+    passiveDescThai: 'พลังโจมตีพื้นฐานระดับสูงสุด ขยายอาณาเขตผ่ามิติและเจาะเกราะ 25% ทั้งสนาม',
     baseHP: 3550,
     baseATK: 375,
     baseDEF: 140,
@@ -1892,9 +2244,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'กำปั้นอัคคีแห่งสำนักเปลวไฟ',
     rarity: 'R',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    roleThai: 'ไฟเตอร์ · ตีใกล้ 1.6x',
+    passiveNameThai: 'หมัดอุ่นเครื่องเพลิง',
+    passiveDescThai: 'รวบรวมไฟไว้ที่หมัด เพิ่มจังหวะบุกประชิดแนวหน้าอย่างต่อเนื่อง',
     baseHP: 640,
     baseATK: 58,
     baseDEF: 22,
@@ -1916,9 +2271,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ลูกศรเกลียวคลื่นแม่นยำดุจสายน้ำ',
     rarity: 'R',
     element: 'Water',
+    role: 'marksman',
     attackType: 'Ranged',
     projectileStyle: 'Arrow',
-    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    roleThai: 'มาร์กแมน · ยิงไกล 1.6x',
+    passiveNameThai: 'สมาธิลูกศรวารี',
+    passiveDescThai: 'ยิงธนูพลังน้ำจากแนวหลังอย่างต่อเนื่องด้วยโอกาสคริติคอลแม่นยำ',
     baseHP: 580,
     baseATK: 61,
     baseDEF: 18,
@@ -1940,9 +2298,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'เงาคุไนวายุแห่งหมู่บ้านลับแล',
     rarity: 'R',
     element: 'Wind',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    roleThai: 'แอซซาซิน · สปีดสูง 1.6x',
+    passiveNameThai: 'ก้าวเงาสายลม',
+    passiveDescThai: 'เคลื่อนที่ด้วยความเร็วสูง ปิดฉากศัตรูด้วยคุไนวายุอย่างรวดเร็ว',
     baseHP: 610,
     baseATK: 60,
     baseDEF: 19,
@@ -1964,9 +2325,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ผู้พิทักษ์โล่เงินแห่งวิหารศักดิ์สิทธิ์',
     rarity: 'R',
     element: 'Light',
+    role: 'tank',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · แนวหน้า 1.6x',
+    roleThai: 'แทงค์ · แนวหน้า 1.6x',
+    passiveNameThai: 'โล่แห่งรุ่งอรุณ',
+    passiveDescThai: 'พลังชีวิตและพลังป้องกันสูงกว่านักรบระดับเดียวกัน ยืนชนแนวหน้าได้มั่นคง',
     baseHP: 740,
     baseATK: 50,
     baseDEF: 32,
@@ -1988,9 +2352,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ผู้ศึกษาคาถารัตติกาลต้องห้าม',
     rarity: 'R',
     element: 'Dark',
+    role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    roleThai: 'แคสเตอร์ · ยิงไกล 1.6x',
+    passiveNameThai: 'คาถามืดฝึกหัด',
+    passiveDescThai: 'ปลดปล่อยลูกแก้วพลังความมืดจากระยะไกลสร้างดาเมจเวทสม่ำเสมอ',
     baseHP: 560,
     baseATK: 64,
     baseDEF: 17,
@@ -2012,9 +2379,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'โรนินคาตานะถ่านเพลิงพเนจร',
     rarity: 'R',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลพื้นฐาน 1.6x',
+    roleThai: 'ไฟเตอร์ · ตีใกล้ 1.6x',
+    passiveNameThai: 'เพลงดาบถ่านเพลิง',
+    passiveDescThai: 'ชักดาบคาตานะอาบสะเก็ดไฟ ฟันประชิดด้วยคริดาเมจเฉียบคม',
     baseHP: 630,
     baseATK: 62,
     baseDEF: 21,
@@ -2036,9 +2406,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ผู้ร่ายเกล็ดหิมะเยือกแข็ง',
     rarity: 'R',
     element: 'Water',
+    role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    roleThai: 'แคสเตอร์ · ยิงไกล 1.6x',
+    passiveNameThai: 'เกล็ดน้ำแข็งเยือกเย็น',
+    passiveDescThai: 'ยิงเวทผลึกน้ำแข็งจากแนวหลังเพื่อสนับสนุนการทำดาเมจระยะไกล',
     baseHP: 590,
     baseATK: 60,
     baseDEF: 20,
@@ -2060,9 +2433,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'หน่วยลาดตระเวนเคียวลมเหนือเมฆ',
     rarity: 'R',
     element: 'Wind',
+    role: 'marksman',
     attackType: 'Ranged',
     projectileStyle: 'WindBlade',
-    roleThai: 'ยิงไกล · สกิลพื้นฐาน 1.6x',
+    roleThai: 'มาร์กแมน · ยิงไกล 1.6x',
+    passiveNameThai: 'ตาเหยี่ยวแห่งพายุ',
+    passiveDescThai: 'เหวี่ยงคมมีดสายลมความเร็วสูงโจมตีศัตรูจากแนวหลังอย่างต่อเนื่อง',
     baseHP: 595,
     baseATK: 59,
     baseDEF: 19,
@@ -2084,9 +2460,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ผู้สวดภาวนาแห่งแสงฟื้นฟู',
     rarity: 'R',
     element: 'Light',
+    role: 'support',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · ฟื้นฟูทีม 1.6x',
+    roleThai: 'ซัพพอร์ต · ฟื้นฟูทีม 1.6x',
+    passiveNameThai: 'พรฟื้นฟูสุริยัน',
+    passiveDescThai: 'ร่ายเวทแสงฟื้นฟูพลังชีวิตให้เพื่อนร่วมทีมพร้อมยิงลำแสงช่วยโจมตี',
     baseHP: 650,
     baseATK: 54,
     baseDEF: 24,
@@ -2108,9 +2487,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'มีดคู่เงาไร้เสียงในคืนเดือนมืด',
     rarity: 'R',
     element: 'Dark',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · คริติคอลสูง 1.6x',
+    roleThai: 'แอซซาซิน · คริติคอลสูง 1.6x',
+    passiveNameThai: 'คมมีดเงามืด',
+    passiveDescThai: 'สปีดและอัตราคริติคอลโดดเด่นในระดับ R ลอบแทงเป้าหมายได้อย่างเฉียบขาด',
     baseHP: 575,
     baseATK: 64,
     baseDEF: 18,
@@ -2134,9 +2516,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ดาบใหญ่เพลิงโลหิตผู้พิชิตสมรภูมิ',
     rarity: 'SR',
     element: 'Fire',
+    role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สกิลเดี่ยว 2.1x',
+    roleThai: 'ไฟเตอร์ · ตีใกล้ 2.1x',
+    passiveNameThai: 'ดาบเพลิงโลหิต',
+    passiveDescThai: 'ฟาดฟันดาบใหญ่ธาตุไฟในแนวหน้า สร้างดาเมจหนักหน่วงและสมดุล',
     baseHP: 1120,
     baseATK: 102,
     baseDEF: 42,
@@ -2158,9 +2543,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ราชินีเกลียวคลื่นและคทาไข่มุก',
     rarity: 'SR',
     element: 'Water',
+    role: 'support',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · ฟื้นฟู & โจมตี 2.1x',
+    roleThai: 'ซัพพอร์ต · ฟื้นฟู & โจมตี 2.1x',
+    passiveNameThai: 'กระแสน้ำเยียวยา',
+    passiveDescThai: 'ซัดคลื่นสมุทรครามใส่ศัตรูพร้อมฟื้นฟู HP ให้เพื่อนร่วมทีมอย่างสม่ำเสมอ',
     baseHP: 1040,
     baseATK: 100,
     baseDEF: 38,
@@ -2182,9 +2570,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ซามูไรเพลงดาบพายุหมุนไร้เงา',
     rarity: 'SR',
     element: 'Wind',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · สปีดสูง 2.1x',
+    roleThai: 'แอซซาซิน · สปีดสูง 2.1x',
+    passiveNameThai: 'ดาบวายุความเร็วแสง',
+    passiveDescThai: 'ความเร็วฟาดฟันและโอกาสคริติคอลโดดเด่น ปิดฉากศัตรูได้อย่างว่องไว',
     baseHP: 1060,
     baseATK: 104,
     baseDEF: 36,
@@ -2206,9 +2597,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'หอกแสงเทพธิดาปีกทองคำ',
     rarity: 'SR',
     element: 'Light',
+    role: 'tank',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · ทะลวงแนว 2.1x',
+    roleThai: 'แทงค์ · ทะลวงแนว 2.1x',
+    passiveNameThai: 'เกราะปีกวาลคิรี',
+    passiveDescThai: 'DEF และ HP แนวหน้าสูง พร้อมหอกแสงทะลวงแนวหน้าและแนวหลังศัตรู',
     baseHP: 1180,
     baseATK: 98,
     baseDEF: 48,
@@ -2230,9 +2624,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'ยมทูตเคียวม่วงแห่งคืนสุริยคราส',
     rarity: 'SR',
     element: 'Dark',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'ตีใกล้ · คริดาเมจสูง 2.1x',
+    roleThai: 'แอซซาซิน · คริดาเมจสูง 2.1x',
+    passiveNameThai: 'คมเคียวสุริยคราส',
+    passiveDescThai: 'คริติคอลรุนแรงและโจมตีไว ฟันเคียวเงามืดปลิดชีพเป้าหมายอย่างฉับไว',
     baseHP: 1020,
     baseATK: 108,
     baseDEF: 35,
@@ -2257,9 +2654,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'จักรพรรดิกบฏผู้ครอบครองกีอัส',
     rarity: 'SECRET',
     element: 'Dark',
+    role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ยิงไกล · จอมวางแผนบัฟทีม & สตั๊น 6.5x',
+    roleThai: 'แคสเตอร์ · บัฟทีม & สตั๊น 6.5x',
+    passiveNameThai: 'จอมวางแผนภาคีอัศวินดำ',
+    passiveDescThai: 'บัญชาการจากแนวหลังด้วยกีอัส สตั๊นศัตรูทั้งสนาม 2.2 วิ และบัฟ ATK +35% / CRIT DMG +45% ให้ทั้งทีม',
     baseHP: 3820,
     baseATK: 435,
     baseDEF: 152,
@@ -2285,9 +2685,12 @@ export const HEROES: Record<string, HeroDefinition> = {
     titleThai: 'จอมยุทธ์กระบี่บุปผาจันทรา',
     rarity: 'UR',
     element: 'Wind',
+    role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'WindBlade',
-    roleThai: 'ประชิด · เร่งสปีดตี +30% · ลดเกราะ & โล่วายุ',
+    roleThai: 'แอซซาซิน · เร่งสปีด & โล่วายุ 5.5x',
+    passiveNameThai: 'เพลงกระบี่สายลมพลิ้ว',
+    passiveDescThai: 'โจมตีปกติเร่ง ASPD +10% (สูงสุด 3 ชั้น) อัลติลด DEF ศัตรู 20% และกางโล่วายุ 25% Max HP ให้เพื่อนร่วมทีม',
     baseHP: 3180,
     baseATK: 378,
     baseDEF: 138,
@@ -2354,8 +2757,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_novice_bronze: {
     templateId: 'wpn_novice_bronze',
     nameThai: 'ดาบสำริดนักผจญภัย',
-    descriptionThai: 'ดาบสำริดพื้นฐานสายดาเมจ เพิ่มพลังโจมตี โอกาสคริติคอล และดาเมจสกิล',
+    descriptionThai: 'อาวุธดาบสำริดช่องโจมตี เพิ่มพลังโจมตี โอกาสคริติคอล และดาเมจสกิล',
     slot: 'Weapon',
+    slotType: 'offense',
     category: 'damage',
     rarity: 'N',
     setId: 'NoviceTraveler',
@@ -2375,8 +2779,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   arm_novice_leather: {
     templateId: 'arm_novice_leather',
     nameThai: 'เสื้อเกราะหนังฝึกหัด',
-    descriptionThai: 'ชุดเกราะหนังสายแทงค์ เพิ่ม HP พลังป้องกัน และลดดาเมจเบื้องต้น',
+    descriptionThai: 'ชุดเกราะหนังช่องป้องกัน เพิ่ม HP พลังป้องกัน และลดดาเมจเบื้องต้น',
     slot: 'Armor',
+    slotType: 'tank',
     category: 'tank',
     rarity: 'N',
     setId: 'NoviceTraveler',
@@ -2396,8 +2801,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   rel_novice_charm: {
     templateId: 'rel_novice_charm',
     nameThai: 'เครื่องรางไม้นักเดินทาง',
-    descriptionThai: 'เครื่องรางสายดาเมจ เพิ่ม ATK ดาเมจคริติคอล และดาเมจสกิลเบื้องต้น',
+    descriptionThai: 'เครื่องรางช่องของตกแต่ง เพิ่ม ATK ดาเมจคริติคอล ดาเมจสกิล และสปีด',
     slot: 'Relic',
+    slotType: 'accessory',
     category: 'damage',
     rarity: 'N',
     setId: 'NoviceTraveler',
@@ -2419,8 +2825,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_vanguard_iron: {
     templateId: 'wpn_vanguard_iron',
     nameThai: 'ดาบเหล็กอัศวินเริ่มต้น',
-    descriptionThai: 'ดาบเหล็กกล้าสายดาเมจ เพิ่มพลังโจมตี โอกาสคริติคอล และดาเมจสกิล',
+    descriptionThai: 'อาวุธเหล็กกล้าช่องโจมตี เพิ่มพลังโจมตี โอกาสคริติคอล และดาเมจสกิล',
     slot: 'Weapon',
+    slotType: 'offense',
     category: 'damage',
     rarity: 'R',
     setId: 'VanguardIron',
@@ -2440,8 +2847,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   arm_vanguard_iron: {
     templateId: 'arm_vanguard_iron',
     nameThai: 'เกราะเหล็กอัศวินเริ่มต้น',
-    descriptionThai: 'เกราะอกเหล็กกล้าสายแทงค์ เพิ่มพลังชีวิต พลังป้องกัน และลดดาเมจที่ได้รับ',
+    descriptionThai: 'เกราะอกเหล็กกล้าช่องป้องกัน เพิ่มพลังชีวิต พลังป้องกัน และลดดาเมจที่ได้รับ',
     slot: 'Armor',
+    slotType: 'tank',
     category: 'tank',
     rarity: 'R',
     setId: 'VanguardIron',
@@ -2461,8 +2869,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   rel_vanguard_iron: {
     templateId: 'rel_vanguard_iron',
     nameThai: 'ตราโล่อัศวินเริ่มต้น',
-    descriptionThai: 'ตราพิทักษ์สายแทงค์ เพิ่ม HP DEF ลดดาเมจ และเร่งการฟื้นพลังงาน',
+    descriptionThai: 'เครื่องประดับช่องของตกแต่ง เพิ่ม HP DEF ลดดาเมจ และเร่งการฟื้นพลังงาน',
     slot: 'Relic',
+    slotType: 'accessory',
     category: 'tank',
     rarity: 'R',
     setId: 'VanguardIron',
@@ -2484,8 +2893,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_arcane_mystic: {
     templateId: 'wpn_arcane_mystic',
     nameThai: 'คทาอาร์เคนลึกลับ',
-    descriptionThai: 'ศาสตราเวทสีม่วงสายดาเมจ เพิ่ม ATK โอกาสคริ และดาเมจสกิลสูง',
+    descriptionThai: 'อาวุธเวทสีม่วงช่องโจมตี เพิ่ม ATK โอกาสคริ และดาเมจสกิลสูง',
     slot: 'Weapon',
+    slotType: 'offense',
     category: 'damage',
     rarity: 'SR',
     setId: 'ArcaneMystic',
@@ -2505,8 +2915,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   arm_arcane_mystic: {
     templateId: 'arm_arcane_mystic',
     nameThai: 'เสื้อคลุมจอมเวทลึกลับ',
-    descriptionThai: 'เสื้อคลุมอาคมสายแทงค์ เพิ่ม Max HP DEF และม่านพลังลดดาเมจ',
+    descriptionThai: 'เสื้อคลุมอาคมช่องป้องกัน เพิ่ม Max HP DEF และม่านพลังลดดาเมจ',
     slot: 'Armor',
+    slotType: 'tank',
     category: 'tank',
     rarity: 'SR',
     setId: 'ArcaneMystic',
@@ -2526,8 +2937,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   rel_arcane_mystic: {
     templateId: 'rel_arcane_mystic',
     nameThai: 'คัมภีร์จอมเวทลึกลับ',
-    descriptionThai: 'คัมภีร์เวทสายดาเมจ เร่งพลังโจมตี ดาเมจคริติคอล ดาเมจสกิล และพลังงาน',
+    descriptionThai: 'เครื่องประดับช่องของตกแต่ง เร่งพลังโจมตี ดาเมจคริติคอล ดาเมจสกิล และพลังงาน',
     slot: 'Relic',
+    slotType: 'accessory',
     category: 'damage',
     rarity: 'SR',
     setId: 'ArcaneMystic',
@@ -2549,8 +2961,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_sunfire_paladin: {
     templateId: 'wpn_sunfire_paladin',
     nameThai: 'ดาบสุริยันพาลาดิน',
-    descriptionThai: 'ดาบศักดิ์สิทธิ์สายดาเมจ อาบเปลวเพลิงสุริยัน เพิ่ม ATK คริเรต และดาเมจสกิล',
+    descriptionThai: 'อาวุธดาบศักดิ์สิทธิ์ช่องโจมตี เพิ่ม ATK คริเรต และดาเมจสกิล',
     slot: 'Weapon',
+    slotType: 'offense',
     category: 'damage',
     rarity: 'SSR',
     setId: 'SunfirePaladin',
@@ -2570,8 +2983,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   arm_sunfire_paladin: {
     templateId: 'arm_sunfire_paladin',
     nameThai: 'เกราะทองคำพาลาดินสุริยัน',
-    descriptionThai: 'เกราะอัศวินทองคำสายแทงค์ เสริมพลังชีวิต เกราะ และลดความเสียหายระดับแนวหน้า',
+    descriptionThai: 'เกราะอัศวินทองคำช่องป้องกัน เสริมพลังชีวิต เกราะ และลดความเสียหายระดับแนวหน้า',
     slot: 'Armor',
+    slotType: 'tank',
     category: 'tank',
     rarity: 'SSR',
     setId: 'SunfirePaladin',
@@ -2591,8 +3005,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   rel_sunfire_paladin: {
     templateId: 'rel_sunfire_paladin',
     nameThai: 'แหวนเพลิงสุริยัน',
-    descriptionThai: 'แหวนทองคำสายดาเมจ เสริม ATK คริติคอล ดาเมจสกิล และความเร็วโจมตี',
+    descriptionThai: 'เครื่องประดับช่องของตกแต่ง เสริม ATK คริติคอล ดาเมจสกิล และความเร็วโจมตี',
     slot: 'Relic',
+    slotType: 'accessory',
     category: 'damage',
     rarity: 'SSR',
     setId: 'SunfirePaladin',
@@ -2614,8 +3029,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_shadow_monarch: {
     templateId: 'wpn_shadow_monarch',
     nameThai: 'คมเขี้ยวราชันย์เงาทมิฬ',
-    descriptionThai: 'ศาสตราวุธระดับ UR สายดาเมจ มอบ ATK Crit Rate และดาเมจสกิลขั้นสุด',
+    descriptionThai: 'อาวุธระดับ UR ช่องโจมตี มอบ ATK Crit Rate และดาเมจสกิลขั้นสุด',
     slot: 'Weapon',
+    slotType: 'offense',
     category: 'damage',
     rarity: 'UR',
     setId: 'ShadowMonarch',
@@ -2635,8 +3051,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   arm_shadow_monarch: {
     templateId: 'arm_shadow_monarch',
     nameThai: 'เกราะอเวจีจักรพรรดิเงา',
-    descriptionThai: 'เกราะเงาทมิฬระดับ UR สายแทงค์ เสริม HP DEF และลดดาเมจมหาศาล',
+    descriptionThai: 'เกราะเงาทมิฬระดับ UR ช่องป้องกัน เสริม HP DEF และลดดาเมจมหาศาล',
     slot: 'Armor',
+    slotType: 'tank',
     category: 'tank',
     rarity: 'UR',
     setId: 'ShadowMonarch',
@@ -2656,8 +3073,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   rel_shadow_monarch: {
     templateId: 'rel_shadow_monarch',
     nameThai: 'ศิลาวิญญาณจักรพรรดิเงา',
-    descriptionThai: 'ศิลาอเวจีระดับ UR สายดาเมจ เร่ง ATK Crit DMG ดาเมจสกิล และพลังงานสูงสุด',
+    descriptionThai: 'เครื่องประดับระดับ UR ช่องของตกแต่ง เร่ง ATK Crit DMG ดาเมจสกิล และพลังงานสูงสุด',
     slot: 'Relic',
+    slotType: 'accessory',
     category: 'damage',
     rarity: 'UR',
     setId: 'ShadowMonarch',
@@ -2679,8 +3097,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   wpn_celestial_archangel: {
     templateId: 'wpn_celestial_archangel',
     nameThai: 'หอกแสงเทวทูตสวรรค์',
-    descriptionThai: 'หอกศักดิ์สิทธิ์ระดับ UR สายดาเมจ เปล่งแสงพิพากษา เพิ่ม ATK คริติคอล และดาเมจสกิล',
+    descriptionThai: 'อาวุธระดับ UR ช่องโจมตี เปล่งแสงพิพากษา เพิ่ม ATK คริติคอล และดาเมจสกิล',
     slot: 'Weapon',
+    slotType: 'offense',
     category: 'damage',
     rarity: 'UR',
     setId: 'CelestialArchangel',
@@ -2700,8 +3119,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   arm_celestial_archangel: {
     templateId: 'arm_celestial_archangel',
     nameThai: 'เกราะปีกเทวทูตสวรรค์',
-    descriptionThai: 'เกราะศักดิ์สิทธิ์ระดับ UR สายแทงค์ มอบพลังชีวิต ค่าป้องกัน และลดดาเมจสูงสุด',
+    descriptionThai: 'เกราะศักดิ์สิทธิ์ระดับ UR ช่องป้องกัน มอบพลังชีวิต ค่าป้องกัน และลดดาเมจสูงสุด',
     slot: 'Armor',
+    slotType: 'tank',
     category: 'tank',
     rarity: 'UR',
     setId: 'CelestialArchangel',
@@ -2721,8 +3141,9 @@ export const GEAR_TEMPLATES: Record<string, GearTemplate> = {
   rel_celestial_archangel: {
     templateId: 'rel_celestial_archangel',
     nameThai: 'มงกุฎเทวทูตสวรรค์',
-    descriptionThai: 'มงกุฎศักดิ์สิทธิ์ระดับ UR สายแทงค์ เพิ่ม HP DEF ลดความเสียหาย และพลังงาน',
+    descriptionThai: 'เครื่องประดับระดับ UR ช่องของตกแต่ง เพิ่ม HP DEF ลดความเสียหาย และพลังงาน',
     slot: 'Relic',
+    slotType: 'accessory',
     category: 'tank',
     rarity: 'UR',
     setId: 'CelestialArchangel',
@@ -2870,10 +3291,79 @@ export function getGearLimitBreakReq(rarity: GearRarity): number {
   return LIMIT_BREAK_DUPLICATES[rarity] ?? 3;
 }
 
+function matchesGearId(gear: GearInstance, id: string | null | undefined): boolean {
+  if (!id) return false;
+  return gear.uid === id || (Boolean(gear.instanceId) && gear.instanceId === id);
+}
+
+export function getGearOwnerHeroId(
+  gear: GearInstance,
+  ownedHeroes: Record<string, OwnedHeroData>
+): string | null {
+  for (const [heroId, h] of Object.entries(ownedHeroes)) {
+    if (
+      matchesGearId(gear, h.equippedDamageId) ||
+      matchesGearId(gear, h.equippedTankId) ||
+      matchesGearId(gear, h.equippedAccessoryId)
+    ) {
+      return heroId;
+    }
+  }
+  if (gear.equippedHeroId && ownedHeroes[gear.equippedHeroId]) {
+    return gear.equippedHeroId;
+  }
+  return null;
+}
+
 export function countGearDuplicates(gear: GearInstance, gearInventory: GearInstance[]): number {
   return gearInventory.filter(
     (g) => g.uid !== gear.uid && g.templateId === gear.templateId && g.equippedHeroId === null
   ).length;
+}
+
+export function getHeroEquippedGearTriad(
+  heroId: string,
+  gearInventory: GearInstance[],
+  ownedHero?: OwnedHeroData | null
+): {
+  offense: GearInstance | null;
+  tank: GearInstance | null;
+  accessory: GearInstance | null;
+} {
+  let offense: GearInstance | null = null;
+  let tank: GearInstance | null = null;
+  let accessory: GearInstance | null = null;
+
+  if (ownedHero?.equippedDamageId) {
+    const found = gearInventory.find((g) => matchesGearId(g, ownedHero.equippedDamageId));
+    if (found && GEAR_TEMPLATES[found.templateId]?.slotType === 'offense') {
+      offense = found;
+    }
+  }
+  if (ownedHero?.equippedTankId) {
+    const found = gearInventory.find((g) => matchesGearId(g, ownedHero.equippedTankId));
+    if (found && GEAR_TEMPLATES[found.templateId]?.slotType === 'tank') {
+      tank = found;
+    }
+  }
+  if (ownedHero?.equippedAccessoryId) {
+    const found = gearInventory.find((g) => matchesGearId(g, ownedHero.equippedAccessoryId));
+    if (found && GEAR_TEMPLATES[found.templateId]?.slotType === 'accessory') {
+      accessory = found;
+    }
+  }
+
+  // Fallback for legacy saves referencing gear.equippedHeroId
+  for (const gear of gearInventory) {
+    if (gear.equippedHeroId !== heroId) continue;
+    const tpl = GEAR_TEMPLATES[gear.templateId];
+    if (!tpl) continue;
+    if (tpl.slotType === 'offense' && !offense) offense = gear;
+    else if (tpl.slotType === 'tank' && !tank) tank = gear;
+    else if (tpl.slotType === 'accessory' && !accessory) accessory = gear;
+  }
+
+  return { offense, tank, accessory };
 }
 
 export function getHeroEquippedDualGear(
@@ -2883,33 +3373,10 @@ export function getHeroEquippedDualGear(
 ): {
   damage: GearInstance | null;
   tank: GearInstance | null;
+  accessory: GearInstance | null;
 } {
-  let damage: GearInstance | null = null;
-  let tank: GearInstance | null = null;
-
-  if (ownedHero?.equippedDamageId) {
-    const found = gearInventory.find((g) => g.uid === ownedHero.equippedDamageId);
-    if (found && GEAR_TEMPLATES[found.templateId]?.category === 'damage') {
-      damage = found;
-    }
-  }
-  if (ownedHero?.equippedTankId) {
-    const found = gearInventory.find((g) => g.uid === ownedHero.equippedTankId);
-    if (found && GEAR_TEMPLATES[found.templateId]?.category === 'tank') {
-      tank = found;
-    }
-  }
-
-  // Fallback for legacy saves referencing gear.equippedHeroId
-  for (const gear of gearInventory) {
-    if (gear.equippedHeroId !== heroId) continue;
-    const tpl = GEAR_TEMPLATES[gear.templateId];
-    if (!tpl) continue;
-    if (tpl.category === 'damage' && !damage) damage = gear;
-    if (tpl.category === 'tank' && !tank) tank = gear;
-  }
-
-  return { damage, tank };
+  const triad = getHeroEquippedGearTriad(heroId, gearInventory, ownedHero);
+  return { damage: triad.offense, tank: triad.tank, accessory: triad.accessory };
 }
 
 export function syncHeroEquipmentLinks(
@@ -2925,39 +3392,67 @@ export function syncHeroEquipmentLinks(
       ...h,
       equippedDamageId: null,
       equippedTankId: null,
+      equippedAccessoryId: null,
     };
   }
 
-  const nextInventory = gearInventory.map((g) => ({ ...g }));
+  const nextInventory = gearInventory.map((g) => ({
+    ...g,
+    instanceId: g.instanceId || g.uid,
+  }));
   const claimedGearUids = new Set<string>();
 
-  // 1. Honor explicit hero slot links first (if valid & unclaimed)
+  // 1. Honor explicit hero slot links first strictly by GearSlotType ('offense' | 'tank' | 'accessory')
   for (const [heroId, rawHero] of Object.entries(ownedHeroes)) {
     const hero = nextHeroes[heroId];
     if (!hero) continue;
 
-    if (rawHero.equippedDamageId && !claimedGearUids.has(rawHero.equippedDamageId)) {
-      const g = nextInventory.find((item) => item.uid === rawHero.equippedDamageId);
+    if (rawHero.equippedDamageId) {
+      const g = nextInventory.find((item) => matchesGearId(item, rawHero.equippedDamageId));
       const tpl = g ? GEAR_TEMPLATES[g.templateId] : null;
-      if (g && tpl && tpl.category === 'damage') {
-        hero.equippedDamageId = g.uid;
-        g.equippedHeroId = heroId;
-        claimedGearUids.add(g.uid);
+      if (g && !claimedGearUids.has(g.uid) && tpl) {
+        if (tpl.slotType === 'offense') {
+          hero.equippedDamageId = g.uid;
+          g.equippedHeroId = heroId;
+          claimedGearUids.add(g.uid);
+        } else if (tpl.slotType === 'accessory' && !rawHero.equippedAccessoryId) {
+          // Graceful legacy migration when an accessory used to sit in equippedDamageId
+          hero.equippedAccessoryId = g.uid;
+          g.equippedHeroId = heroId;
+          claimedGearUids.add(g.uid);
+        }
       }
     }
 
-    if (rawHero.equippedTankId && !claimedGearUids.has(rawHero.equippedTankId)) {
-      const g = nextInventory.find((item) => item.uid === rawHero.equippedTankId);
+    if (rawHero.equippedTankId) {
+      const g = nextInventory.find((item) => matchesGearId(item, rawHero.equippedTankId));
       const tpl = g ? GEAR_TEMPLATES[g.templateId] : null;
-      if (g && tpl && tpl.category === 'tank') {
-        hero.equippedTankId = g.uid;
+      if (g && !claimedGearUids.has(g.uid) && tpl) {
+        if (tpl.slotType === 'tank') {
+          hero.equippedTankId = g.uid;
+          g.equippedHeroId = heroId;
+          claimedGearUids.add(g.uid);
+        } else if (tpl.slotType === 'accessory' && !hero.equippedAccessoryId && !rawHero.equippedAccessoryId) {
+          // Graceful legacy migration when a defensive relic used to sit in equippedTankId
+          hero.equippedAccessoryId = g.uid;
+          g.equippedHeroId = heroId;
+          claimedGearUids.add(g.uid);
+        }
+      }
+    }
+
+    if (rawHero.equippedAccessoryId) {
+      const g = nextInventory.find((item) => matchesGearId(item, rawHero.equippedAccessoryId));
+      const tpl = g ? GEAR_TEMPLATES[g.templateId] : null;
+      if (g && !claimedGearUids.has(g.uid) && tpl && tpl.slotType === 'accessory') {
+        hero.equippedAccessoryId = g.uid;
         g.equippedHeroId = heroId;
         claimedGearUids.add(g.uid);
       }
     }
   }
 
-  // 2. Migrate / sync any remaining gear.equippedHeroId links (highest score wins if duplicate category)
+  // 2. Migrate / sync any remaining gear.equippedHeroId links (highest score wins per slotType)
   const candidates = nextInventory
     .filter((g) => g.equippedHeroId && !claimedGearUids.has(g.uid))
     .sort((a, b) => getGearScore(b) - getGearScore(a));
@@ -2970,11 +3465,14 @@ export function syncHeroEquipmentLinks(
       g.equippedHeroId = null;
       continue;
     }
-    if (tpl.category === 'damage' && !hero.equippedDamageId) {
+    if (tpl.slotType === 'offense' && !hero.equippedDamageId) {
       hero.equippedDamageId = g.uid;
       claimedGearUids.add(g.uid);
-    } else if (tpl.category === 'tank' && !hero.equippedTankId) {
+    } else if (tpl.slotType === 'tank' && !hero.equippedTankId) {
       hero.equippedTankId = g.uid;
+      claimedGearUids.add(g.uid);
+    } else if (tpl.slotType === 'accessory' && !hero.equippedAccessoryId) {
+      hero.equippedAccessoryId = g.uid;
       claimedGearUids.add(g.uid);
     } else {
       g.equippedHeroId = null;
@@ -2996,36 +3494,40 @@ export function getHeroGearSetStatus(
   gearInventory: GearInstance[],
   ownedHero?: OwnedHeroData | null
 ): {
+  slotTypeMap: Partial<Record<GearSlotType, GearInstance>>;
   categoryMap: Partial<Record<GearCategory, GearInstance>>;
   slotMap: Partial<Record<GearSlot, GearInstance>>;
   setCounts: Partial<Record<GearSetId, number>>;
   activeSetId: GearSetId | null;
   activeSet: GearSetDefinition | null;
 } {
-  const dual = getHeroEquippedDualGear(heroId, gearInventory, ownedHero);
+  const triad = getHeroEquippedGearTriad(heroId, gearInventory, ownedHero);
+  const slotTypeMap: Partial<Record<GearSlotType, GearInstance>> = {};
   const categoryMap: Partial<Record<GearCategory, GearInstance>> = {};
   const slotMap: Partial<Record<GearSlot, GearInstance>> = {};
   const setCounts: Partial<Record<GearSetId, number>> = {};
 
-  for (const gear of [dual.damage, dual.tank]) {
+  for (const gear of [triad.offense, triad.tank, triad.accessory]) {
     if (!gear) continue;
     const tpl = GEAR_TEMPLATES[gear.templateId];
     if (!tpl) continue;
+    slotTypeMap[tpl.slotType] = gear;
     categoryMap[tpl.category] = gear;
     slotMap[tpl.slot] = gear;
     setCounts[tpl.setId] = (setCounts[tpl.setId] ?? 0) + 1;
   }
 
-  // Dual-slot set bonus activates when both Damage + Tank slots belong to the same set (2/2)
+  // 3-piece Set Bonus activates when all 3 slots (Offense + Tank + Accessory) belong to the same set (3/3)
   let activeSetId: GearSetId | null = null;
   for (const [setId, cnt] of Object.entries(setCounts) as [GearSetId, number][]) {
-    if (cnt >= 2) {
+    if (cnt >= 3) {
       activeSetId = setId;
       break;
     }
   }
 
   return {
+    slotTypeMap,
     categoryMap,
     slotMap,
     setCounts,
@@ -3098,6 +3600,9 @@ export function calculateHeroStats(
       ultStarMultiplier: 1,
       dmgReductionPct: 0,
       energyRegenMult: 1,
+      lifestealPct: 0,
+      skillCooldownRedPct: 0,
+      healShieldPct: 0,
       combatPower: 0,
       activeSetId: null,
     };
@@ -3122,14 +3627,17 @@ export function calculateHeroStats(
   let ultDmgBonus = 0;
   let dmgReductionPct = 0;
   let energyRegenMult = 1;
+  let lifestealPct = 0;
+  let skillCooldownRedPct = 0;
+  let healShieldPct = 0;
 
   let gearHpPct = 0;
   let gearAtkPct = 0;
   let gearSpdPct = 0;
 
-  // Combine stats from BOTH equipped slots (Damage Slot + Tank Slot)
-  const dualGear = getHeroEquippedDualGear(owned.id, gearInventory, owned);
-  for (const gear of [dualGear.damage, dualGear.tank]) {
+  // Combine stats from ALL 3 separated slots (Offense + Tank + Accessory)
+  const triadGear = getHeroEquippedGearTriad(owned.id, gearInventory, owned);
+  for (const gear of [triadGear.offense, triadGear.tank, triadGear.accessory]) {
     if (!gear) continue;
     const gs = getGearStats(gear);
     hp += gs.hp;
@@ -3162,7 +3670,8 @@ export function calculateHeroStats(
   spd = Math.floor(spd * (1 + gearSpdPct));
 
   // Apply Hero Trait / Personality passive multipliers!
-  const trait = owned.traitId ? TRAITS[owned.traitId] : null;
+  const resolvedTraitId = owned.traitId ? (TRAITS[owned.traitId] ? owned.traitId : LEGACY_TRAIT_ID_MAP[owned.traitId]) : null;
+  const trait = resolvedTraitId ? TRAITS[resolvedTraitId] : null;
   if (trait) {
     const allPct = trait.allStatsPct ?? 0;
     hp = Math.floor(hp * (1 + allPct + (trait.hpPct ?? 0)));
@@ -3173,6 +3682,9 @@ export function calculateHeroStats(
     critDamage += trait.critDmgAdd ?? 0;
     ultDmgBonus += trait.ultDmgPct ?? 0;
     energyRegenMult += trait.energyRegenPct ?? 0;
+    lifestealPct += trait.lifestealPct ?? 0;
+    skillCooldownRedPct += trait.skillCooldownRedPct ?? 0;
+    healShieldPct += trait.healShieldPct ?? 0;
   }
 
   critRate = Math.min(0.95, critRate);
@@ -3187,7 +3699,10 @@ export function calculateHeroStats(
       critRate * 400 +
       critDamage * 120 +
       dmgReductionPct * 1800 +
-      (activeSet ? 320 : 0)
+      lifestealPct * 1200 +
+      skillCooldownRedPct * 1000 +
+      healShieldPct * 900 +
+      (activeSet ? 380 : 0)
   );
 
   return {
@@ -3201,6 +3716,9 @@ export function calculateHeroStats(
     ultStarMultiplier,
     dmgReductionPct,
     energyRegenMult,
+    lifestealPct,
+    skillCooldownRedPct,
+    healShieldPct,
     combatPower,
     activeSetId: setStatus.activeSetId,
   };
@@ -3209,82 +3727,126 @@ export function calculateHeroStats(
 export function autoEquipBestGearForHero(
   heroId: string,
   gearInventory: GearInstance[],
-  allowSwapFromOthers: boolean,
+  _allowSwapFromOthers = false,
   ownedHeroes?: Record<string, OwnedHeroData>
 ): {
   updatedInventory: GearInstance[];
   updatedOwnedHeroes?: Record<string, OwnedHeroData>;
   changedCount: number;
 } {
-  const next = gearInventory.map((g) => ({ ...g }));
+  const baseSync = ownedHeroes
+    ? syncHeroEquipmentLinks(ownedHeroes, gearInventory)
+    : { ownedHeroes: undefined, gearInventory: gearInventory.map((g) => ({ ...g })) };
+
+  const next = baseSync.gearInventory.map((g) => ({ ...g }));
   let changedCount = 0;
 
-  // Evaluate complete 2-piece sets (1 Damage + 1 Tank) vs pure best-per-category
-  const usable = next.filter(
-    (g) => g.equippedHeroId === null || g.equippedHeroId === heroId || allowSwapFromOthers
-  );
+  // Strictly identify every item instance ID already equipped by OTHER heroes so Auto-Equip NEVER steals gear!
+  const equippedByOtherHeroIds = new Set<string>();
 
-  let bestSetLoadout: Record<GearCategory, GearInstance> | null = null;
+  if (baseSync.ownedHeroes) {
+    for (const [id, h] of Object.entries(baseSync.ownedHeroes)) {
+      if (id === heroId) continue;
+      if (h.equippedDamageId) equippedByOtherHeroIds.add(h.equippedDamageId);
+      if (h.equippedTankId) equippedByOtherHeroIds.add(h.equippedTankId);
+      if (h.equippedAccessoryId) equippedByOtherHeroIds.add(h.equippedAccessoryId);
+    }
+  }
+  for (const g of next) {
+    if (g.equippedHeroId && g.equippedHeroId !== heroId) {
+      equippedByOtherHeroIds.add(g.uid);
+      if (g.instanceId) equippedByOtherHeroIds.add(g.instanceId);
+    }
+  }
+
+  // Scan ONLY unequipped items in inventory (+ heroId's own currently worn items), NEVER stealing from others
+  const isAvailableForHero = (g: GearInstance): boolean => {
+    if (equippedByOtherHeroIds.has(g.uid)) return false;
+    if (g.instanceId && equippedByOtherHeroIds.has(g.instanceId)) return false;
+    if (g.equippedHeroId !== null && g.equippedHeroId !== heroId) return false;
+    return g.equippedHeroId === null || g.equippedHeroId === heroId;
+  };
+
+  const usable = next.filter(isAvailableForHero);
+
+  let bestSetLoadout: Record<GearSlotType, GearInstance> | null = null;
   let bestSetTotalScore = -1;
 
   for (const setDef of GEAR_SET_LIST) {
-    const pickCategory = (cat: GearCategory): GearInstance | null => {
+    const pickSlotType = (slotType: GearSlotType): GearInstance | null => {
       const cands = usable
         .filter((g) => {
           const tpl = GEAR_TEMPLATES[g.templateId];
-          return tpl && tpl.category === cat && tpl.setId === setDef.id;
+          return tpl && tpl.slotType === slotType && tpl.setId === setDef.id;
         })
         .sort((a, b) => getGearScore(b) - getGearScore(a));
       return cands[0] ?? null;
     };
-    const dmg = pickCategory('damage');
-    const tnk = pickCategory('tank');
-    if (dmg && tnk) {
-      const setBonusScore = getGearScore(dmg) + getGearScore(tnk) + 850;
+    const off = pickSlotType('offense');
+    const tnk = pickSlotType('tank');
+    const acc = pickSlotType('accessory');
+    if (off && tnk && acc) {
+      const setBonusScore = getGearScore(off) + getGearScore(tnk) + getGearScore(acc) + 1200;
       if (setBonusScore > bestSetTotalScore) {
         bestSetTotalScore = setBonusScore;
-        bestSetLoadout = { damage: dmg, tank: tnk };
+        bestSetLoadout = { offense: off, tank: tnk, accessory: acc };
       }
     }
   }
 
-  // Also find highest pure score per category
-  const bestPerCategory: Partial<Record<GearCategory, GearInstance>> = {};
+  const bestPerSlotType: Partial<Record<GearSlotType, GearInstance>> = {};
   let bestIndividualTotalScore = 0;
-  for (const cat of GEAR_CATEGORIES) {
+  for (const st of GEAR_SLOT_TYPES) {
     const cands = usable
-      .filter((g) => GEAR_TEMPLATES[g.templateId]?.category === cat)
+      .filter((g) => GEAR_TEMPLATES[g.templateId]?.slotType === st)
       .sort((a, b) => getGearScore(b) - getGearScore(a));
     if (cands[0]) {
-      bestPerCategory[cat] = cands[0];
+      bestPerSlotType[st] = cands[0];
       bestIndividualTotalScore += getGearScore(cands[0]);
     }
   }
 
-  const chosenByCat: Partial<Record<GearCategory, GearInstance>> =
+  const chosenBySlot: Partial<Record<GearSlotType, GearInstance>> =
     bestSetLoadout && bestSetTotalScore >= bestIndividualTotalScore
       ? bestSetLoadout
-      : bestPerCategory;
+      : bestPerSlotType;
 
-  for (const cat of GEAR_CATEGORIES) {
-    const bestGear = chosenByCat[cat];
+  for (const st of GEAR_SLOT_TYPES) {
+    const bestGear = chosenBySlot[st];
     const currentEquipped =
-      next.find((g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.category === cat) ??
+      next.find((g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.slotType === st) ??
       null;
-    if (bestGear && bestGear !== currentEquipped) {
+    if (bestGear && bestGear.uid !== currentEquipped?.uid) {
       if (currentEquipped) currentEquipped.equippedHeroId = null;
       bestGear.equippedHeroId = heroId;
       changedCount += 1;
     }
   }
 
-  if (ownedHeroes) {
-    // Re-sync hero equippedDamageId & equippedTankId cleanly from inventory truth
-    const clearedHeroes: Record<string, OwnedHeroData> = {};
-    for (const [id, h] of Object.entries(ownedHeroes)) {
-      clearedHeroes[id] = { ...h, equippedDamageId: null, equippedTankId: null };
+  if (baseSync.ownedHeroes) {
+    const nextHeroes: Record<string, OwnedHeroData> = {};
+    for (const [id, h] of Object.entries(baseSync.ownedHeroes)) {
+      if (id === heroId) {
+        const off = next.find(
+          (g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.slotType === 'offense'
+        );
+        const tnk = next.find(
+          (g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.slotType === 'tank'
+        );
+        const acc = next.find(
+          (g) => g.equippedHeroId === heroId && GEAR_TEMPLATES[g.templateId]?.slotType === 'accessory'
+        );
+        nextHeroes[id] = {
+          ...h,
+          equippedDamageId: off?.uid ?? null,
+          equippedTankId: tnk?.uid ?? null,
+          equippedAccessoryId: acc?.uid ?? null,
+        };
+      } else {
+        nextHeroes[id] = { ...h };
+      }
     }
-    const synced = syncHeroEquipmentLinks(clearedHeroes, next);
+    const synced = syncHeroEquipmentLinks(nextHeroes, next);
     return {
       updatedInventory: synced.gearInventory,
       updatedOwnedHeroes: synced.ownedHeroes,
@@ -3304,37 +3866,39 @@ export function autoEquipBestTeam(
   updatedOwnedHeroes: Record<string, OwnedHeroData>;
   totalCP: number;
 } {
-  const ranked = Object.values(ownedHeroes)
+  const syncedStart = syncHeroEquipmentLinks(ownedHeroes, gearInventory);
+  const ranked = Object.values(syncedStart.ownedHeroes)
     .map((h) => ({
       id: h.id,
-      baseCP: calculateHeroStats(h, []).combatPower,
+      baseCP: calculateHeroStats(h, syncedStart.gearInventory).combatPower,
     }))
     .sort((a, b) => (b.baseCP === a.baseCP ? a.id.localeCompare(b.id) : b.baseCP - a.baseCP));
 
   const bestSquad = ranked.slice(0, 4).map((r) => r.id);
-  let inv = gearInventory.map((g) => ({ ...g, equippedHeroId: null as string | null }));
+  let curOwned = syncedStart.ownedHeroes;
+  let curInv = syncedStart.gearInventory;
 
+  // Equip ONLY available (unequipped) items onto squad heroes without stealing gear from any other hero
   for (const heroId of bestSquad) {
-    const res = autoEquipBestGearForHero(heroId, inv, false);
-    inv = res.updatedInventory;
+    const res = autoEquipBestGearForHero(heroId, curInv, false, curOwned);
+    curInv = res.updatedInventory;
+    if (res.updatedOwnedHeroes) {
+      curOwned = res.updatedOwnedHeroes;
+    }
   }
 
-  const clearedHeroes: Record<string, OwnedHeroData> = {};
-  for (const [id, h] of Object.entries(ownedHeroes)) {
-    clearedHeroes[id] = { ...h, equippedDamageId: null, equippedTankId: null };
-  }
-  const synced = syncHeroEquipmentLinks(clearedHeroes, inv);
+  const finalSynced = syncHeroEquipmentLinks(curOwned, curInv);
 
   let totalCP = 0;
   for (const heroId of bestSquad) {
-    const owned = synced.ownedHeroes[heroId];
-    if (owned) totalCP += calculateHeroStats(owned, synced.gearInventory).combatPower;
+    const owned = finalSynced.ownedHeroes[heroId];
+    if (owned) totalCP += calculateHeroStats(owned, finalSynced.gearInventory).combatPower;
   }
 
   return {
     bestSquad,
-    updatedInventory: synced.gearInventory,
-    updatedOwnedHeroes: synced.ownedHeroes,
+    updatedInventory: finalSynced.gearInventory,
+    updatedOwnedHeroes: finalSynced.ownedHeroes,
     totalCP,
   };
 }
@@ -3421,6 +3985,13 @@ export const REDEEM_CODES: Record<string, RedeemCodeDefinition> = {
     titleThai: 'ของขวัญต้อนรับผู้เล่นใหม่',
     gems: 300,
     gold: 1000,
+  },
+  admin: {
+    code: 'admin',
+    titleThai: 'ปลดล็อกฮีโร่ทั้งหมดในเกม (R / SR / SSR / UR / SECRET)',
+    gems: 0,
+    gold: 0,
+    unlockAllHeroes: true,
   },
 };
 
@@ -3562,6 +4133,9 @@ export function createStarterProfile(): PlayerProfile {
     urPityCount: 0,
     totalPulls: 0,
     highestWave: 1,
+    currentInfiniteWave: 1,
+    highestInfiniteWave: 1,
+    highestInfiniteRewardedWave: 0,
     towerFloor: 1,
     campaignStage: 1,
     maxStoryChapter: 1,
@@ -3586,9 +4160,10 @@ export function createStarterProfile(): PlayerProfile {
         stars: 0,
         copies: 0,
         shards: 0,
-        traitId: null,
+        traitId: 'brave',
         equippedDamageId: null,
         equippedTankId: null,
+        equippedAccessoryId: null,
       },
     },
     gearInventory: [],
@@ -3664,6 +4239,10 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
           const parsedShards = Number.isFinite(Number((data as Partial<OwnedHeroData>).shards))
             ? Math.max(0, Math.floor(Number((data as Partial<OwnedHeroData>).shards)))
             : legacyCopies * HERO_DUPLICATE_SHARDS;
+          const rawTraitId = typeof data.traitId === 'string' ? data.traitId : null;
+          const mappedTraitId = rawTraitId
+            ? (TRAITS[rawTraitId] ? rawTraitId : LEGACY_TRAIT_ID_MAP[rawTraitId] ?? null)
+            : null;
           validOwned[id] = {
             id,
             level: Math.max(prev?.level ?? 1, Math.min(cap, Math.max(1, Number(data.level) || 1))),
@@ -3671,7 +4250,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
             stars: prev ? Math.max(prev.stars, parsedStars) : parsedStars,
             copies: (prev?.copies ?? 0) + legacyCopies,
             shards: (prev?.shards ?? 0) + parsedShards,
-            traitId: data.traitId && TRAITS[data.traitId] ? data.traitId : (prev?.traitId ?? null),
+            traitId: mappedTraitId ?? prev?.traitId ?? 'brave',
             equippedDamageId:
               typeof (data as Partial<OwnedHeroData>).equippedDamageId === 'string'
                 ? (data as Partial<OwnedHeroData>).equippedDamageId
@@ -3680,6 +4259,10 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
               typeof (data as Partial<OwnedHeroData>).equippedTankId === 'string'
                 ? (data as Partial<OwnedHeroData>).equippedTankId
                 : (prev?.equippedTankId ?? null),
+            equippedAccessoryId:
+              typeof (data as Partial<OwnedHeroData>).equippedAccessoryId === 'string'
+                ? (data as Partial<OwnedHeroData>).equippedAccessoryId
+                : (prev?.equippedAccessoryId ?? null),
           };
         }
       }
@@ -3700,8 +4283,9 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
     const equippedSquad =
       validSquad.length > 0 ? validSquad : Object.keys(rawOwnedHeroes).slice(0, 4);
 
-    // Migrate & deduplicate dual-slot occupancy (1 Damage + 1 Tank per hero, unique gear uid per hero)
+    // Migrate & deduplicate dual-slot occupancy (1 Damage + 1 Tank per hero, unique gear instanceId/uid)
     const rawMigratedGear: GearInstance[] = [];
+    const seenGearIds = new Set<string>();
     if (Array.isArray(parsed.gearInventory)) {
       for (const g of parsed.gearInventory) {
         if (!g || typeof g !== 'object') continue;
@@ -3711,8 +4295,20 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         const finalHero: string | null =
           mappedHero && rawOwnedHeroes[mappedHero] ? mappedHero : null;
         const lv = Math.max(0, Math.min(MAX_GEAR_LEVEL, Math.floor(Number(g.level) || 0)));
+        const rawInstanceId = (g as GearInstance).instanceId;
+        let uniqueId =
+          typeof g.uid === 'string' && g.uid.trim()
+            ? g.uid.trim()
+            : typeof rawInstanceId === 'string' && rawInstanceId.trim()
+              ? rawInstanceId.trim()
+              : `gear-${Math.random().toString(36).slice(2, 9)}`;
+        while (seenGearIds.has(uniqueId)) {
+          uniqueId = `${uniqueId}-${Math.random().toString(36).slice(2, 5)}`;
+        }
+        seenGearIds.add(uniqueId);
         rawMigratedGear.push({
-          uid: typeof g.uid === 'string' && g.uid ? g.uid : `gear-${Math.random().toString(36).slice(2, 9)}`,
+          uid: uniqueId,
+          instanceId: uniqueId,
           templateId: tplId,
           level: lv,
           limitBroken: Boolean((g as GearInstance).limitBroken) || lv > GEAR_LIMIT_BREAK_LEVEL,
@@ -3779,6 +4375,20 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       urPityCount: Math.max(0, Math.floor(Number(parsed.urPityCount) || 0)),
       totalPulls: Math.max(0, Math.floor(Number(parsed.totalPulls ?? base.totalPulls) || 0)),
       highestWave: Math.max(1, Math.floor(Number(parsed.highestWave ?? base.highestWave) || 1)),
+      currentInfiniteWave: Math.max(
+        1,
+        Math.floor(Number(parsed.currentInfiniteWave ?? base.currentInfiniteWave) || 1)
+      ),
+      highestInfiniteWave: Math.max(
+        1,
+        Math.floor(Number(parsed.currentInfiniteWave ?? 1) || 1),
+        Math.floor(Number(parsed.highestInfiniteRewardedWave ?? 0) || 0),
+        Math.floor(Number(parsed.highestInfiniteWave ?? parsed.highestWave ?? base.highestInfiniteWave) || 1)
+      ),
+      highestInfiniteRewardedWave: Math.max(
+        0,
+        Math.floor(Number(parsed.highestInfiniteRewardedWave ?? base.highestInfiniteRewardedWave) || 0)
+      ),
       towerFloor: Math.max(
         1,
         Math.floor(Number(parsed.towerFloor ?? parsed.highestWave ?? base.towerFloor) || 1)

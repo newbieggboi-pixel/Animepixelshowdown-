@@ -1,5 +1,15 @@
 import React, { memo, useEffect, useRef } from 'react';
-import { HEROES, ELEMENT_INFO, RARITY_INFO, type ElementType, type RarityType } from './data';
+import {
+  HEROES,
+  ELEMENT_INFO,
+  RARITY_INFO,
+  HERO_ROLE_INFO,
+  TRAITS,
+  TRAIT_RARITY_INFO,
+  type ElementType,
+  type RarityType,
+  type HeroRole,
+} from './data';
 import {
   SPRITE_COL,
   spriteSheetManager,
@@ -267,6 +277,7 @@ interface HeroPortraitFrameProps {
   frameCol?: SpriteFrameCol;
   attacking?: boolean;
   showRarityTag?: boolean;
+  showRoleBadge?: boolean;
 }
 
 // Custom Geometric SVG Rarity Crest Badge (Zero Emojis)
@@ -388,9 +399,18 @@ const RARITY_FRAME_STYLE: Record<
 };
 
 export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
-  ({ heroId, size = 56, facing = 'right', frameCol, attacking = false, showRarityTag = true }) => {
+  ({
+    heroId,
+    size = 56,
+    facing = 'right',
+    frameCol,
+    attacking = false,
+    showRarityTag = true,
+    showRoleBadge = true,
+  }) => {
     const hero = HEROES[heroId] ?? HEROES.FireDragonFighter;
     const elem = ELEMENT_INFO[hero.element];
+    const roleInfo = HERO_ROLE_INFO[hero.role];
     const frame = RARITY_FRAME_STYLE[hero.rarity];
     // Squad portraits slice each hero's Row at Column 0 (IDLE) unless an explicit frameCol is requested
     const resolvedCol: SpriteFrameCol =
@@ -461,6 +481,25 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
             className="pixelated block object-contain select-none"
           />
         </span>
+
+        {showRoleBadge && roleInfo && size >= 28 && (
+          <span
+            className="pointer-events-none absolute -top-1.5 -left-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-md border bg-[#0B0F1E]/95 p-0.5"
+            style={{
+              borderColor: roleInfo.colorHex,
+              boxShadow: `0 0 8px ${roleInfo.colorHex}88`,
+            }}
+            title={`สาย${roleInfo.nameThai}`}
+          >
+            <img
+              src={roleInfo.iconUrl}
+              alt={roleInfo.nameThai}
+              referrerPolicy="no-referrer"
+              style={{ width: 14, height: 14, imageRendering: 'pixelated' }}
+              className="pixelated block object-contain select-none"
+            />
+          </span>
+        )}
       </div>
     );
   }
@@ -494,6 +533,70 @@ export const ElementCrest: React.FC<{
 });
 
 ElementCrest.displayName = 'ElementCrest';
+
+// ==================== REAL PIXEL-ART HERO ROLE EMBLEM ====================
+export const RoleEmblem: React.FC<{
+  role: HeroRole;
+  size?: number;
+  className?: string;
+}> = memo(({ role, size = 18, className = '' }) => {
+  const info = HERO_ROLE_INFO[role];
+  if (!info) return null;
+  return (
+    <img
+      src={info.iconUrl}
+      alt={info.nameThai}
+      title={`สาย${info.nameThai} · ${info.combatTraitThai}`}
+      width={size}
+      height={size}
+      referrerPolicy="no-referrer"
+      style={{
+        width: size,
+        height: size,
+        imageRendering: 'pixelated',
+        filter: `drop-shadow(0 0 5px ${info.colorHex}99)`,
+      }}
+      className={`pixelated block shrink-0 object-contain select-none ${className}`}
+    />
+  );
+});
+RoleEmblem.displayName = 'RoleEmblem';
+
+// ==================== REAL PIXEL-ART HERO TRAIT EMBLEM ====================
+export const TraitEmblem: React.FC<{
+  traitId: string | null | undefined;
+  size?: number;
+  className?: string;
+}> = memo(({ traitId, size = 32, className = '' }) => {
+  const trait = traitId ? TRAITS[traitId] : null;
+  if (!trait) return null;
+  const rInfo = TRAIT_RARITY_INFO[trait.rarity];
+  return (
+    <img
+      src={trait.iconUrl}
+      alt={trait.nameThai}
+      title={`${trait.nameThai} (${rInfo.nameThai})`}
+      width={size}
+      height={size}
+      referrerPolicy="no-referrer"
+      style={{
+        width: size,
+        height: size,
+        imageRendering: 'pixelated',
+        filter:
+          trait.rarity === 'Mythic'
+            ? 'drop-shadow(0 0 7px rgba(244,63,94,0.85)) drop-shadow(0 0 4px rgba(250,204,21,0.75))'
+            : trait.rarity === 'Legendary'
+              ? 'drop-shadow(0 0 6px rgba(251,191,36,0.8))'
+              : trait.rarity === 'Epic'
+                ? 'drop-shadow(0 0 5px rgba(192,132,252,0.7))'
+                : 'drop-shadow(0 0 4px rgba(56,189,248,0.6))',
+      }}
+      className={`pixelated block shrink-0 object-contain select-none ${className}`}
+    />
+  );
+});
+TraitEmblem.displayName = 'TraitEmblem';
 
 // ==================== LIVE 1x5 ELEMENTAL BOSS SPRITE PREVIEW (ANIMATED IDLE) ====================
 export const BossIdlePreview: React.FC<{
