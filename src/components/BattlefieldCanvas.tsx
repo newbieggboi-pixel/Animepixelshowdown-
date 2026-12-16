@@ -49,11 +49,10 @@ if (typeof window !== 'undefined') {
   wbImg.src = WORLD_BOSS_CONFIG.spriteUrl;
   worldBossColossusImg = wbImg;
 
-  // Ensure all 20-frame VFX sprite sheets are pre-processed into transparent alpha offscreen canvases
-  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.fenghuang);
-  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.geass);
-  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.kamehameha);
-  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.worldBoss);
+  // Ensure all 20-frame VFX sprite sheets (UR + SECRET + World Boss) are pre-processed into transparent alpha offscreen canvases
+  Object.values(VFX_SHEET_URLS).forEach((url) => {
+    vfxSpriteSheetManager.preload(url);
+  });
 }
 import {
   WORLD_W,
@@ -450,16 +449,34 @@ function drawMassiveUltimateVfx(
           { x: toScreenX(244), y: toScreenY(144) },
         ];
 
+  const hybridFrameIdx = Math.min(19, Math.floor(Math.min(0.999, Math.max(0, totalT)) * 20));
+
   ctx.save();
   ctx.globalAlpha = fadeAlpha;
   ctx.globalCompositeOperation = 'lighter';
 
   if (ult.vfxType === 'HollowPurpleSphere') {
-    // ==================== 1. GOJO: HOLLOW PURPLE SINGULARITY + VIOLET LIGHTNING ARCS ====================
+    // ==================== 1. GOJO (UR): HYBRID 20F HOLLOW PURPLE SHEET + CONVERGENCE SPARKS & SINGULARITY ====================
     const travelT = Math.min(1, ult.age / 0.24);
     const orbX = ox + (enemyCenterX + 18 * scale - ox) * travelT;
     const orbY = oy + (enemyCenterY - 4 * scale - oy) * travelT;
     const orbR = (34 + Math.sin(totalT * Math.PI) * 38) * scale;
+
+    // 20-Frame Alpha-Keyed Hollow Purple Annihilation Sprite Sheet (5x4, lighter blending)
+    const gojoSheetW = 256 * scale;
+    const gojoSheetH = gojoSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.gojo,
+      hybridFrameIdx,
+      5,
+      4,
+      orbX - gojoSheetW * 0.5,
+      orbY - gojoSheetH * 0.5,
+      gojoSheetW,
+      gojoSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.18), smoothing: true }
+    );
 
     // Blazing crimson-blue convergence beam from Gojo's hand to singularity
     const streamGrad = ctx.createLinearGradient(ox, oy, orbX, orbY);
@@ -522,8 +539,32 @@ function drawMassiveUltimateVfx(
       }
       ctx.stroke();
     }
+    // Orbiting Blue (Lapse) + Crimson (Reversal) additive spark motes converging into Hollow Purple
+    for (let sp = 0; sp < 14; sp++) {
+      const ang = (sp * Math.PI * 2) / 14 + ult.age * 8.2;
+      const dist = orbR * (0.45 + ((ult.age * 2.4 + sp * 0.17) % 1) * 1.15);
+      ctx.fillStyle = sp % 3 === 0 ? '#38BDF8' : sp % 3 === 1 ? '#F43F5E' : '#F5D0FE';
+      ctx.beginPath();
+      ctx.arc(orbX + Math.cos(ang) * dist, orbY + Math.sin(ang) * dist, 2.4 * scale * fadeAlpha, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (ult.vfxType === 'MegiddoWaterBeam') {
-    // ==================== 2. RIMURU: MEGIDDO SKY-TO-GROUND BLUE-GOLD LASER BEAMS ====================
+    // ==================== 2. RIMURU (UR): HYBRID 20F MEGIDDO TEMPEST SHEET + SKY-TO-GROUND BLUE-GOLD LASERS ====================
+    const rimuruSheetW = 248 * scale;
+    const rimuruSheetH = rimuruSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.rimuru,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - rimuruSheetW * 0.5,
+      enemyCenterY - rimuruSheetH * 0.54,
+      rimuruSheetW,
+      rimuruSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.18), smoothing: true }
+    );
+
     // Celestial water-lens halo array across top of enemy arena
     for (let i = 0; i < targets.length; i++) {
       const tgt = targets[i];
@@ -584,8 +625,34 @@ function drawMassiveUltimateVfx(
     ctx.moveTo(ox, oy);
     ctx.lineTo(enemyCenterX, skyTopY + 14 * scale);
     ctx.stroke();
+
+    // Swirling azure water-crystal & black-flame tempest sparks across targets
+    for (let sp = 0; sp < 16; sp++) {
+      const spPhase = (ult.age * 2.8 + sp * 0.19) % 1;
+      const sx = enemyCenterX + Math.cos(sp * 1.7 + ult.age * 6) * (24 + spPhase * 78) * scale;
+      const sy = enemyCenterY + 14 * scale - spPhase * 68 * scale;
+      ctx.fillStyle = sp % 3 === 0 ? '#FDE047' : sp % 3 === 1 ? '#67E8F9' : '#C084FC';
+      ctx.beginPath();
+      ctx.arc(sx, sy, (2.6 - spPhase * 1.2) * scale * fadeAlpha, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (ult.vfxType === 'ShadowMonarchSlash') {
-    // ==================== 3. JINWOO: ABYSSAL DRAGON SLASH WAVE + RISING SHADOW AURA PILLARS ====================
+    // ==================== 3. JINWOO (UR): HYBRID 20F SHADOW MONARCH SHEET + ABYSSAL SLASH & SHADOW PILLARS ====================
+    const shadowSheetW = 258 * scale;
+    const shadowSheetH = shadowSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.shadowMonarch,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - shadowSheetW * 0.5,
+      enemyCenterY - shadowSheetH * 0.52,
+      shadowSheetW,
+      shadowSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.2), smoothing: true }
+    );
+
     // Rising dark-violet shadow aura pillars erupting across the enemy formation
     const pillarXs = [
       toScreenX(224),
@@ -663,8 +730,35 @@ function drawMassiveUltimateVfx(
     ctx.moveTo(enemyCenterX - 64 * scale, enemyCenterY + 46 * scale);
     ctx.lineTo(enemyCenterX + 78 * scale, enemyCenterY - 40 * scale);
     ctx.stroke();
+
+    // Rising violet-cyan shadow soldier sparks erupting from the floor
+    for (let sp = 0; sp < 18; sp++) {
+      const ph = (ult.age * 2.5 + sp * 0.13) % 1;
+      const sx = enemyCenterX + Math.sin(sp * 3.1 + ult.age * 4) * 84 * scale;
+      const sy = floorY - ph * 86 * scale;
+      ctx.fillStyle = sp % 2 === 0 ? '#C084FC' : '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(sx, sy, (2.5 - ph) * scale * fadeAlpha, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (ult.vfxType === 'GodspeedLightningBeam') {
-    // ==================== 4. KILLUA: HIGH-VOLTAGE CYAN-WHITE GODSPEED LIGHTNING STORM ====================
+    // ==================== 4. KILLUA (UR): HYBRID 20F GODSPEED LIGHTNING SHEET + AFTERIMAGES & THUNDERBOLT STORM ====================
+    // 20-Frame Alpha-Keyed Godspeed Lightning Explosion Sheet across enemy formation
+    const killuaSheetW = 252 * scale;
+    const killuaSheetH = killuaSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.killua,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - killuaSheetW * 0.5,
+      enemyCenterY - killuaSheetH * 0.52,
+      killuaSheetW,
+      killuaSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.18), smoothing: true }
+    );
+
     // Rapid branching high-voltage arcs from Killua and sky striking ALL alive enemies
     for (let i = 0; i < targets.length; i++) {
       const tgt = targets[i];
@@ -719,14 +813,38 @@ function drawMassiveUltimateVfx(
       ctx.stroke();
     }
 
-    // Electric storm halo surrounding Killua
+    // Electric storm halo + crackling high-speed cyan afterimage sparks surrounding Killua
     ctx.strokeStyle = '#FFFFFF';
     ctx.lineWidth = 2.6 * scale * fadeAlpha;
     ctx.beginPath();
     ctx.arc(ox, oy, 26 * scale, 0, Math.PI * 2);
     ctx.stroke();
+    for (let sp = 0; sp < 14; sp++) {
+      const ph = (ult.age * 4.2 + sp * 0.16) % 1;
+      const sx = ox + (enemyCenterX - ox) * ph + Math.sin(sp * 5 + ult.age * 30) * 14 * scale;
+      const sy = oy + Math.cos(sp * 4 + ult.age * 28) * 26 * scale;
+      ctx.fillStyle = sp % 2 === 0 ? '#FFFFFF' : '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.2 * scale * fadeAlpha, 0, Math.PI * 2);
+      ctx.fill();
+    }
   } else if (ult.vfxType === 'MalevolentShrineSlash') {
-    // ==================== 6. SUKUNA: MALEVOLENT SHRINE WORLD SLASH + DIVINE FLAME (FUGA) ====================
+    // ==================== 6. SUKUNA (UR): HYBRID 20F CRIMSON CATACLYSM SHEET + MALEVOLENT SHRINE WORLD SLASH ====================
+    const sukunaSheetW = 248 * scale;
+    const sukunaSheetH = sukunaSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.worldBoss,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - sukunaSheetW * 0.5,
+      enemyCenterY - sukunaSheetH * 0.5,
+      sukunaSheetW,
+      sukunaSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.12), smoothing: true }
+    );
+
     // Crimson Domain Expansion radial pulse over the enemy side
     const domainR = (76 + extendT * 52) * scale;
     const domainGrad = ctx.createRadialGradient(
@@ -1052,7 +1170,22 @@ function drawMassiveUltimateVfx(
     ctx.stroke();
     ctx.restore();
   } else if (ult.vfxType === 'CrescentLotusSwordDance') {
-    // ==================== 7. LIN YUEXIN (UR): CRESCENT LOTUS SWORD DANCE — CYAN-SILVER CRESCENTS & JADE PETALS ====================
+    // ==================== 7. LIN YUEXIN (UR): HYBRID 20F JADE LOTUS SHEET + CYAN-SILVER CRESCENTS & PETALS ====================
+    const lotusSheetW = 250 * scale;
+    const lotusSheetH = lotusSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.lotusWind,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - lotusSheetW * 0.5,
+      enemyCenterY - lotusSheetH * 0.52,
+      lotusSheetW,
+      lotusSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.18), smoothing: true }
+    );
+
     // Jade-cyan misty wind veil sweeping across enemy formation
     const windFieldR = (102 + extendT * 36) * scale;
     const windGrad = ctx.createRadialGradient(
@@ -1250,6 +1383,22 @@ function drawMassiveUltimateVfx(
       const curEndY = castY + dyFull * beamProgress;
       const beamW = (38 + Math.sin(ult.age * 54) * 5) * scale * (isFollowThrough ? fadeAlpha : 1);
 
+      // 20-Frame Alpha-Keyed Plasma Kamehameha Sprite Sheet layered behind Goku (God)'s crimson-gold beam
+      const godSheetW = Math.max(210 * scale, rightEdgeX - castX + 16 * scale);
+      const godSheetH = 136 * scale;
+      vfxSpriteSheetManager.drawFrame(
+        ctx,
+        VFX_SHEET_URLS.kamehameha,
+        hybridFrameIdx,
+        5,
+        4,
+        castX - 10 * scale,
+        enemyCenterY - godSheetH * 0.54,
+        godSheetW,
+        godSheetH,
+        { alpha: Math.min(1, fadeAlpha * 0.92), smoothing: true }
+      );
+
       ctx.save();
       ctx.lineCap = 'round';
       // Fiery crimson outer envelope spanning full canvas unclipped
@@ -1405,11 +1554,27 @@ function drawMassiveUltimateVfx(
     }
     ctx.restore();
   } else if (ult.vfxType === 'CelestialScalesOfJudgment') {
-    // ==================== 10. ASTRAEA (UR): CELESTIAL SCALES OF JUDGMENT (4-WINGED LIGHT SIGIL & GOLDEN BALANCE SCALE) ====================
+    // ==================== 10. ASTRAEA (UR): HYBRID 20F CELESTIAL JUDGMENT SHEET + 4-WINGED SIGIL & GOLDEN SCALE ====================
     const cx = toScreenX(180);
     const cy = toScreenY(62);
     const pulse = 1 + Math.sin(ult.age * 16) * 0.05;
     const scaleTilt = Math.sin(ult.age * 7.5) * 0.14 * (1 - Math.min(1, ult.age / Math.max(0.2, ult.maxLife)));
+
+    // 20-Frame Alpha-Keyed Celestial Scales & Sacred Light Pillar Sprite Sheet
+    const astraeaSheetW = 264 * scale;
+    const astraeaSheetH = astraeaSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.astraea,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - astraeaSheetW * 0.5,
+      enemyCenterY - astraeaSheetH * 0.58,
+      astraeaSheetW,
+      astraeaSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.15), smoothing: true }
+    );
 
     ctx.save();
 
@@ -1782,7 +1947,22 @@ function drawMassiveUltimateVfx(
     }
     ctx.restore();
   } else {
-    // ==================== 5. SASUKE: MASSIVE CHIDORI SPEAR / KIRIN AZURE LIGHTNING BEAM ====================
+    // ==================== 5. SASUKE (UR): HYBRID 20F KIRIN LIGHTNING SHEET + MASSIVE CHIDORI SPEAR BEAM ====================
+    const sasukeSheetW = 248 * scale;
+    const sasukeSheetH = sasukeSheetW * (896 / 1200);
+    vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.killua,
+      hybridFrameIdx,
+      5,
+      4,
+      enemyCenterX - sasukeSheetW * 0.5,
+      enemyCenterY - sasukeSheetH * 0.52,
+      sasukeSheetW,
+      sasukeSheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.12), smoothing: true }
+    );
+
     const beamEndX = ox + (rightEdgeX - ox) * extendT;
     const pulse = 1 + Math.sin(ult.age * 54) * 0.14;
     const outerH = 44 * scale * pulse * (isFollowThrough ? fadeAlpha : 1);

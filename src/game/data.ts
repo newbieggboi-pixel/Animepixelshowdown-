@@ -683,9 +683,18 @@ export interface RedeemCodeDefinition {
   titleThai: string;
   gems: number;
   gold: number;
+  evoKeys?: number;
   unlockAllHeroes?: boolean;
   unlockHeroId?: string;
 }
+
+export const COLLECTION_REWARD_GEMS: Record<RarityType, number> = {
+  R: 50,
+  SR: 100,
+  SSR: 200,
+  UR: 500,
+  SECRET: 800,
+};
 
 export interface LoginRewardDefinition {
   day: number; // 1..7
@@ -736,6 +745,7 @@ export interface PlayerProfile {
   equippedSquad: string[];
   quests: QuestProgressState;
   redeemedCodes: string[];
+  claimedCollectionIds: string[]; // Hero IDs whose one-time Collection Album Gem rewards have been claimed
   loginDayCount: number; // 0..7 claimed days (classic 7-day Gem/SSR login)
   lastLoginClaimDate: string | null; // Local YYYY-MM-DD (classic login)
   limitedTickets: number; // ตั๋วอัญเชิญลิมิเต็ด (ใช้สุ่มตู้ Fenghuang ก่อนใช้เพชร)
@@ -1015,10 +1025,10 @@ export const EVOLUTION_RECIPES: Record<string, EvolutionRecipeDefinition> = {
 };
 
 export function syncEvoKeyRegen(profile: PlayerProfile, nowMs: number = Date.now()): PlayerProfile {
-  const curKeys = Math.max(0, Math.min(EVO_KEY_MAX, Math.floor(profile.evoKeys ?? EVO_KEY_MAX)));
+  const curKeys = Math.max(0, Math.min(999, Math.floor(profile.evoKeys ?? EVO_KEY_MAX)));
   if (curKeys >= EVO_KEY_MAX) {
-    if (profile.evoKeys === EVO_KEY_MAX && profile.lastEvoKeyTimestamp === null) return profile;
-    return { ...profile, evoKeys: EVO_KEY_MAX, lastEvoKeyTimestamp: null };
+    if (profile.evoKeys === curKeys && profile.lastEvoKeyTimestamp === null) return profile;
+    return { ...profile, evoKeys: curKeys, lastEvoKeyTimestamp: null };
   }
   const lastTs =
     typeof profile.lastEvoKeyTimestamp === 'number' && Number.isFinite(profile.lastEvoKeyTimestamp)
@@ -1036,7 +1046,7 @@ export function syncEvoKeyRegen(profile: PlayerProfile, nowMs: number = Date.now
 }
 
 export function getNextEvoKeyCountdownMs(profile: PlayerProfile, nowMs: number = Date.now()): number {
-  const curKeys = Math.max(0, Math.min(EVO_KEY_MAX, Math.floor(profile.evoKeys ?? EVO_KEY_MAX)));
+  const curKeys = Math.max(0, Math.min(999, Math.floor(profile.evoKeys ?? EVO_KEY_MAX)));
   if (curKeys >= EVO_KEY_MAX) return 0;
   const lastTs =
     typeof profile.lastEvoKeyTimestamp === 'number' && Number.isFinite(profile.lastEvoKeyTimestamp)
@@ -2445,7 +2455,7 @@ export const HEROES: Record<string, HeroDefinition> = {
     secondaryHex: '#6366F1',
   },
 
-  // Row 3: ShadowMonarch (UR | Dark | Melee | True Ultimate 5.5x AoE + 25% DEF Ignore)
+  // Row 3: ShadowMonarch (UR | Dark | Melee | True Ultimate 8.0x AoE + Shadow Soldier Burst + 25% DEF Ignore)
   ShadowMonarch: {
     id: 'ShadowMonarch',
     spriteRow: 3,
@@ -2456,18 +2466,18 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'แอซซาซิน · อัลติทั้งสนาม 5.5x',
+    roleThai: 'แอซซาซิน · อัลติ 8.0x + ทหารเงา',
     passiveNameThai: 'อำนาจราชันย์เงา',
-    passiveDescThai: 'คมมีดทมิฬสปีดสูงพร้อมเจาะเกราะ 25% กวาดล้างศัตรูทั่วสนามในพริบตา',
-    baseHP: 3600,
-    baseATK: 360,
-    baseDEF: 145,
-    baseSPD: 140,
-    critRate: 0.32,
-    critDamage: 2.08,
-    ultimateNameThai: 'คมเขี้ยวราชันย์เงา',
-    ultimateDescThai: 'ฟาดฟันคลื่นมังกรเงาอเวจีพร้อมเสาออร่าทมิฬกวาดศัตรูทั้งสนาม 550% ATK (เจาะเกราะ 25%)',
-    ultimateMultiplier: 5.5,
+    passiveDescThai: 'คมมีดทมิฬสปีดสูงพร้อมเจาะเกราะ 25% และกองทัพทหารเงารุมซ้ำเป้าหมายทั้งสนาม',
+    baseHP: 3750,
+    baseATK: 455,
+    baseDEF: 148,
+    baseSPD: 150,
+    critRate: 0.4,
+    critDamage: 2.4,
+    ultimateNameThai: 'คมเขี้ยวราชันย์เงา & กองทัพทหารเงา',
+    ultimateDescThai: 'ฟาดฟันคลื่นมังกรเงาอเวจีพร้อมกองทัพทหารเงารุมจู่โจมกวาดศัตรูทั้งสนามรวม 800% ATK (เจาะเกราะ 25%)',
+    ultimateMultiplier: 8.0,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'ShadowMonarchSlash',
     accentHex: '#A855F7',
@@ -2503,7 +2513,7 @@ export const HEROES: Record<string, HeroDefinition> = {
     secondaryHex: '#FB923C',
   },
 
-  // Row 5: GodspeedAssassin (UR | Light | Melee | True Ultimate 5.5x AoE + 25% DEF Ignore)
+  // Row 5: GodspeedAssassin (UR | Light | Melee | True Ultimate 7.5x AoE + 25% DEF Ignore)
   GodspeedAssassin: {
     id: 'GodspeedAssassin',
     spriteRow: 5,
@@ -2514,18 +2524,18 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'assassin',
     attackType: 'Melee',
     projectileStyle: 'None',
-    roleThai: 'แอซซาซิน · อัลติทั้งสนาม 5.5x',
+    roleThai: 'แอซซาซิน · อัลติอัสนี 7.5x',
     passiveNameThai: 'กันมุลอัสนีเหนือเสียง',
-    passiveDescThai: 'ความเร็วโจมตีระดับแนวหน้า เร่งจังหวะฟันสายฟ้าและคริติคอลต่อเนื่อง',
-    baseHP: 3600,
-    baseATK: 360,
-    baseDEF: 145,
-    baseSPD: 148,
-    critRate: 0.33,
-    critDamage: 2.06,
+    passiveDescThai: 'ความเร็วโจมตีระดับแนวหน้า เร่งจังหวะฟันสายฟ้าแรงดันสูงและคริติคอลต่อเนื่อง',
+    baseHP: 3720,
+    baseATK: 442,
+    baseDEF: 148,
+    baseSPD: 166,
+    critRate: 0.42,
+    critDamage: 2.38,
     ultimateNameThai: 'กันมุล: สายฟ้าเทพความเร็ว',
-    ultimateDescThai: 'ระเบิดพายุสายฟ้าความเร็วแสงสีฟ้าขาวผ่าศัตรูทั้งสนามต่อเนื่อง 550% ATK (เจาะเกราะ 25%)',
-    ultimateMultiplier: 5.5,
+    ultimateDescThai: 'ระเบิดพายุสายฟ้าความเร็วแสงสีฟ้าขาวผ่าศัตรูทั้งสนามต่อเนื่อง 750% ATK (เจาะเกราะ 25%)',
+    ultimateMultiplier: 7.5,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'GodspeedLightningBeam',
     accentHex: '#38BDF8',
@@ -2561,7 +2571,7 @@ export const HEROES: Record<string, HeroDefinition> = {
     secondaryHex: '#0F172A',
   },
 
-  // Row 7: SlimeMonarch (UR | Water | Ranged | True Ultimate 5.5x AoE + 25% DEF Ignore + Team Heal)
+  // Row 7: SlimeMonarch (UR | Water | Ranged | True Ultimate 7.6x AoE + 25% DEF Ignore + Team Heal)
   SlimeMonarch: {
     id: 'SlimeMonarch',
     spriteRow: 7,
@@ -2572,18 +2582,18 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'support',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ซัพพอร์ต · อัลติฮีล & ล้างสนาม 5.5x',
+    roleThai: 'แคสเตอร์/ซัพพอร์ต · อัลติ 7.6x & ฮีล',
     passiveNameThai: 'มหาปราชญ์ราฟาเอล',
-    passiveDescThai: 'ยิงเวทวารีจากแนวหลังพร้อมฟื้นฟูพลังชีวิต 20% HP ให้เพื่อนร่วมทีมเมื่อใช้อัลติ',
-    baseHP: 3600,
-    baseATK: 360,
-    baseDEF: 145,
-    baseSPD: 132,
-    critRate: 0.3,
-    critDamage: 2.04,
-    ultimateNameThai: 'เมกิดโด: ลำแสงพิพากษา',
-    ultimateDescThai: 'ยิงลำแสงวารีสีฟ้าทองจากฟากฟ้าทะลวงศัตรูทั้งสนาม 550% ATK (เจาะเกราะ 25%) พร้อมฟื้นฟูทีม 20% HP',
-    ultimateMultiplier: 5.5,
+    passiveDescThai: 'ยิงเวทวารีและเพลิงทมิฬจากแนวหลังพร้อมฟื้นฟูพลังชีวิต 20% HP ให้เพื่อนร่วมทีมเมื่อใช้อัลติ',
+    baseHP: 3780,
+    baseATK: 435,
+    baseDEF: 152,
+    baseSPD: 142,
+    critRate: 0.37,
+    critDamage: 2.32,
+    ultimateNameThai: 'เมกิดโด & กลัทโทนี: พายุพิพากษา',
+    ultimateDescThai: 'ยิงลำแสงวารีสีฟ้าทองผสานพายุเพลิงทมิฬทะลวงศัตรูทั้งสนาม 760% ATK (เจาะเกราะ 25%) พร้อมฟื้นฟูทีม 20% HP',
+    ultimateMultiplier: 7.6,
     ultimateTargetType: 'TeamHealAndStrike',
     ultimateVfx: 'MegiddoWaterBeam',
     accentHex: '#0EA5E9',
@@ -2677,7 +2687,7 @@ export const HEROES: Record<string, HeroDefinition> = {
     secondaryHex: '#38BDF8',
   },
 
-  // Row 11: BlindfoldedSorcerer (UR | Dark | Ranged | True Ultimate 5.5x AoE + 25% DEF Ignore)
+  // Row 11: BlindfoldedSorcerer (UR | Dark | Ranged | True Ultimate 8.2x AoE + 25% DEF Ignore)
   BlindfoldedSorcerer: {
     id: 'BlindfoldedSorcerer',
     spriteRow: 11,
@@ -2688,18 +2698,18 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'แคสเตอร์ · อัลติทั้งสนาม 5.5x',
+    roleThai: 'แคสเตอร์ · อัลติสีม่วง 8.2x',
     passiveNameThai: 'มุเก็นไร้ขีดจำกัด',
-    passiveDescThai: 'ควบคุมพลังเวทสีม่วงจากระยะไกล เจาะเกราะ 25% ล้างศัตรูทั่วสนาม',
-    baseHP: 3600,
-    baseATK: 360,
-    baseDEF: 145,
-    baseSPD: 136,
-    critRate: 0.33,
-    critDamage: 2.1,
-    ultimateNameThai: 'ไสยเวทหมุนทวน: สีม่วง',
-    ultimateDescThai: 'หลอมรวมสูญญากาศสีม่วงยักษ์พร้อมสายฟ้ามิติล้างศัตรูทั้งสนาม 550% ATK (เจาะเกราะ 25%)',
-    ultimateMultiplier: 5.5,
+    passiveDescThai: 'ควบคุมพลังเวทสีม่วงจากระยะไกล เจาะเกราะ 25% ทำลายล้างศัตรูทั่วสนาม',
+    baseHP: 3780,
+    baseATK: 465,
+    baseDEF: 150,
+    baseSPD: 146,
+    critRate: 0.41,
+    critDamage: 2.45,
+    ultimateNameThai: 'ไสยเวทหมุนทวน: สีม่วง (Hollow Purple)',
+    ultimateDescThai: 'หลอมรวมสูญญากาศสีน้ำเงินและแดงเป็นลำแสงสีม่วงทำลายล้างกวาดศัตรูทั้งสนาม 820% ATK (เจาะเกราะ 25%)',
+    ultimateMultiplier: 8.2,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'HollowPurpleSphere',
     accentHex: '#A855F7',
@@ -3233,7 +3243,7 @@ export const HEROES: Record<string, HeroDefinition> = {
   },
 
   // ==================== EVENT EXCLUSIVE SECRET-RARITY HERO (Row 31) ====================
-  // Row 31: LelouchViBritannia (SECRET | Dark | Ranged | Support/CC Caster | Absolute Geass 4.2x AoE + Stun + Team Buff)
+  // Row 31: LelouchViBritannia (SECRET | Dark | Ranged | Tactical Carry/CC Caster | Absolute Geass 5.8x AoE + Stun + Team Buff)
   LelouchViBritannia: {
     id: 'LelouchViBritannia',
     spriteRow: 31,
@@ -3244,19 +3254,19 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ซัพพอร์ตแคสเตอร์ · สตั๊น & บัฟทีม 4.2x',
+    roleThai: 'แคสเตอร์ · สตั๊น & บัฟทีม 5.8x',
     passiveNameThai: 'จอมวางแผนภาคีอัศวินดำ',
     passiveDescThai: 'บัญชาการจากแนวหลังด้วยกีอัส สตั๊นศัตรูทั้งสนาม 2.2 วิ และบัฟ ATK +35% / CRIT DMG +45% ให้ทั้งทีม',
-    baseHP: 3820,
-    baseATK: 305,
-    baseDEF: 152,
-    baseSPD: 150,
-    critRate: 0.32,
-    critDamage: 2.1,
+    baseHP: 3920,
+    baseATK: 375,
+    baseDEF: 156,
+    baseSPD: 154,
+    critRate: 0.36,
+    critDamage: 2.28,
     ultimateNameThai: 'คำสั่งกีอัส - Absolute Geass',
     ultimateDescThai:
-      'ปลดปล่อยสัญลักษณ์นกกีอัสสีแดงฉานครอบคลุมทั้งสมรภูมิ สร้างดาเมจธาตุมืด 420% ATK (เจาะเกราะ 35%) ทำให้ศัตรูทั้งหมดมึนงง/สตั๊น 2.2 วิ และเพิ่ม ATK +35% กับ Crit DMG +45% ให้ทั้งทีม 6 วิ',
-    ultimateMultiplier: 4.2,
+      'ปลดปล่อยสัญลักษณ์นกกีอัสสีแดงฉานครอบคลุมทั้งสมรภูมิ สร้างดาเมจธาตุมืด 580% ATK (เจาะเกราะ 35%) ทำให้ศัตรูทั้งหมดมึนงง/สตั๊น 2.2 วิ และเพิ่ม ATK +35% กับ Crit DMG +45% ให้ทั้งทีม 6 วิ',
+    ultimateMultiplier: 5.8,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'AbsoluteGeassSigil',
     accentHex: '#F43F5E',
@@ -3295,7 +3305,7 @@ export const HEROES: Record<string, HeroDefinition> = {
   },
 
   // ==================== EVOLUTION EXCLUSIVE UR HERO (Row 33 — Excluded from ALL Gacha Banners) ====================
-  // Row 33: GokuGod (UR | Light | Melee | Evolved from GoldenWarrior or Code GOD | God Kamehameha 5.9x AoE + 25% DEF Ignore + Stun)
+  // Row 33: GokuGod (UR | Light | Melee | Evolved from GoldenWarrior or Code GOD | God Kamehameha 7.8x AoE + 25% DEF Ignore + Stun)
   GokuGod: {
     id: 'GokuGod',
     spriteRow: 33,
@@ -3306,19 +3316,19 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ไฟเตอร์ · เทพเจ้าคลื่นเต่า 5.9x',
+    roleThai: 'ไฟเตอร์ · เทพเจ้าคลื่นเต่า 7.8x',
     passiveNameThai: 'ออร่าเปลวเพลิงเทพเจ้า',
     passiveDescThai: 'ได้รับจากระบบอีโวลูชั่นหรือโค้ด GOD เท่านั้น (ไม่ลงตู้กาชา) ปลดปล่อยคลื่นเต่าก็อดสะท้านพิภพเจาะเกราะ 25% และสตั๊นศัตรูทั้งสนาม',
-    baseHP: 3920,
-    baseATK: 422,
-    baseDEF: 158,
-    baseSPD: 152,
-    critRate: 0.35,
-    critDamage: 2.22,
+    baseHP: 4050,
+    baseATK: 485,
+    baseDEF: 162,
+    baseSPD: 158,
+    critRate: 0.4,
+    critDamage: 2.42,
     ultimateNameThai: 'เทพเจ้าซูเปอร์ไซย่า: คลื่นเต่าสะท้านพิภพ',
     ultimateDescThai:
-      'เร่งออร่าเพลิงสีแดงฉานระดับเทพ พุ่งสกัดศัตรูแนวหน้าขึ้นกลางอากาศแล้วระดมยิงคลื่นเต่าสีทองแดงมหึมาใส่ทั้งสนาม 590% ATK (เจาะเกราะ 25%) พร้อมสตั๊นศัตรู 1.1 วิ',
-    ultimateMultiplier: 5.9,
+      'เร่งออร่าเพลิงสีแดงฉานระดับเทพ พุ่งสกัดศัตรูแนวหน้าขึ้นกลางอากาศแล้วระดมยิงคลื่นเต่าสีทองแดงมหึมาใส่ทั้งสนาม 780% ATK (เจาะเกราะ 25%) พร้อมสตั๊นศัตรู 1.1 วิ',
+    ultimateMultiplier: 7.8,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'GodKamehamehaUltimate',
     accentHex: '#EF4444',
@@ -3830,20 +3840,20 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'support',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ซัพพอร์ต · ฮีลหมู่, โล่แสง, บัฟ ATK/คริ +25% & ล้างดีบัฟ',
+    roleThai: 'ซัพพอร์ต · ฮีลสมดุล, โล่แสง, บัฟ ATK/คริ +25% & ล้างดีบัฟ',
     passiveNameThai: 'สมดุลแห่งสวรรค์',
     passiveDescThai:
       'เพิ่ม DEF และประสิทธิภาพการรับฮีลให้ทั้งทีม +15% พร้อมล้างดีบัฟ 1 สถานะให้เพื่อนร่วมทีมทุก 8 วิ (ตีปกติ แสงพิพากษาบริสุทธิ์ ยิงลูกแก้วแสงพร้อมฮีลเพื่อนที่ HP ต่ำสุด)',
     baseHP: 3680,
-    baseATK: 345,
+    baseATK: 320,
     baseDEF: 162,
     baseSPD: 146,
     critRate: 0.28,
     critDamage: 1.95,
     ultimateNameThai: 'ตราชั่งพิพากษาแห่งเทพเจ้า',
     ultimateDescThai:
-      'ชูตราชั่งทองคำอัญเชิญตราชั่งสวรรค์และสัญลักษณ์ปีกแสง 4 ปีกเหนือสนามรบ ฟื้นฟู HP ทั้งทีมมหาศาล กางโล่แสงป้องกัน บัฟ ATK และอัตราคริติคอล +25% นาน 6 วิ พร้อมสร้างดาเมจธาตุแสง 360% ATK ใส่ศัตรูทั้งหมด',
-    ultimateMultiplier: 3.6,
+      'ชูตราชั่งทองคำอัญเชิญตราชั่งสวรรค์และสัญลักษณ์ปีกแสง 4 ปีกเหนือสนามรบ ฟื้นฟู HP ทั้งทีมอย่างสมดุล กางโล่แสงป้องกัน บัฟ ATK และอัตราคริติคอล +25% นาน 6 วิ พร้อมสร้างดาเมจธาตุแสง 250% ATK ใส่ศัตรูทั้งหมด',
+    ultimateMultiplier: 2.5,
     ultimateTargetType: 'TeamHealAndStrike',
     ultimateVfx: 'CelestialScalesOfJudgment',
     accentHex: '#FACC15',
@@ -3861,20 +3871,20 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'ไฟเตอร์ SECRET · หลบหลีกอัตโนมัติ 2.5 วิ & คลื่นเต่าจักรวาล 6.8x',
+    roleThai: 'ไฟเตอร์ SECRET · หลบหลีก 2.5 วิ & คลื่นเต่าจักรวาล 9.2x',
     passiveNameThai: 'กายใจไร้ขีดจำกัด (Mastered Ultra Instinct)',
     passiveDescThai:
       'ได้รับจากการวิวัฒนาการ โกคู (God) UR เท่านั้น (ไม่มีในตู้กาชาและโค้ด) เมื่อใช้อัลติเมทจะหลบหลีกทุกการโจมตีอัตโนมัติ 2.5 วิ พร้อมสร้างดาเมจธาตุแสงระดับ SECRET เจาะเกราะ 35%',
-    baseHP: 4680,
-    baseATK: 515,
-    baseDEF: 192,
-    baseSPD: 168,
-    critRate: 0.42,
-    critDamage: 2.45,
+    baseHP: 4820,
+    baseATK: 580,
+    baseDEF: 196,
+    baseSPD: 174,
+    critRate: 0.48,
+    critDamage: 2.7,
     ultimateNameThai: 'สัญชาตญาณแห่งเทพเจ้า: คลื่นเต่าสะท้านจักรวาล',
     ultimateDescThai:
-      'หลบหลีกทุกการโจมตีอัตโนมัติ 2.5 วิ พร้อมร่างเงาแสงเงิน พุ่งซัดคลื่นกระแทกใส่ศัตรูทุกตัวแล้วปลดปล่อย Autonomous Kamehameha สีเงิน-ฟ้ามหึมาใส่ทั้งสนาม 680% ATK (เจาะเกราะ 35% + สตั๊น 1.4 วิ)',
-    ultimateMultiplier: 6.8,
+      'หลบหลีกทุกการโจมตีอัตโนมัติ 2.5 วิ พร้อมร่างเงาแสงเงิน พุ่งซัดคลื่นกระแทกใส่ศัตรูทุกตัวแล้วปลดปล่อย Autonomous Kamehameha สีเงิน-ฟ้ามหึมาใส่ทั้งสนาม 920% ATK (เจาะเกราะ 35% + สตั๊น 1.4 วิ)',
+    ultimateMultiplier: 9.2,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'AutonomousKamehameha',
     accentHex: '#E2E8F0',
@@ -3883,7 +3893,7 @@ export const HEROES: Record<string, HeroDefinition> = {
   },
 
   // ==================== LIMITED UR FIRE SWORDSWOMAN (Row 54) ====================
-  // Row 54: Fenghuang (Limited UR Pure DPS | Fire | Melee Swordswoman | Phoenix Empress | 9.0x Multi-Hit + Heavy Burn DoT)
+  // Row 54: Fenghuang (Limited UR Pure DPS | Fire | Melee Swordswoman | Phoenix Empress | 6.8x Multi-Hit + Burn DoT)
   Fenghuang: {
     id: 'Fenghuang',
     spriteRow: 54,
@@ -3894,20 +3904,20 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'fighter',
     attackType: 'Melee',
     projectileStyle: 'Fireball',
-    roleThai: 'ดาเมจหลักลิมิเต็ด · ทะยานฟ้า 9.0x + เผาไหม้รุนแรง',
+    roleThai: 'ดาเมจหลักลิมิเต็ด · ทะยานฟ้า 6.8x + เผาไหม้',
     passiveNameThai: 'ปีกฟีนิกซ์จุติใหม่ (Ashes to Dawn)',
     passiveDescThai:
-      'เพลงดาบอัคคีฟีนิกซ์ระดับสุดยอด เติบโต ATK และคริติคอลเทียบเท่าสาย SECRET ตีเร็วจัด พร้อมเปลวเพลิงจักรพรรดินีเจาะเกราะ 35% และเผาไหม้ DoT รุนแรงต่อเนื่อง',
-    baseHP: 4250,
-    baseATK: 530,
-    baseDEF: 168,
-    baseSPD: 176,
-    critRate: 0.46,
-    critDamage: 2.65,
+      'เพลงดาบอัคคีฟีนิกซ์ระดับสูง ตีเร็วจัด พร้อมเปลวเพลิงจักรพรรดินีเจาะเกราะ 35% และเผาไหม้ DoT ต่อเนื่อง',
+    baseHP: 4180,
+    baseATK: 485,
+    baseDEF: 165,
+    baseSPD: 172,
+    critRate: 0.44,
+    critDamage: 2.55,
     ultimateNameThai: 'ทะยานฟ้า - เพลิงฟีนิกซ์จักรพรรดินี',
     ultimateDescThai:
-      'กางปีกฟีนิกซ์สีทองแดงสะบัดคลื่นดาบเพลิงระเบิดร่างพญาหงส์ไฟ 20 เฟรมโจมตีต่อเนื่องใส่ศัตรูทุกตัวรวม 900% ATK (เจาะเกราะ 35%) พร้อมติดสถานะเผาไหม้เพลิงจักรพรรดินีรุนแรงต่อเนื่อง 4.5 วิ',
-    ultimateMultiplier: 9.0,
+      'กางปีกฟีนิกซ์สีทองแดงสะบัดคลื่นดาบเพลิงระเบิดร่างพญาหงส์ไฟ 20 เฟรมโจมตีต่อเนื่องใส่ศัตรูทุกตัวรวม 680% ATK (เจาะเกราะ 35%) พร้อมติดสถานะเผาไหม้เพลิงจักรพรรดินีต่อเนื่อง 4 วิ',
+    ultimateMultiplier: 6.8,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'PhoenixAscension20F',
     accentHex: '#F43F5E',
@@ -3915,6 +3925,13 @@ export const HEROES: Record<string, HeroDefinition> = {
     limitedExclusive: true,
   },
 };
+
+export function getUnclaimedCollectionHeroIds(profile: PlayerProfile): string[] {
+  const claimedSet = new Set(profile.claimedCollectionIds ?? []);
+  return HERO_LIST.filter((h) => Boolean(profile.ownedHeroes[h.id]) && !claimedSet.has(h.id)).map(
+    (h) => h.id
+  );
+}
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
 
@@ -5382,6 +5399,13 @@ export const REDEEM_CODES: Record<string, RedeemCodeDefinition> = {
     gold: 0,
     unlockAllHeroes: true,
   },
+  key: {
+    code: 'key',
+    titleThai: 'รับกุญแจดันเจี้ยน ×5 ฟรี!',
+    gems: 0,
+    gold: 0,
+    evoKeys: 5,
+  },
 };
 
 export const SEVEN_DAY_LOGIN_REWARDS: LoginRewardDefinition[] = [
@@ -5892,6 +5916,7 @@ export function createStarterProfile(): PlayerProfile {
     equippedSquad: ['GoldenWarrior'],
     quests: createInitialQuestProgress(),
     redeemedCodes: [],
+    claimedCollectionIds: [],
     loginDayCount: 0,
     lastLoginClaimDate: null,
     limitedTickets: 0,
@@ -6214,7 +6239,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       evoKeys:
         parsed.evoKeys === undefined || parsed.evoKeys === null
           ? EVO_KEY_MAX
-          : Math.max(0, Math.min(EVO_KEY_MAX, Math.floor(Number(parsed.evoKeys) || 0))),
+          : Math.max(0, Math.min(999, Math.floor(Number(parsed.evoKeys) || 0))),
       lastEvoKeyTimestamp:
         typeof parsed.lastEvoKeyTimestamp === 'number' && Number.isFinite(parsed.lastEvoKeyTimestamp)
           ? parsed.lastEvoKeyTimestamp
@@ -6231,6 +6256,15 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       equippedSquad,
       quests: normalizedQuests,
       redeemedCodes: normalizedRedeemed,
+      claimedCollectionIds: Array.isArray(parsed.claimedCollectionIds)
+        ? Array.from(
+            new Set(
+              parsed.claimedCollectionIds.filter(
+                (id): id is string => typeof id === 'string' && Boolean(HEROES[id])
+              )
+            )
+          )
+        : [],
       loginDayCount: normalizedLoginDayCount,
       lastLoginClaimDate: normalizedLastLoginDate,
       eventLelouchClaimed: Boolean(parsed.eventLelouchClaimed),

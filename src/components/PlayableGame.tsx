@@ -147,6 +147,8 @@ import {
   calculateWorldBossParticipationGems,
   calculateWorldBossKillChestGems,
   rollWorldBossKillChestHero,
+  COLLECTION_REWARD_GEMS,
+  getUnclaimedCollectionHeroIds,
   type GachaBannerType,
   type PlayerProfile,
   type OwnedHeroData,
@@ -4231,6 +4233,28 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       };
     }
 
+    if (def.evoKeys && def.evoKeys > 0) {
+      const nextKeys = Math.min(999, Math.max(0, cur.evoKeys) + def.evoKeys);
+      const updated: PlayerProfile = {
+        ...cur,
+        gems: cur.gems + def.gems,
+        gold: cur.gold + def.gold,
+        evoKeys: nextKeys,
+        lastEvoKeyTimestamp: nextKeys >= EVO_KEY_MAX ? null : cur.lastEvoKeyTimestamp,
+        redeemedCodes: [...cur.redeemedCodes, normalized],
+      };
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updated;
+      setProfile(updated);
+      saveProfile(updated);
+      void saveToCloudNow(updated, true);
+      soundFX.playWaveClear();
+
+      const summary = `แลกโค้ดสำเร็จ! ได้รับ กุญแจดันเจี้ยน ×${def.evoKeys}`;
+      showToast(summary);
+      return { ok: true, message: summary };
+    }
+
     const updated: PlayerProfile = {
       ...cur,
       gems: cur.gems + def.gems,
@@ -4246,6 +4270,55 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const summary = `แลกรับของรางวัลสำเร็จ! (+${def.gems.toLocaleString()} เพชร · +${def.gold.toLocaleString()} ทอง)`;
     showToast(summary);
     return { ok: true, message: summary };
+  };
+
+  const handleClaimCollectionHero = (heroId: string): number => {
+    const cur = profileRef.current;
+    const hero = HEROES[heroId];
+    if (!hero || !cur.ownedHeroes[heroId]) return 0;
+    const claimed = cur.claimedCollectionIds ?? [];
+    if (claimed.includes(heroId)) return 0;
+
+    const rewardGems = COLLECTION_REWARD_GEMS[hero.rarity];
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + rewardGems,
+      claimedCollectionIds: [...claimed, heroId],
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playWaveClear();
+    showToast(`รับรางวัลคอลเล็กชัน ${hero.nameThai} สำเร็จ! +${rewardGems.toLocaleString()} เพชร`);
+    return rewardGems;
+  };
+
+  const handleClaimAllCollection = (): { count: number; totalGems: number } => {
+    const cur = profileRef.current;
+    const unclaimedIds = getUnclaimedCollectionHeroIds(cur);
+    if (unclaimedIds.length === 0) return { count: 0, totalGems: 0 };
+
+    const totalGems = unclaimedIds.reduce((sum, id) => {
+      const h = HEROES[id];
+      return sum + (h ? COLLECTION_REWARD_GEMS[h.rarity] : 0);
+    }, 0);
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + totalGems,
+      claimedCollectionIds: [...(cur.claimedCollectionIds ?? []), ...unclaimedIds],
+    };
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playWaveClear();
+    showToast(
+      `รับเพชรคอลเล็กชันทั้งหมด ${unclaimedIds.length} ตัวสำเร็จ! +${totalGems.toLocaleString()} เพชร`
+    );
+    return { count: unclaimedIds.length, totalGems };
   };
 
   const handleClaimLoginDay = (): LoginClaimResult | null => {
@@ -5243,6 +5316,36 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               </span>
             )}
           </button>
+
+          {/* Hero Collection Album HUD Button + Pulsing Red Claimable Badge */}
+          {(() => {
+            const unclaimedCollectionCount = getUnclaimedCollectionHeroIds(profile).length;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playModalOpen();
+                  setActiveTab('Collection');
+                }}
+                title="คอลเล็กชันฮีโร่ทั้งหมดในเกม & รับเพชรสะสมรายตัว"
+                className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
+                  activeTab === 'Collection'
+                    ? 'scale-105 border-amber-300 bg-amber-500/30 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.65)]'
+                    : unclaimedCollectionCount > 0
+                      ? 'border-amber-300/75 bg-gradient-to-r from-indigo-950/85 to-amber-950/60 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                      : 'border-white/20 bg-slate-950/65 text-slate-200 hover:border-amber-300/60'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span className="gui-float-text">คอลเล็กชัน</span>
+                {unclaimedCollectionCount > 0 && (
+                  <span className="inline-flex h-4 min-w-4 animate-pulse items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[8.5px] font-black text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                    {unclaimedCollectionCount}
+                  </span>
+                )}
+              </button>
+            );
+          })()}
 
           {/* Special Events Hub (Frameless Pixel Icon + Pulsing Red ! Dot) */}
           {(() => {
@@ -8286,6 +8389,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             }}
             onClaimAfkRewards={handleClaimAfkRewards}
             onQuickAfkFarm={handleQuickAfkFarm}
+            onClaimCollectionHero={handleClaimCollectionHero}
+            onClaimAllCollection={handleClaimAllCollection}
           />
         </main>
 

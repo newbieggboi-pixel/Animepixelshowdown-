@@ -618,6 +618,12 @@ export const VFX_SHEET_URLS = {
   geass: '/assets/vfx/vfx_geass_20f.png',
   kamehameha: '/assets/vfx/vfx_kamehameha_20f.png',
   worldBoss: '/assets/vfx/vfx_world_boss_20f.png',
+  shadowMonarch: '/assets/vfx/vfx_shadow_monarch_20f.png',
+  rimuru: '/assets/vfx/vfx_rimuru_20f.png',
+  killua: '/assets/vfx/vfx_killua_20f.png',
+  gojo: '/assets/vfx/vfx_gojo_20f.png',
+  astraea: '/assets/vfx/vfx_astraea_20f.png',
+  lotusWind: '/assets/vfx/vfx_lotus_wind_20f.png',
 } as const;
 
 interface CachedVfxSheetEntry {

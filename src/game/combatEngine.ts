@@ -1925,7 +1925,7 @@ function executeMassiveUltimateRelease(
   // Deal True Ultimate AoE + DEF Ignore + white hit-flash across ALL alive enemies!
   for (const tgt of allAliveEnemies) {
     if (vfxType === 'PhoenixAscension20F') {
-      // Fenghuang Limited UR Apex DPS: 3-hit Crimson Phoenix Flame burst totaling 9.0x ATK (35% DEF ignore) + Heavy Burn DoT
+      // Fenghuang Limited UR DPS: 3-hit Crimson Phoenix Flame burst totaling 6.8x ATK (35% DEF ignore) + Balanced Burn DoT
       const phoenixDefIgnore = Math.max(action.defIgnore, 0.35);
       const perHitMult = action.skillMult / 3;
       for (let hitIdx = 0; hitIdx < 3; hitIdx++) {
@@ -1942,10 +1942,39 @@ function executeMassiveUltimateRelease(
         );
       }
       if (tgt.hp > 0) {
-        tgt.burnTimer = Math.max(tgt.burnTimer, 4.5);
-        tgt.burnDps = Math.max(tgt.burnDps, Math.max(45, Math.floor(unit.atk * 1.15)));
-        tgt.burnTickAccum = 0.35;
+        tgt.burnTimer = Math.max(tgt.burnTimer, 4.0);
+        tgt.burnDps = Math.max(tgt.burnDps, Math.max(30, Math.floor(unit.atk * 0.72)));
+        tgt.burnTickAccum = 0.4;
         tgt.burnSourceHeroId = unit.heroId ?? null;
+      }
+      continue;
+    }
+
+    if (vfxType === 'ShadowMonarchSlash' && unit.heroId === 'ShadowMonarch') {
+      // Sung Jin-Woo (UR): Sovereign Slash (6.2x) + Shadow Soldier Burst follow-up (1.8x) = 8.0x total!
+      const primaryMult = action.skillMult * 0.775;
+      const shadowSoldierMult = action.skillMult * 0.225;
+      applyImpactDamage(
+        world,
+        unit,
+        tgt,
+        primaryMult,
+        'ULTIMATE',
+        true,
+        action.defIgnore,
+        'คมเขี้ยวราชันย์เงา!'
+      );
+      if (tgt.hp > 0) {
+        applyImpactDamage(
+          world,
+          unit,
+          tgt,
+          shadowSoldierMult,
+          'ULTIMATE',
+          true,
+          Math.max(action.defIgnore, 0.3),
+          'ทหารเงาจู่โจม!'
+        );
       }
       continue;
     }
@@ -2096,7 +2125,7 @@ function executeMassiveUltimateRelease(
     }
   }
 
-  // Astraea's Celestial Scales of Judgment: Massive Team Burst Heal + Golden Light Shield + Team ATK & Crit Rate +25% for 6s
+  // Astraea's Celestial Scales of Judgment: Balanced Team Burst Heal (~35% toned down) + Light Shield + Team ATK & Crit Rate +25% for 6s
   if (vfxType === 'CelestialScalesOfJudgment') {
     const allies = unit.isEnemy ? world.enemies : world.heroes;
     const healPowerMult = 1 + (unit.healShieldPct ?? 0);
@@ -2107,12 +2136,12 @@ function executeMassiveUltimateRelease(
       const burstHeal = Math.max(
         1,
         Math.floor(
-          (ally.maxHP * 0.32 + unit.atk * 1.4) * antiHealMult * healPowerMult * astraeaHealRecvMult
+          (ally.maxHP * 0.21 + unit.atk * 0.9) * antiHealMult * healPowerMult * astraeaHealRecvMult
         )
       );
       ally.hp = Math.min(ally.maxHP, ally.hp + burstHeal);
 
-      const shieldAmt = Math.max(1, Math.floor(ally.maxHP * 0.22 * healPowerMult));
+      const shieldAmt = Math.max(1, Math.floor(ally.maxHP * 0.15 * healPowerMult));
       ally.shieldHp = Math.min(ally.maxHP, ally.shieldHp + shieldAmt);
       ally.maxShieldHp = Math.max(ally.maxShieldHp, ally.shieldHp);
 
@@ -2527,7 +2556,7 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
     const isLelouch = unit.heroId === 'LelouchViBritannia';
     const isAstraea = !unit.isEnemy && unit.heroId === 'AstraeaGoddess';
 
-    // Astraea Normal Attack (แสงพิพากษาบริสุทธิ์): Heal lowest-HP ally for 45% ATK (+ healing bonuses)
+    // Astraea Normal Attack (แสงพิพากษาบริสุทธิ์): Balanced heal for lowest-HP ally (~35% reduced from 45% to 29% ATK)
     if (isAstraea) {
       const aliveAllies = world.heroes.filter((h) => h.hp > 0);
       if (aliveAllies.length > 0) {
@@ -2536,7 +2565,7 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
         );
         const antiHealMult = lowestAlly.antiHealTimer > 0 ? 0.5 : 1.0;
         const healPowerMult = (1 + (unit.healShieldPct ?? 0)) * 1.15;
-        const healAmt = Math.max(1, Math.floor(unit.atk * 0.45 * antiHealMult * healPowerMult));
+        const healAmt = Math.max(1, Math.floor(unit.atk * 0.29 * antiHealMult * healPowerMult));
         lowestAlly.hp = Math.min(lowestAlly.maxHP, lowestAlly.hp + healAmt);
         if (unit.heroId) {
           ensureHeroBattleStats(world, unit.heroId).healingDone += healAmt;

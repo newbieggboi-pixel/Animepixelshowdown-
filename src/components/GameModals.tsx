@@ -23,6 +23,7 @@ import {
   Award,
   Shield,
   Package,
+  BookOpen,
 } from 'lucide-react';
 import {
   GUEST_DISPLAY_NAME,
@@ -93,6 +94,8 @@ import {
   LIMITED_TICKET_LOGIN_TOTAL,
   canClaimLimitedLoginEvent,
   WORLD_BOSS_CONFIG,
+  COLLECTION_REWARD_GEMS,
+  getUnclaimedCollectionHeroIds,
   type GachaBannerType,
   type PlayerProfile,
   type GearSlotType,
@@ -180,6 +183,7 @@ export type GameTab =
   | 'Login7'
   | 'Leaderboard'
   | 'Events'
+  | 'Collection'
   | 'AFK';
 
 function formatGearStatSummary(gear: GearInstance): string {
@@ -332,6 +336,8 @@ interface GameModalsProps {
   onGoogleLogin: () => void;
   onClaimAfkRewards: () => AfkClaimSummaryResult | null;
   onQuickAfkFarm: () => AfkClaimSummaryResult | null;
+  onClaimCollectionHero: (heroId: string) => number;
+  onClaimAllCollection: () => { count: number; totalGems: number };
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
@@ -399,6 +405,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onGoogleLogin,
   onClaimAfkRewards,
   onQuickAfkFarm,
+  onClaimCollectionHero,
+  onClaimAllCollection,
 }) => {
   const [selectedTraitHeroId, setSelectedTraitHeroId] = useState<string>(
     () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'GoldenWarrior'
@@ -418,6 +426,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const [selectedBagGearUid, setSelectedBagGearUid] = useState<string | null>(null);
   const [equipPickerGearUid, setEquipPickerGearUid] = useState<string | null>(null);
   const [cutInRevealHeroId, setCutInRevealHeroId] = useState<string | null>(null);
+  const [collectionRarityFilter, setCollectionRarityFilter] = useState<'ALL' | RarityType>('ALL');
   const [summonBanner, setSummonBanner] = useState<GachaBannerType>(
     requestedSummonBanner ?? 'limited'
   );
@@ -608,27 +617,31 @@ export const GameModals: React.FC<GameModalsProps> = ({
             {/* Sleek Minimal Pixel Modal Header */}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/90 px-3 py-2 sm:px-4 sm:py-2.5">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <PixelUiIcon
-                  src={
-                    activeTab === 'Bag'
-                      ? UI_ICON_URLS.bag
-                      : activeTab === 'Summon'
-                        ? UI_ICON_URLS.summon
-                        : activeTab === 'Modes'
-                          ? UI_ICON_URLS.stage
-                          : activeTab === 'Quests'
-                            ? UI_ICON_URLS.quest
-                            : activeTab === 'Redeem'
-                              ? UI_ICON_URLS.redeem
-                              : activeTab === 'Login7'
-                                ? UI_ICON_URLS.login7
-                                : activeTab === 'Events'
-                                  ? UI_ICON_URLS.event
-                                  : UI_ICON_URLS.rank
-                  }
-                  alt={activeTab}
-                  size={24}
-                />
+                {activeTab === 'Collection' ? (
+                  <BookOpen className="h-5 w-5 text-amber-300" />
+                ) : (
+                  <PixelUiIcon
+                    src={
+                      activeTab === 'Bag'
+                        ? UI_ICON_URLS.bag
+                        : activeTab === 'Summon'
+                          ? UI_ICON_URLS.summon
+                          : activeTab === 'Modes'
+                            ? UI_ICON_URLS.stage
+                            : activeTab === 'Quests'
+                              ? UI_ICON_URLS.quest
+                              : activeTab === 'Redeem'
+                                ? UI_ICON_URLS.redeem
+                                : activeTab === 'Login7'
+                                  ? UI_ICON_URLS.login7
+                                  : activeTab === 'Events'
+                                    ? UI_ICON_URLS.event
+                                    : UI_ICON_URLS.rank
+                    }
+                    alt={activeTab}
+                    size={24}
+                  />
+                )}
                 <h2 className="gui-float-text font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
                   {activeTab === 'Bag' && 'กระเป๋าอุปกรณ์ & ไอเทม'}
                   {activeTab === 'Summon' && 'แท่นอัญเชิญจันทราทมิฬ'}
@@ -638,6 +651,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
                   {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
                   {activeTab === 'Events' && 'อีเวนท์พิเศษ (EVENTS)'}
+                  {activeTab === 'Collection' && 'คอลเล็กชันฮีโร่ (HERO COLLECTION)'}
                 </h2>
                 {activeTab === 'Bag' && (
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 tabular-nums">
@@ -727,6 +741,21 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     </span>
                   </span>
                 )}
+                {activeTab === 'Collection' && (() => {
+                  const ownedCount = HERO_LIST.filter((h) => Boolean(profile.ownedHeroes[h.id])).length;
+                  return (
+                    <span className="inline-flex items-center gap-2 font-mono text-[11px] font-bold text-amber-200 tabular-nums">
+                      <span>
+                        สะสมแล้ว {ownedCount} / {HERO_LIST.length} ตัว
+                      </span>
+                      <span className="text-[#E6C786]/40">·</span>
+                      <span className="inline-flex items-center gap-1 text-sky-200">
+                        <CurrencyKitIcon kind="gem" size={14} />
+                        {profile.gems.toLocaleString()}
+                      </span>
+                    </span>
+                  );
+                })()}
               </div>
               <button
                 type="button"
@@ -4476,6 +4505,247 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         </div>
                       )}
                     </section>
+                  </div>
+                );
+              })()}
+
+              {/* ================= HERO COLLECTION ALBUM TAB ================= */}
+              {activeTab === 'Collection' && (() => {
+                const rarityTiers: RarityType[] = ['SECRET', 'UR', 'SSR', 'SR', 'R'];
+                const claimedSet = new Set(profile.claimedCollectionIds ?? []);
+                const unclaimedIds = getUnclaimedCollectionHeroIds(profile);
+                const totalUnclaimedGems = unclaimedIds.reduce((sum, id) => {
+                  const h = HEROES[id];
+                  return sum + (h ? COLLECTION_REWARD_GEMS[h.rarity] : 0);
+                }, 0);
+                const totalOwnedCount = HERO_LIST.filter((h) =>
+                  Boolean(profile.ownedHeroes[h.id])
+                ).length;
+                const completionPct =
+                  HERO_LIST.length > 0 ? Math.round((totalOwnedCount / HERO_LIST.length) * 100) : 0;
+
+                const visibleTiers =
+                  collectionRarityFilter === 'ALL' ? rarityTiers : [collectionRarityFilter];
+
+                return (
+                  <div className="space-y-3 pb-4">
+                    {/* Top Summary & Claim-All Bar */}
+                    <div className="flex flex-col gap-2.5 rounded-xl border border-[#E6C786]/35 bg-gradient-to-r from-[#171E38] via-[#12172C] to-[#1A1330] p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-display text-sm font-black text-[#FFF2CC]">
+                            สมุดภาพฮีโร่ทั้งหมดในเกม
+                          </span>
+                          <span className="rounded border border-amber-400/45 bg-amber-950/60 px-2 py-0.5 font-mono text-[11px] font-extrabold text-amber-200 tabular-nums">
+                            สะสมแล้ว {totalOwnedCount} / {HERO_LIST.length} ตัว ({completionPct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 w-full max-w-md overflow-hidden rounded bg-slate-950/90 ring-1 ring-white/10">
+                          <div
+                            className="h-full bg-gradient-to-r from-amber-500 via-yellow-300 to-emerald-400 transition-all duration-300"
+                            style={{ width: `${completionPct}%` }}
+                          />
+                        </div>
+                        <p className="text-[11px] text-slate-300">
+                          ปลดล็อกฮีโร่ใหม่เพื่อรับเพชรฟรีรายตัว (R +50 · SR +100 · SSR +200 · UR +500 · SECRET +800)
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={unclaimedIds.length === 0}
+                          onClick={() => {
+                            if (unclaimedIds.length === 0) return;
+                            onClaimAllCollection();
+                          }}
+                          className={`ui-spring-btn relative flex items-center gap-1.5 rounded-xl border px-3.5 py-2 font-display text-xs font-black transition ${
+                            unclaimedIds.length > 0
+                              ? 'border-amber-200 bg-gradient-to-r from-amber-500 via-yellow-400 to-emerald-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.45)] hover:brightness-110'
+                              : 'cursor-not-allowed border-white/15 bg-slate-900/80 text-slate-500'
+                          }`}
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {unclaimedIds.length > 0
+                              ? `รับเพชรทั้งหมด (+${totalUnclaimedGems.toLocaleString()})`
+                              : 'รับรางวัลครบแล้ว ✓'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Rarity Filter Bar */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(['ALL', ...rarityTiers] as const).map((tier) => {
+                        const isActive = collectionRarityFilter === tier;
+                        const tierHeroes =
+                          tier === 'ALL'
+                            ? HERO_LIST
+                            : HERO_LIST.filter((h) => h.rarity === tier);
+                        const tierUnclaimed = tierHeroes.filter(
+                          (h) => Boolean(profile.ownedHeroes[h.id]) && !claimedSet.has(h.id)
+                        ).length;
+                        return (
+                          <button
+                            key={tier}
+                            type="button"
+                            onClick={() => {
+                              soundFX.playUiClick();
+                              setCollectionRarityFilter(tier);
+                            }}
+                            className={`relative flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold transition ${
+                              isActive
+                                ? 'border-amber-300 bg-amber-500/20 text-[#FFF2CC] shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                                : 'border-white/15 bg-slate-950/75 text-slate-300 hover:border-amber-300/50 hover:text-white'
+                            }`}
+                          >
+                            <span>{tier === 'ALL' ? 'ทั้งหมด' : tier}</span>
+                            <span className="text-[10px] text-slate-400 tabular-nums">
+                              ({tierHeroes.length})
+                            </span>
+                            {tierUnclaimed > 0 && (
+                              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-black text-white">
+                                {tierUnclaimed}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Grouped Rarity Sections */}
+                    <div className="space-y-4">
+                      {visibleTiers.map((rarity) => {
+                        const tierHeroes = HERO_LIST.filter((h) => h.rarity === rarity);
+                        if (tierHeroes.length === 0) return null;
+                        const tierOwned = tierHeroes.filter((h) =>
+                          Boolean(profile.ownedHeroes[h.id])
+                        ).length;
+                        const gemReward = COLLECTION_REWARD_GEMS[rarity];
+                        const rInfo = RARITY_INFO[rarity];
+
+                        return (
+                          <section
+                            key={rarity}
+                            className="rounded-xl border border-white/10 bg-slate-950/55 p-2.5 sm:p-3"
+                          >
+                            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                              <div className="flex items-center gap-2">
+                                <RarityBadge rarity={rarity} />
+                                <span className={`font-display text-xs font-extrabold ${rInfo.textClass}`}>
+                                  ระดับ {rarity}
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                  ({tierOwned} / {tierHeroes.length})
+                                </span>
+                              </div>
+                              <span className="inline-flex items-center gap-1 rounded border border-sky-400/35 bg-sky-950/45 px-2 py-0.5 font-mono text-[11px] font-bold text-sky-200 tabular-nums">
+                                <CurrencyKitIcon kind="gem" size={13} />
+                                +{gemReward.toLocaleString()} เพชร / ตัว
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                              {tierHeroes.map((hero) => {
+                                const ownedData = profile.ownedHeroes[hero.id];
+                                const isUnlocked = Boolean(ownedData);
+                                const isClaimed = claimedSet.has(hero.id);
+                                const isClaimable = isUnlocked && !isClaimed;
+                                const elemInfo = ELEMENT_INFO[hero.element];
+
+                                return (
+                                  <div
+                                    key={hero.id}
+                                    className={`relative flex flex-col justify-between rounded-xl border p-2 transition ${
+                                      isClaimable
+                                        ? 'border-amber-300/85 bg-gradient-to-b from-[#292014] via-[#191628] to-[#0E1120] shadow-[0_0_16px_rgba(251,191,36,0.28)]'
+                                        : isUnlocked
+                                          ? 'border-white/15 bg-gradient-to-b from-[#161D35] to-[#0D1120]'
+                                          : 'border-white/8 bg-[#090C16]/85 opacity-80'
+                                    }`}
+                                  >
+                                    {isClaimable && (
+                                      <span className="pointer-events-none absolute -top-1 -right-1 h-3 w-3 animate-pulse rounded-full bg-rose-500 ring-2 ring-slate-950" />
+                                    )}
+
+                                    {/* Portrait + Rarity/Element row */}
+                                    <div className="flex flex-col items-center text-center">
+                                      <div className="flex w-full items-center justify-between gap-1 text-[9.5px]">
+                                        <span
+                                          className={`font-mono font-bold ${
+                                            isUnlocked ? 'text-slate-300' : 'text-slate-500'
+                                          }`}
+                                        >
+                                          {elemInfo.nameThai}
+                                        </span>
+                                        {isUnlocked && ownedData ? (
+                                          <span className="font-mono font-bold text-amber-300 tabular-nums">
+                                            Lv.{ownedData.level}
+                                          </span>
+                                        ) : (
+                                          <Lock className="h-3 w-3 text-slate-500" />
+                                        )}
+                                      </div>
+
+                                      <div className="relative my-1.5 flex h-[72px] w-[72px] items-center justify-center">
+                                        <div
+                                          className={
+                                            isUnlocked
+                                              ? ''
+                                              : 'brightness-0 contrast-200 opacity-45 grayscale select-none'
+                                          }
+                                        >
+                                          <HeroPortraitFrame heroId={hero.id} size={66} />
+                                        </div>
+                                      </div>
+
+                                      <div
+                                        className={`line-clamp-1 w-full font-display text-[11.5px] font-bold ${
+                                          isUnlocked ? 'text-[#FFF2CC]' : 'text-slate-500'
+                                        }`}
+                                        title={hero.nameThai}
+                                      >
+                                        {hero.nameThai}
+                                      </div>
+                                      <div className="line-clamp-1 w-full text-[9.5px] text-slate-400">
+                                        {hero.titleThai}
+                                      </div>
+                                    </div>
+
+                                    {/* Claim / Status Footer */}
+                                    <div className="mt-2">
+                                      {isClaimable ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            onClaimCollectionHero(hero.id);
+                                          }}
+                                          className="ui-spring-btn flex w-full items-center justify-center gap-1 rounded-lg border border-amber-200 bg-gradient-to-r from-amber-500 to-emerald-400 px-2 py-1 font-mono text-[10.5px] font-black text-slate-950 shadow hover:brightness-110"
+                                        >
+                                          <CurrencyKitIcon kind="gem" size={12} />
+                                          <span>รับ +{gemReward} เพชร</span>
+                                        </button>
+                                      ) : isUnlocked ? (
+                                        <div className="flex w-full items-center justify-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-950/35 px-2 py-1 font-mono text-[10px] font-bold text-emerald-300">
+                                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                                          <span>รับรางวัลแล้ว</span>
+                                        </div>
+                                      ) : (
+                                        <div className="flex w-full items-center justify-center gap-1 rounded-lg border border-white/10 bg-slate-900/75 px-2 py-1 font-mono text-[10px] font-bold text-slate-500">
+                                          <Lock className="h-3 w-3 shrink-0" />
+                                          <span>ยังไม่ครอบครอง</span>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </section>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })()}
