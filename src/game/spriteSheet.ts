@@ -19,14 +19,15 @@ export const ROBLOX_MASTER_SHEET_ASSET_ID = 'rbxassetid://76534252804516';
 export const REF_SHEET_WIDTH = 768;
 export const REF_SHEET_HEIGHT = 1024;
 export const MASTER_HERO_ROWS = 15;
-export const TOTAL_HERO_ROWS = 54;
+export const TOTAL_HERO_ROWS = 55;
 
-// Per-row visual render scale overrides so Goku (SSR row 10), Goku (God row 33), and GOKU (UI row 53)
-// match the exact proportional body height of standard heroes like Lelouch & Lin Yuexin across all views.
+// Per-row visual render scale overrides so Goku (SSR row 10), Goku (God row 33), GOKU (UI row 53),
+// and Fenghuang (row 54) match the exact proportional body height of standard heroes across all views.
 export const HERO_ROW_RENDER_SCALE: Record<number, number> = {
   10: 1.24, // GoldenWarrior (โกคู SSR on 15x5 master sheet)
   33: 1.05, // GokuGod (โกคู God UR)
   53: 1.03, // GokuUI (GOKU UI SECRET)
+  54: 1.08, // Fenghuang (Limited UR Fire Swordswoman — 4x4 16-frame sheet)
 };
 
 export type StandaloneAnimState = 'idle' | 'run' | 'attack' | 'skill' | 'hit';
@@ -125,6 +126,23 @@ export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> =
   52: makeStandaloneHeroSheet(52, 'AstraeaGoddess', '/assets/heroes/astraea.png'),
   // 2nd-Stage Evolution Exclusive SECRET-Rarity Hero: GOKU (UI) (Row 53)
   53: makeStandaloneHeroSheet(53, 'GokuUI', '/assets/heroes/goku_ui.png'),
+  // Brand-New Limited UR Fire Swordswoman: Fenghuang - Phoenix Empress (Row 54, 4x4 16-frame sheet, 20-24 FPS)
+  54: {
+    heroId: 'Fenghuang',
+    spriteRow: 54,
+    imageUrl: '/assets/sprites/fenghuang_sheet.png',
+    frameWidth: 192,
+    frameHeight: 192,
+    cols: 4,
+    rows: 4,
+    animations: {
+      idle: { row: 0, frames: 4, fps: 8, bodyAnchor: 0.48 },
+      run: { row: 1, frames: 4, fps: 20, bodyAnchor: 0.52 },
+      attack: { row: 2, frames: 4, fps: 22, bodyAnchor: 0.36 },
+      skill: { row: 3, frames: 4, fps: 24, bodyAnchor: 0.46 },
+      hit: { row: 0, frames: 2, fps: 10, bodyAnchor: 0.48 },
+    },
+  },
 };
 
 export interface SpriteGridConfig {
@@ -589,3 +607,170 @@ export function useSpriteSheetStore(): SpriteSheetSnapshot {
 
   return snap;
 }
+
+// ==================== ALPHA-KEYED VFX SPRITE SHEET MANAGER ====================
+// Pre-processes every VFX sprite sheet (/assets/vfx/*) once on load into an offscreen
+// <canvas> with true transparent alpha (black background keyed out cleanly with smooth
+// anti-aliased luminance ramp) so additive rendering never produces a dark rectangular box.
+
+export const VFX_SHEET_URLS = {
+  fenghuang: '/assets/vfx/vfx_fenghuang_20f.png',
+  geass: '/assets/vfx/vfx_geass_20f.png',
+  kamehameha: '/assets/vfx/vfx_kamehameha_20f.png',
+  worldBoss: '/assets/vfx/vfx_world_boss_20f.png',
+} as const;
+
+interface CachedVfxSheetEntry {
+  canvas: HTMLCanvasElement | null;
+  loading: boolean;
+  failed: boolean;
+}
+
+class VfxSpriteSheetManager {
+  private cache = new Map<string, CachedVfxSheetEntry>();
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      Object.values(VFX_SHEET_URLS).forEach((url) => {
+        this.preload(url);
+      });
+    }
+  }
+
+  /** Convert dark/black pixels to true transparent alpha once on an offscreen canvas */
+  private processImageToAlphaCanvas(img: HTMLImageElement): HTMLCanvasElement | null {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (w <= 0 || h <= 0) return null;
+
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const offCtx = off.getContext('2d', { willReadFrequently: true });
+    if (!offCtx) return null;
+
+    offCtx.clearRect(0, 0, w, h);
+    offCtx.drawImage(img, 0, 0, w, h);
+
+    try {
+      const imgData = offCtx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        const origA = data[i + 3];
+        if (origA === 0) continue;
+
+        const maxChannel = Math.max(r, g, b);
+        if (maxChannel < 28) {
+          data[i] = 0;
+          data[i + 1] = 0;
+          data[i + 2] = 0;
+          data[i + 3] = 0;
+        } else if (maxChannel < 85) {
+          const keyedAlpha = Math.round(((maxChannel - 28) / 57) * 255);
+          data[i + 3] = Math.round((keyedAlpha * origA) / 255);
+        }
+      }
+      offCtx.putImageData(imgData, 0, 0);
+      return off;
+    } catch {
+      // If cross-origin canvas read is blocked, return the drawn offscreen canvas as-is
+      return off;
+    }
+  }
+
+  preload(url: string) {
+    if (typeof window === 'undefined' || !url) return;
+    const existing = this.cache.get(url);
+    if (existing && (existing.canvas || existing.loading)) return;
+
+    const entry: CachedVfxSheetEntry = { canvas: null, loading: true, failed: false };
+    this.cache.set(url, entry);
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      entry.canvas = this.processImageToAlphaCanvas(img);
+      entry.loading = false;
+      entry.failed = !entry.canvas;
+    };
+    img.onerror = () => {
+      entry.loading = false;
+      entry.failed = true;
+    };
+    img.src = url;
+  }
+
+  getProcessedCanvas(url: string): HTMLCanvasElement | null {
+    const entry = this.cache.get(url);
+    if (!entry) {
+      this.preload(url);
+      return null;
+    }
+    return entry.canvas;
+  }
+
+  /**
+   * Draw a single grid frame from a pre-processed transparent VFX sprite sheet.
+   * Strictly wraps drawImage inside ctx.save() -> globalCompositeOperation = 'lighter' -> ctx.restore().
+   */
+  drawFrame(
+    ctx: CanvasRenderingContext2D,
+    url: string,
+    frameIndex: number,
+    cols: number,
+    rows: number,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+    options?: {
+      alpha?: number;
+      flipX?: boolean;
+      smoothing?: boolean;
+    }
+  ): boolean {
+    const sheetCanvas = this.getProcessedCanvas(url);
+    if (!sheetCanvas || sheetCanvas.width <= 0 || sheetCanvas.height <= 0) return false;
+
+    const totalFrames = Math.max(1, cols * rows);
+    const clampedFrame = Math.max(0, Math.min(totalFrames - 1, Math.floor(frameIndex)));
+    const col = clampedFrame % cols;
+    const row = Math.floor(clampedFrame / cols);
+    const cellW = sheetCanvas.width / cols;
+    const cellH = sheetCanvas.height / rows;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (options?.alpha !== undefined) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, options.alpha));
+    }
+    ctx.imageSmoothingEnabled = options?.smoothing ?? true;
+
+    if (options?.flipX) {
+      ctx.translate(dx + dw * 0.5, dy + dh * 0.5);
+      ctx.scale(-1, 1);
+      ctx.drawImage(
+        sheetCanvas,
+        col * cellW,
+        row * cellH,
+        cellW,
+        cellH,
+        -dw * 0.5,
+        -dh * 0.5,
+        dw,
+        dh
+      );
+    } else {
+      ctx.drawImage(sheetCanvas, col * cellW, row * cellH, cellW, cellH, dx, dy, dw, dh);
+    }
+
+    ctx.restore();
+    return true;
+  }
+}
+
+export const vfxSpriteSheetManager = new VfxSpriteSheetManager();
+

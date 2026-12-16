@@ -28,7 +28,8 @@ export type UltimateVfxType =
   | 'GodKamehamehaUltimate'
   | 'SolarEclipseCataclysm'
   | 'CelestialScalesOfJudgment'
-  | 'AutonomousKamehameha';
+  | 'AutonomousKamehameha'
+  | 'PhoenixAscension20F';
 
 import type { ItemSheetSliceKey } from './itemSheetTexture';
 
@@ -50,7 +51,8 @@ export type GameMode =
   | 'Dungeon'
   | 'ElementalRaid'
   | 'LightEvoDungeon'
-  | 'GearDungeon';
+  | 'GearDungeon'
+  | 'WorldBoss';
 export type RaidDifficulty = 'Normal' | 'Hard' | 'Hell';
 export type TraitRarity = 'Rare' | 'Epic' | 'Legendary' | 'Mythic';
 export type HeroRole = 'tank' | 'fighter' | 'caster' | 'support' | 'marksman' | 'assassin';
@@ -180,6 +182,8 @@ export interface HeroDefinition {
   accentHex: string;
   secondaryHex: string;
   gachaExcluded?: boolean;
+  /** True for Time-Limited UR heroes obtainable exclusively from their active Limited Banner */
+  limitedExclusive?: boolean;
 }
 
 export interface OwnedHeroData {
@@ -244,6 +248,7 @@ export const ITEM_ICON_URLS = {
   gokuEvoStone: '/assets/ui/icon_evo_stone_goku.png',
   awakeStone: '/assets/ui/icon_awake_stone.png',
   evoKey: '/assets/ui/icon_evo_key.png',
+  limitedTicket: '/assets/items/item_limited_ticket.png',
   Fire: '/assets/items/stone_fire.png',
   Water: '/assets/items/stone_water.png',
   Wind: '/assets/items/stone_wind.png',
@@ -562,6 +567,11 @@ export function resolveStageBackground(params: {
     return { url: STAGE_BACKGROUNDS.infiniteTower, isBrightBackdrop: false };
   }
 
+  // 2.7 Synchronized Global World Boss uses the Apocalyptic Dark-Cosmic Obsidian Citadel backdrop
+  if (mode === 'WorldBoss') {
+    return { url: WORLD_BOSS_CONFIG.bannerUrl, isBrightBackdrop: false };
+  }
+
   // 3. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
   if ((mode === 'ElementalRaid' || isBossWave) && bossElement) {
     const url = STAGE_BACKGROUNDS.bossByElement[bossElement] ?? STAGE_BACKGROUNDS.defaultFallback;
@@ -692,7 +702,10 @@ export interface PlayerProfile {
   level: number;
   exp: number;
   pityCount: number; // 50-pull SSR pity
-  urPityCount: number; // 150-pull hard UR pity
+  urPityCount: number; // 80-pull shared UR pity across all banners
+  limitedBannerEndTimestamp: number; // Persistent 7-day Limited Banner end timestamp (ms)
+  limitedGuaranteeNextUr: boolean; // True after losing 50/50 on Limited Banner -> next UR guarantees Fenghuang
+  rateUpGuaranteeNextUr: boolean; // True after losing 50/50 on Hourly Rate-Up Banner -> next UR guarantees featured hourly UR
   totalPulls: number;
   highestWave: number;
   currentInfiniteWave: number; // Active Endless/Infinite Mode wave persisted across mode switches & reloads
@@ -723,19 +736,239 @@ export interface PlayerProfile {
   equippedSquad: string[];
   quests: QuestProgressState;
   redeemedCodes: string[];
-  loginDayCount: number; // 0..7 claimed days
-  lastLoginClaimDate: string | null; // Local YYYY-MM-DD
+  loginDayCount: number; // 0..7 claimed days (classic 7-day Gem/SSR login)
+  lastLoginClaimDate: string | null; // Local YYYY-MM-DD (classic login)
+  limitedTickets: number; // ตั๋วอัญเชิญลิมิเต็ด (ใช้สุ่มตู้ Fenghuang ก่อนใช้เพชร)
+  loginEventDay: number; // 0..7 cumulative days claimed in 7-Day Limited Ticket Login Event
+  lastLoginEventClaimDate: string | null; // Local YYYY-MM-DD for 7-Day Limited Ticket Login Event
+  worldBossClaimedCycleId: string | null; // Last World Boss defeat cycle (respawn_at) claimed locally
+  worldBossLocalDamage: number; // Player total damage in active World Boss cycle (instant UI & offline sync)
+  worldBossLocalCycleId: string | null; // Cycle key matching worldBossLocalDamage
   eventLelouchClaimed: boolean; // Free Special Event SECRET hero claim flag
   eventGokuAwakeClaimed: boolean; // Event GOKU (Own Goku God -> Claim Awake Stone x1) flag
+  lastAfkClaimTimestamp: number; // Timestamp (ms) of last passive AFK Chest claim (or initial creation)
+  lastSavedTimestamp: number; // Timestamp (ms) of last local/cloud save (for offline Welcome Back check)
+  quickAfkCountToday: number; // 0..3 daily Quick-Farm 2h uses
+  quickAfkDateKey: string; // Local YYYY-MM-DD for Quick-Farm daily reset
   settings: {
     speed: 1 | 2 | 3;
     autoBattle: boolean;
     autoSalvageRSR: boolean; // ย่อยตัวซ้ำ R/SR อัตโนมัติ
+    autoNextStage: boolean; // ด่านถัดไปอัตโนมัติ (สลับตรงข้ามกับเล่นซ้ำอัตโนมัติ)
+    autoRepeatStage: boolean; // เล่นซ้ำด่านนี้อัตโนมัติ (หยุดเมื่อกุญแจหมดหรือพ่ายแพ้)
+    ultimateCutIn: boolean; // คัตอินท่าไม้ตายแบบ Anime Diagonal Split-Screen (เปิด/ปิด)
   };
 }
 
-export const UR_PITY_THRESHOLD = 150;
+export interface HeroCutInAssetSpec {
+  /** True ONLY for original AI-created characters that have dedicated Anime Splash Art. Anime-inspired heroes MUST be false (pixel-art only). */
+  useSplashArt: boolean;
+  splashUrl?: string;
+  displayNameEn?: string;
+  primaryHex: string;
+  secondaryHex: string;
+  glowHex: string;
+  taglineThai: string;
+  splashObjectPosition?: string;
+  splashFilter?: string;
+}
+
+export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
+  // ===== ORIGINAL AI-CREATED HEROES (Use Dedicated Anime Splash Art) =====
+  Fenghuang: {
+    useSplashArt: true,
+    splashUrl: '/assets/banners/fenghuang_banner.png',
+    displayNameEn: 'Fenghuang',
+    primaryHex: '#E11D48',
+    secondaryHex: '#F97316',
+    glowHex: '#FDE047',
+    taglineThai: 'จักรพรรดินีฟีนิกซ์ · PHOENIX EMPRESS (LIMITED)',
+    splashObjectPosition: '66% 24%',
+    splashFilter: 'contrast(1.06) saturate(1.1)',
+  },
+  LinYuexin: {
+    useSplashArt: true,
+    splashUrl: '/assets/cutins/cutin_lin_yuexin_splash.jpg',
+    displayNameEn: 'Lin Yuexin',
+    primaryHex: '#0D9488',
+    secondaryHex: '#2DD4BF',
+    glowHex: '#A7F3D0',
+    taglineThai: 'จอมยุทธ์กระบี่บุปผาจันทรา · CRESCENT LOTUS',
+    splashObjectPosition: '50% 18%',
+    splashFilter: 'contrast(1.04) saturate(1.08)',
+  },
+  AureliaEmpress: {
+    useSplashArt: true,
+    splashUrl: '/assets/cutins/cutin_aurelia_splash.jpg',
+    displayNameEn: 'Aurelia',
+    primaryHex: '#EA580C',
+    secondaryHex: '#F59E0B',
+    glowHex: '#FEF08A',
+    taglineThai: 'จักรพรรดินีสุริยคราส · SOLAR ECLIPSE',
+    splashObjectPosition: '50% 18%',
+  },
+
+  // ===== ANIME-INSPIRED HEROES (Strictly Pixel-Art Sprite Only — NO Splash Illustrations) =====
+  LelouchViBritannia: {
+    useSplashArt: false,
+    displayNameEn: 'Lelouch vi Britannia',
+    primaryHex: '#7E22CE',
+    secondaryHex: '#E11D48',
+    glowHex: '#F59E0B',
+    taglineThai: 'บัญชาเด็ดขาดแห่งกีอัส · OBEY MY COMMAND!',
+  },
+  GokuGod: {
+    useSplashArt: false,
+    displayNameEn: 'Goku (God)',
+    primaryHex: '#E11D48',
+    secondaryHex: '#F59E0B',
+    glowHex: '#FDE047',
+    taglineThai: 'เปลวเพลิงเทพเจ้าซูเปอร์ไซย่า · SUPER SAIYAN GOD',
+  },
+  GokuUI: {
+    useSplashArt: false,
+    displayNameEn: 'GOKU (UI)',
+    primaryHex: '#38BDF8',
+    secondaryHex: '#818CF8',
+    glowHex: '#F8FAFC',
+    taglineThai: 'อัตนิยมสมบูรณ์แบบ · MASTERED ULTRA INSTINCT',
+  },
+  AstraeaGoddess: {
+    useSplashArt: false,
+    displayNameEn: 'Astraea',
+    primaryHex: '#F59E0B',
+    secondaryHex: '#FEF08A',
+    glowHex: '#FFFBEB',
+    taglineThai: 'คำพิพากษาแห่งเทพธิดาแสง · CELESTIAL JUDGMENT',
+  },
+};
+
+export const UR_PITY_THRESHOLD = 80;
 export const SSR_PITY_THRESHOLD = 50;
+export const SUMMON_COST_SINGLE = 150;
+export const SUMMON_COST_TEN = 1500;
+export const LIMITED_BANNER_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const LIMITED_BANNER_HERO_ID = 'Fenghuang';
+export const LIMITED_BANNER_ART_URL = '/assets/banners/fenghuang_banner.png';
+export type GachaBannerType = 'limited' | 'standard' | 'rateup';
+
+export function formatBannerCountdownThai(endTimestampMs: number, nowMs: number = Date.now()): {
+  isActive: boolean;
+  days: number;
+  hours: number;
+  minutes: number;
+  badgeText: string;
+  shortDaysText: string;
+} {
+  const diff = Math.max(0, endTimestampMs - nowMs);
+  if (diff <= 0) {
+    return {
+      isActive: false,
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      badgeText: 'สิ้นสุดตู้ลิมิเต็ดแล้ว',
+      shortDaysText: 'หมดเวลา',
+    };
+  }
+  const totalMinutes = Math.floor(diff / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  const hh = String(hours).padStart(2, '0');
+  const displayDays = Math.max(1, Math.ceil(diff / (24 * 60 * 60 * 1000)));
+  return {
+    isActive: true,
+    days,
+    hours,
+    minutes,
+    badgeText: `เหลือเวลาอีก ${displayDays} วัน (${days}d ${hh}h)`,
+    shortDaysText: `สิ้นสุดในอีก ${displayDays} วัน!`,
+  };
+}
+
+// ==================== 7-DAY LIMITED SUMMON TICKET LOGIN EVENT (10 TICKETS TOTAL) ====================
+export interface LimitedTicketLoginDayDef {
+  day: number; // 1..7
+  tickets: number;
+  labelThai: string;
+  highlight?: boolean;
+}
+
+export const LIMITED_TICKET_LOGIN_REWARDS: LimitedTicketLoginDayDef[] = [
+  { day: 1, tickets: 1, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×1' },
+  { day: 2, tickets: 1, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×1' },
+  { day: 3, tickets: 1, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×1' },
+  { day: 4, tickets: 1, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×1' },
+  { day: 5, tickets: 1, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×1' },
+  { day: 6, tickets: 1, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×1' },
+  { day: 7, tickets: 4, labelThai: 'ตั๋วอัญเชิญลิมิเต็ด ×4', highlight: true },
+];
+
+export const LIMITED_TICKET_LOGIN_TOTAL = 10;
+
+// ==================== SYNCHRONIZED GLOBAL WORLD BOSS CONFIG ====================
+export const WORLD_BOSS_CONFIG = {
+  id: '1',
+  nameThai: 'มังกรอเวจีกลืนดารา (Abyssal Star-Devourer)',
+  subtitleThai: 'จักรพรรดิมังกรอเวจีทมิฬ — ตีร่วมกันทั้งเซิร์ฟเวอร์',
+  element: 'Dark' as ElementType,
+  spriteUrl: '/assets/sprites/world_boss_sheet.png',
+  vfxSheetUrl: '/assets/vfx/vfx_world_boss_20f.png',
+  bannerUrl: '/assets/bg/world_boss_banner.png',
+  spriteScale: 2.5,
+  defaultMaxHp: 250_000_000,
+  raidDurationSec: 60,
+  respawnDurationMs: 12 * 60 * 60 * 1000, // 12 hours
+  participationGemsMin: 100,
+  participationGemsMax: 300,
+  killChestGemsMin: 500,
+  killChestGemsMax: 1500,
+} as const;
+
+export function calculateWorldBossParticipationGems(damageDealt: number): number {
+  const safeDmg = Math.max(0, Math.floor(damageDealt));
+  const scaled =
+    WORLD_BOSS_CONFIG.participationGemsMin +
+    Math.floor(Math.sqrt(safeDmg / 3500) * 16);
+  return Math.max(
+    WORLD_BOSS_CONFIG.participationGemsMin,
+    Math.min(WORLD_BOSS_CONFIG.participationGemsMax, scaled)
+  );
+}
+
+export function calculateWorldBossKillChestGems(totalDamageDealt: number): number {
+  const safeDmg = Math.max(0, Math.floor(totalDamageDealt));
+  const bonus = Math.floor(Math.sqrt(safeDmg / 5000) * 55);
+  const randVariance = Math.floor(Math.random() * 220);
+  return Math.max(
+    WORLD_BOSS_CONFIG.killChestGemsMin,
+    Math.min(
+      WORLD_BOSS_CONFIG.killChestGemsMax,
+      WORLD_BOSS_CONFIG.killChestGemsMin + bonus + randVariance
+    )
+  );
+}
+
+export function rollWorldBossKillChestHero(): HeroDefinition {
+  const r = Math.random();
+  // 10% Limited UR Fenghuang | 25% Standard UR | 65% SSR
+  if (r < 0.1 && HEROES[LIMITED_BANNER_HERO_ID]) {
+    return HEROES[LIMITED_BANNER_HERO_ID];
+  }
+  if (r < 0.35) {
+    const urPool = getGachaPoolByRarity('UR');
+    if (urPool.length > 0) {
+      return urPool[Math.floor(Math.random() * urPool.length)];
+    }
+  }
+  const ssrPool = getGachaPoolByRarity('SSR');
+  if (ssrPool.length > 0) {
+    return ssrPool[Math.floor(Math.random() * ssrPool.length)];
+  }
+  return HEROES.GoldenWarrior;
+}
+
 export const MAX_HERO_STARS = 6;
 export const HERO_DUPLICATE_SHARDS = 10;
 export const HERO_STAR_BOOST_PER_LEVEL = 0.15; // +15% HP, ATK, DEF & Ultimate multiplier per star
@@ -831,13 +1064,7 @@ export const RARITY_ORDER: Record<RarityType, number> = {
 };
 
 export const LIMITED_UR_HERO_IDS: string[] = [
-  'LinYuexin',
-  'CurseKingSukuna',
-  'ShadowMonarch',
-  'SlimeMonarch',
-  'BlindfoldedSorcerer',
-  'GodspeedAssassin',
-  'ShadowAvenger',
+  'Fenghuang',
 ];
 
 export const GACHA_BANNER_RATES = {
@@ -852,7 +1079,14 @@ export const GACHA_BANNER_RATES = {
     SR: 25,
     SSR: 10,
     UR: 1,
-    featuredUrShare: 0.75, // 75% chance for Featured Rate-Up UR when pulling UR
+    featuredUrShare: 0.5, // 50% Fenghuang on UR pull; guaranteed on next UR if missed
+  },
+  rateup: {
+    R: 64,
+    SR: 25,
+    SSR: 10,
+    UR: 1,
+    featuredUrShare: 0.5, // 50% featured hourly UR on UR pull; guaranteed on next UR if missed
   },
 } as const;
 
@@ -1943,8 +2177,8 @@ export const GEAR_SETS: Record<GearSetId, GearSetDefinition> = {
 export const GEAR_SET_LIST: GearSetDefinition[] = Object.values(GEAR_SETS);
 
 export const GAME_MODES: Record<
-  Exclude<GameMode, 'ElementalRaid'>,
-  { id: Exclude<GameMode, 'ElementalRaid'>; nameThai: string; subtitleThai: string; enemyScale: number; goldMult: number; gemBonus: number; dropRate: number }
+  Exclude<GameMode, 'ElementalRaid' | 'WorldBoss'>,
+  { id: Exclude<GameMode, 'ElementalRaid' | 'WorldBoss'>; nameThai: string; subtitleThai: string; enemyScale: number; goldMult: number; gemBonus: number; dropRate: number }
 > = {
   Endless: {
     id: 'Endless',
@@ -2999,7 +3233,7 @@ export const HEROES: Record<string, HeroDefinition> = {
   },
 
   // ==================== EVENT EXCLUSIVE SECRET-RARITY HERO (Row 31) ====================
-  // Row 31: LelouchViBritannia (SECRET | Dark | Ranged | Standalone 4x5 Sprite Sheet | Absolute Geass 6.5x AoE + Stun + Team Buff)
+  // Row 31: LelouchViBritannia (SECRET | Dark | Ranged | Support/CC Caster | Absolute Geass 4.2x AoE + Stun + Team Buff)
   LelouchViBritannia: {
     id: 'LelouchViBritannia',
     spriteRow: 31,
@@ -3010,19 +3244,19 @@ export const HEROES: Record<string, HeroDefinition> = {
     role: 'caster',
     attackType: 'Ranged',
     projectileStyle: 'EnergyOrb',
-    roleThai: 'แคสเตอร์ · บัฟทีม & สตั๊น 6.5x',
+    roleThai: 'ซัพพอร์ตแคสเตอร์ · สตั๊น & บัฟทีม 4.2x',
     passiveNameThai: 'จอมวางแผนภาคีอัศวินดำ',
     passiveDescThai: 'บัญชาการจากแนวหลังด้วยกีอัส สตั๊นศัตรูทั้งสนาม 2.2 วิ และบัฟ ATK +35% / CRIT DMG +45% ให้ทั้งทีม',
     baseHP: 3820,
-    baseATK: 435,
+    baseATK: 305,
     baseDEF: 152,
     baseSPD: 150,
-    critRate: 0.36,
-    critDamage: 2.25,
-    ultimateNameThai: 'บัญชาแห่งกีอัส - Absolute Geass',
+    critRate: 0.32,
+    critDamage: 2.1,
+    ultimateNameThai: 'คำสั่งกีอัส - Absolute Geass',
     ultimateDescThai:
-      'ปลดปล่อยสัญลักษณ์นกกีอัสสีแดงฉานครอบคลุมทั้งสมรภูมิ สร้างดาเมจธาตุมืด 650% ATK (เจาะเกราะ 35%) ทำให้ศัตรูทั้งหมดมึนงง/สตั๊น 2.2 วิ และเพิ่ม ATK +35% กับ Crit DMG +45% ให้ทั้งทีม 6 วิ',
-    ultimateMultiplier: 6.5,
+      'ปลดปล่อยสัญลักษณ์นกกีอัสสีแดงฉานครอบคลุมทั้งสมรภูมิ สร้างดาเมจธาตุมืด 420% ATK (เจาะเกราะ 35%) ทำให้ศัตรูทั้งหมดมึนงง/สตั๊น 2.2 วิ และเพิ่ม ATK +35% กับ Crit DMG +45% ให้ทั้งทีม 6 วิ',
+    ultimateMultiplier: 4.2,
     ultimateTargetType: 'AllEnemies',
     ultimateVfx: 'AbsoluteGeassSigil',
     accentHex: '#F43F5E',
@@ -3647,30 +3881,83 @@ export const HEROES: Record<string, HeroDefinition> = {
     secondaryHex: '#38BDF8',
     gachaExcluded: true,
   },
+
+  // ==================== LIMITED UR FIRE SWORDSWOMAN (Row 54) ====================
+  // Row 54: Fenghuang (Limited UR Pure DPS | Fire | Melee Swordswoman | Phoenix Empress | 9.0x Multi-Hit + Heavy Burn DoT)
+  Fenghuang: {
+    id: 'Fenghuang',
+    spriteRow: 54,
+    nameThai: 'เฟิ่งหวง (Fenghuang)',
+    titleThai: 'จักรพรรดินีฟีนิกซ์ · Phoenix Empress (LIMITED)',
+    rarity: 'UR',
+    element: 'Fire',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'Fireball',
+    roleThai: 'ดาเมจหลักลิมิเต็ด · ทะยานฟ้า 9.0x + เผาไหม้รุนแรง',
+    passiveNameThai: 'ปีกฟีนิกซ์จุติใหม่ (Ashes to Dawn)',
+    passiveDescThai:
+      'เพลงดาบอัคคีฟีนิกซ์ระดับสุดยอด เติบโต ATK และคริติคอลเทียบเท่าสาย SECRET ตีเร็วจัด พร้อมเปลวเพลิงจักรพรรดินีเจาะเกราะ 35% และเผาไหม้ DoT รุนแรงต่อเนื่อง',
+    baseHP: 4250,
+    baseATK: 530,
+    baseDEF: 168,
+    baseSPD: 176,
+    critRate: 0.46,
+    critDamage: 2.65,
+    ultimateNameThai: 'ทะยานฟ้า - เพลิงฟีนิกซ์จักรพรรดินี',
+    ultimateDescThai:
+      'กางปีกฟีนิกซ์สีทองแดงสะบัดคลื่นดาบเพลิงระเบิดร่างพญาหงส์ไฟ 20 เฟรมโจมตีต่อเนื่องใส่ศัตรูทุกตัวรวม 900% ATK (เจาะเกราะ 35%) พร้อมติดสถานะเผาไหม้เพลิงจักรพรรดินีรุนแรงต่อเนื่อง 4.5 วิ',
+    ultimateMultiplier: 9.0,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'PhoenixAscension20F',
+    accentHex: '#F43F5E',
+    secondaryHex: '#FBBF24',
+    limitedExclusive: true,
+  },
 };
 
 export const HERO_LIST: HeroDefinition[] = Object.values(HEROES);
 
 export function getAllUrHeroes(): HeroDefinition[] {
-  return HERO_LIST.filter((h) => h.rarity === 'UR' && !h.gachaExcluded);
+  return HERO_LIST.filter((h) => h.rarity === 'UR' && !h.gachaExcluded && !h.limitedExclusive);
 }
 
 export function getGachaPoolByRarity(rarity: RarityType): HeroDefinition[] {
-  return HERO_LIST.filter((h) => h.rarity === rarity && !h.gachaExcluded && h.rarity !== 'SECRET');
+  return HERO_LIST.filter(
+    (h) => h.rarity === rarity && !h.gachaExcluded && !h.limitedExclusive && h.rarity !== 'SECRET'
+  );
 }
 
 export function getFeaturedRateUpUrHero(nowMs: number = Date.now()): {
   hero: HeroDefinition;
+  nextHero: HeroDefinition;
   hourIndex: number;
+  rotationIndex: number;
   remainingSec: number;
+  countdownMMSS: string;
   allUrHeroes: HeroDefinition[];
 } {
   const allUrHeroes = getAllUrHeroes();
-  const hourIndex = Math.floor(nowMs / 3600000);
-  const hero = allUrHeroes[hourIndex % Math.max(1, allUrHeroes.length)] ?? HEROES.CurseKingSukuna;
-  const nextHourMs = (hourIndex + 1) * 3600000;
+  const poolLen = Math.max(1, allUrHeroes.length);
+  const hourSlot = Math.floor(nowMs / 3600000);
+  const rotationIndex = hourSlot % poolLen;
+  const nextIndex = (rotationIndex + 1) % poolLen;
+  const hero = allUrHeroes[rotationIndex] ?? HEROES.CurseKingSukuna;
+  const nextHero = allUrHeroes[nextIndex] ?? hero;
+  const nextHourMs = (hourSlot + 1) * 3600000;
   const remainingSec = Math.max(0, Math.floor((nextHourMs - nowMs) / 1000));
-  return { hero, hourIndex, remainingSec, allUrHeroes };
+  const mins = Math.floor(remainingSec / 60);
+  const secs = remainingSec % 60;
+  const countdownMMSS = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return {
+    hero,
+    nextHero,
+    hourIndex: hourSlot,
+    rotationIndex,
+    remainingSec,
+    countdownMMSS,
+    allUrHeroes,
+  };
 }
 
 // Legacy ID migration map so existing browser saves upgrade seamlessly to the 15-Hero Master Sheet
@@ -4604,8 +4891,9 @@ export function calculateHeroStats(
   const clampedStars = Math.max(0, Math.min(MAX_HERO_STARS, Math.floor(owned.stars || 0)));
   const breakthroughTier = owned.levelCap === 80 ? 3 : owned.levelCap === 60 ? 2 : owned.levelCap === 40 ? 1 : 0;
   const rarityInfo = RARITY_INFO[def.rarity];
-  const rarityGrowth = rarityInfo.levelGrowth; // R: 9%, SR: 11%, SSR: 14%, UR: 19%, SECRET: 23%
-  const baseStatMult = rarityInfo.baseStatMult; // UR: +35%, SECRET: +60%
+  const isFenghuangApexDps = def.id === 'Fenghuang';
+  const rarityGrowth = isFenghuangApexDps ? 0.23 : rarityInfo.levelGrowth; // Fenghuang Limited UR matches SECRET 23%/lvl growth
+  const baseStatMult = isFenghuangApexDps ? 1.6 : rarityInfo.baseStatMult; // Fenghuang Limited UR matches SECRET +60% base scaling
   const levelMult = 1 + (clampedLevel - 1) * rarityGrowth + breakthroughTier * 0.2;
   // Each Star permanently boosts HP, ATK, DEF and Ultimate Skill multiplier by +15%
   const starMult = 1 + clampedStars * HERO_STAR_BOOST_PER_LEVEL;
@@ -4616,8 +4904,8 @@ export function calculateHeroStats(
   let atk = Math.floor(def.baseATK * totalMult);
   let defStat = Math.floor(def.baseDEF * totalMult);
   let spd = Math.floor(def.baseSPD * (1 + clampedStars * 0.03));
-  let critRate = def.critRate;
-  let critDamage = def.critDamage;
+  let critRate = def.critRate + (isFenghuangApexDps ? breakthroughTier * 0.025 + clampedStars * 0.015 : 0);
+  let critDamage = def.critDamage + (isFenghuangApexDps ? breakthroughTier * 0.1 + clampedStars * 0.06 : 0);
   let ultDmgBonus = 0;
   let dmgReductionPct = 0;
   let energyRegenMult = 1;
@@ -5155,13 +5443,16 @@ export function refreshQuestResets(profile: PlayerProfile, now: Date = new Date(
   const weekKey = getLocalIsoWeekKey(now);
   const cur = profile.quests ?? createInitialQuestProgress(now);
   const needDailyReset = cur.dailyDateKey !== todayKey;
+  const needQuickAfkReset = (profile.quickAfkDateKey ?? '') !== todayKey;
   const needWeeklyReset = cur.weeklyWeekKey !== weekKey;
-  if (!needDailyReset && !needWeeklyReset) {
+  if (!needDailyReset && !needQuickAfkReset && !needWeeklyReset) {
     return profile;
   }
   return {
     ...profile,
     onlineSecondsToday: needDailyReset ? 0 : (profile.onlineSecondsToday ?? 0),
+    quickAfkCountToday: needQuickAfkReset ? 0 : Math.max(0, profile.quickAfkCountToday ?? 0),
+    quickAfkDateKey: todayKey,
     quests: {
       ...cur,
       dailyDateKey: todayKey,
@@ -5535,6 +5826,11 @@ export function canClaimDailyLogin(profile: PlayerProfile, now: Date = new Date(
   return profile.lastLoginClaimDate !== getLocalDateKey(now);
 }
 
+export function canClaimLimitedLoginEvent(profile: PlayerProfile, now: Date = new Date()): boolean {
+  if ((profile.loginEventDay ?? 0) >= LIMITED_TICKET_LOGIN_REWARDS.length) return false;
+  return profile.lastLoginEventClaimDate !== getLocalDateKey(now);
+}
+
 export function createStarterProfile(): PlayerProfile {
   return {
     playerName: '',
@@ -5544,6 +5840,9 @@ export function createStarterProfile(): PlayerProfile {
     exp: 0,
     pityCount: 0,
     urPityCount: 0,
+    limitedBannerEndTimestamp: Date.now() + LIMITED_BANNER_DURATION_MS,
+    limitedGuaranteeNextUr: false,
+    rateUpGuaranteeNextUr: false,
     totalPulls: 0,
     highestWave: 1,
     currentInfiniteWave: 1,
@@ -5595,12 +5894,25 @@ export function createStarterProfile(): PlayerProfile {
     redeemedCodes: [],
     loginDayCount: 0,
     lastLoginClaimDate: null,
+    limitedTickets: 0,
+    loginEventDay: 0,
+    lastLoginEventClaimDate: null,
+    worldBossClaimedCycleId: null,
+    worldBossLocalDamage: 0,
+    worldBossLocalCycleId: null,
     eventLelouchClaimed: false,
     eventGokuAwakeClaimed: false,
+    lastAfkClaimTimestamp: Date.now(),
+    lastSavedTimestamp: Date.now(),
+    quickAfkCountToday: 0,
+    quickAfkDateKey: getLocalDateKey(),
     settings: {
       speed: 1,
       autoBattle: true,
       autoSalvageRSR: false,
+      autoNextStage: true,
+      autoRepeatStage: false,
+      ultimateCutIn: true,
     },
   };
 }
@@ -5809,6 +6121,14 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       exp: Math.max(0, Math.floor(Number(parsed.exp ?? base.exp) || 0)),
       pityCount: Math.max(0, Math.floor(Number(parsed.pityCount ?? base.pityCount) || 0)),
       urPityCount: Math.max(0, Math.floor(Number(parsed.urPityCount) || 0)),
+      limitedBannerEndTimestamp:
+        typeof parsed.limitedBannerEndTimestamp === 'number' &&
+        Number.isFinite(parsed.limitedBannerEndTimestamp) &&
+        parsed.limitedBannerEndTimestamp > 0
+          ? parsed.limitedBannerEndTimestamp
+          : base.limitedBannerEndTimestamp,
+      limitedGuaranteeNextUr: Boolean(parsed.limitedGuaranteeNextUr),
+      rateUpGuaranteeNextUr: Boolean(parsed.rateUpGuaranteeNextUr),
       totalPulls: Math.max(0, Math.floor(Number(parsed.totalPulls ?? base.totalPulls) || 0)),
       highestWave: Math.max(1, Math.floor(Number(parsed.highestWave ?? base.highestWave) || 1)),
       currentInfiniteWave: Math.max(
@@ -5915,10 +6235,58 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       lastLoginClaimDate: normalizedLastLoginDate,
       eventLelouchClaimed: Boolean(parsed.eventLelouchClaimed),
       eventGokuAwakeClaimed: Boolean(parsed.eventGokuAwakeClaimed),
+      limitedTickets: Math.max(0, Math.floor(Number(parsed.limitedTickets ?? 0) || 0)),
+      loginEventDay: Math.max(
+        0,
+        Math.min(
+          LIMITED_TICKET_LOGIN_REWARDS.length,
+          Math.floor(Number(parsed.loginEventDay ?? 0) || 0)
+        )
+      ),
+      lastLoginEventClaimDate:
+        typeof parsed.lastLoginEventClaimDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(parsed.lastLoginEventClaimDate)
+          ? parsed.lastLoginEventClaimDate
+          : null,
+      worldBossClaimedCycleId:
+        typeof parsed.worldBossClaimedCycleId === 'string' && parsed.worldBossClaimedCycleId.trim()
+          ? parsed.worldBossClaimedCycleId.trim().slice(0, 64)
+          : null,
+      worldBossLocalDamage: Math.max(0, Math.floor(Number(parsed.worldBossLocalDamage ?? 0) || 0)),
+      worldBossLocalCycleId:
+        typeof parsed.worldBossLocalCycleId === 'string' && parsed.worldBossLocalCycleId.trim()
+          ? parsed.worldBossLocalCycleId.trim().slice(0, 64)
+          : null,
+      lastAfkClaimTimestamp:
+        typeof parsed.lastAfkClaimTimestamp === 'number' &&
+        Number.isFinite(parsed.lastAfkClaimTimestamp) &&
+        parsed.lastAfkClaimTimestamp > 0
+          ? parsed.lastAfkClaimTimestamp
+          : base.lastAfkClaimTimestamp,
+      lastSavedTimestamp:
+        typeof parsed.lastSavedTimestamp === 'number' &&
+        Number.isFinite(parsed.lastSavedTimestamp) &&
+        parsed.lastSavedTimestamp > 0
+          ? parsed.lastSavedTimestamp
+          : base.lastSavedTimestamp,
+      quickAfkCountToday: Math.max(
+        0,
+        Math.min(3, Math.floor(Number(parsed.quickAfkCountToday ?? 0) || 0))
+      ),
+      quickAfkDateKey:
+        typeof parsed.quickAfkDateKey === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(parsed.quickAfkDateKey)
+          ? parsed.quickAfkDateKey
+          : base.quickAfkDateKey,
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,
         autoBattle: parsed.settings?.autoBattle !== false,
         autoSalvageRSR: Boolean(parsed.settings?.autoSalvageRSR),
+        autoRepeatStage: Boolean(parsed.settings?.autoRepeatStage),
+        autoNextStage: Boolean(parsed.settings?.autoRepeatStage)
+          ? false
+          : parsed.settings?.autoNextStage !== false,
+        ultimateCutIn: parsed.settings?.ultimateCutIn !== false,
       },
     };
 
@@ -5941,16 +6309,35 @@ export function loadSavedProfile(): PlayerProfile {
 
 export function saveProfile(profile: PlayerProfile): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    const payload: PlayerProfile = {
+      ...profile,
+      lastSavedTimestamp: Date.now(),
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Ignore storage quota issues
   }
 }
 
 export function calculateSquadCombatPower(profile: PlayerProfile): number {
+  const synergies = computeTeamSynergies(profile.equippedSquad);
   return profile.equippedSquad.reduce((sum, heroId) => {
     const owned = profile.ownedHeroes[heroId];
-    return owned ? sum + calculateHeroStats(owned, profile.gearInventory).combatPower : sum;
+    if (!owned) return sum;
+    const base = calculateHeroStats(owned, profile.gearInventory).combatPower;
+    const bonus = synergies.perHero[heroId];
+    if (!bonus) return sum + base;
+    const synMult =
+      1 +
+      bonus.atkPct * 0.45 +
+      bonus.hpPct * 0.25 +
+      bonus.defPct * 0.15 +
+      bonus.spdPct * 0.2 +
+      bonus.critRateAdd * 0.6 +
+      bonus.critDmgAdd * 0.35 +
+      bonus.skillDmgPct * 0.35 +
+      bonus.healShieldPct * 0.25;
+    return sum + Math.floor(base * synMult);
   }, 0);
 }
 
@@ -5960,3 +6347,477 @@ export function resolvePlayerAvatarHeroId(profile: PlayerProfile): string {
   const firstOwned = Object.keys(profile.ownedHeroes).find((id) => Boolean(HEROES[id]));
   return firstOwned ?? 'GoldenWarrior';
 }
+
+// ==================== TEAM SYNERGY & ELEMENTAL RESONANCE SYSTEM ====================
+export interface TeamSynergyStatBonus {
+  hpPct: number;
+  atkPct: number;
+  defPct: number;
+  spdPct: number;
+  critRateAdd: number;
+  critDmgAdd: number;
+  skillDmgPct: number;
+  healShieldPct: number;
+}
+
+export interface ActiveTeamSynergy {
+  id: string;
+  kind: 'bond' | 'element';
+  nameThai: string;
+  subtitleThai: string;
+  bonusLabelThai: string;
+  accentHex: string;
+  element?: ElementType;
+  affectedHeroIds: string[];
+  bonus: TeamSynergyStatBonus;
+}
+
+export interface TeamBondCatalogEntry {
+  id: string;
+  nameThai: string;
+  subtitleThai: string;
+  bonusLabelThai: string;
+  accentHex: string;
+}
+
+export const TEAM_BOND_CATALOG: TeamBondCatalogEntry[] = [
+  {
+    id: 'eternal_rivals',
+    nameThai: 'คู่ปรับตลอดกาล (Eternal Rivals)',
+    subtitleThai: 'โกคู (ทุกร่าง) + ซาซึเกะ / สึคุนะ / นักสู้มังกรเพลิง',
+    bonusLabelThai: '+20% ATK · +15% CRIT DMG',
+    accentHex: '#F59E0B',
+  },
+  {
+    id: 'devil_hunter_duo',
+    nameThai: 'คู่หูนักล่าปีศาจ (Devil Hunter Duo)',
+    subtitleThai: 'ปีศาจเลื่อยยนต์ / กูลตาเดียว + เวสเปอร์ / เซน / จินอู / ธาตุมืด-ไฟเตอร์',
+    bonusLabelThai: '+18% ATK · +15% Skill DMG',
+    accentHex: '#EF4444',
+  },
+  {
+    id: 'shinobi_will',
+    nameThai: 'พันธมิตรนินจา (Shinobi Will)',
+    subtitleThai: 'นินจาสายลม / ซาซึเกะ / หลิน เยว่ซิน + ไค / เร็น',
+    bonusLabelThai: '+18% ATK Speed · +15% HP',
+    accentHex: '#10B981',
+  },
+  {
+    id: 'divine_judgment',
+    nameThai: 'สภาเทพพิพากษา (Divine Judgment)',
+    subtitleThai: 'อัสเตรีย + ลูลูช วิทาเนีย / เอเลน่า',
+    bonusLabelThai: '+15% All Stats · +15% Healing',
+    accentHex: '#FACC15',
+  },
+];
+
+export interface TeamSynergySummary {
+  activeBonds: ActiveTeamSynergy[];
+  activeResonance: ActiveTeamSynergy | null;
+  allActive: ActiveTeamSynergy[];
+  perHero: Record<string, TeamSynergyStatBonus>;
+  dominantElement: ElementType | null;
+  dominantElementCount: number;
+}
+
+function createEmptySynergyBonus(): TeamSynergyStatBonus {
+  return {
+    hpPct: 0,
+    atkPct: 0,
+    defPct: 0,
+    spdPct: 0,
+    critRateAdd: 0,
+    critDmgAdd: 0,
+    skillDmgPct: 0,
+    healShieldPct: 0,
+  };
+}
+
+function addSynergyBonus(target: TeamSynergyStatBonus, add: TeamSynergyStatBonus) {
+  target.hpPct += add.hpPct;
+  target.atkPct += add.atkPct;
+  target.defPct += add.defPct;
+  target.spdPct += add.spdPct;
+  target.critRateAdd += add.critRateAdd;
+  target.critDmgAdd += add.critDmgAdd;
+  target.skillDmgPct += add.skillDmgPct;
+  target.healShieldPct += add.healShieldPct;
+}
+
+export function computeTeamSynergies(squadHeroIds: string[]): TeamSynergySummary {
+  const uniqueIds = Array.from(new Set(squadHeroIds.filter((id) => Boolean(HEROES[id]))));
+  const perHero: Record<string, TeamSynergyStatBonus> = {};
+  for (const id of uniqueIds) {
+    perHero[id] = createEmptySynergyBonus();
+  }
+
+  const activeBonds: ActiveTeamSynergy[] = [];
+
+  // 1. คู่ปรับตลอดกาล (Eternal Rivals): Goku (SSR/God/UI) + Rival (ShadowAvenger / CurseKingSukuna / FireDragonFighter)
+  const gokuGroup = uniqueIds.filter((id) =>
+    id === 'GoldenWarrior' || id === 'GokuGod' || id === 'GokuUI'
+  );
+  const rivalGroup = uniqueIds.filter((id) =>
+    id === 'ShadowAvenger' || id === 'CurseKingSukuna' || id === 'FireDragonFighter'
+  );
+  if (gokuGroup.length > 0 && rivalGroup.length > 0) {
+    const affected = Array.from(new Set([...gokuGroup, ...rivalGroup]));
+    const bonus: TeamSynergyStatBonus = {
+      ...createEmptySynergyBonus(),
+      atkPct: 0.2,
+      critDmgAdd: 0.15,
+    };
+    activeBonds.push({
+      id: 'eternal_rivals',
+      kind: 'bond',
+      nameThai: 'คู่ปรับตลอดกาล',
+      subtitleThai: 'โกคู + คู่ปรับสายฟ้า/เพลิง',
+      bonusLabelThai: '+20% ATK · +15% CRIT DMG',
+      accentHex: '#F59E0B',
+      affectedHeroIds: affected,
+      bonus,
+    });
+    for (const id of affected) addSynergyBonus(perHero[id], bonus);
+  }
+
+  // 2. คู่หูนักล่าปีศาจ (Devil Hunter Duo): ChainsawDevil / OneEyedGhoul / EclipseReaper + VesperMoon / ZenShaman / Dark or Fighter ally
+  const devilCoreIds = uniqueIds.filter((id) =>
+    id === 'ChainsawDevil' || id === 'OneEyedGhoul' || id === 'EclipseReaper'
+  );
+  if (devilCoreIds.length > 0) {
+    const devilCoreSet = new Set<string>(devilCoreIds);
+    const devilPartners = uniqueIds.filter((id) => {
+      if (devilCoreSet.has(id)) return false;
+      const def = HEROES[id];
+      if (!def) return false;
+      return (
+        id === 'VesperMoon' ||
+        id === 'ZenShaman' ||
+        id === 'ShadowMonarch' ||
+        id === 'NightRogue' ||
+        def.element === 'Dark' ||
+        def.role === 'fighter'
+      );
+    });
+    if (devilPartners.length > 0) {
+      const affected = Array.from(new Set([...devilCoreIds, ...devilPartners]));
+      const bonus: TeamSynergyStatBonus = {
+        ...createEmptySynergyBonus(),
+        atkPct: 0.18,
+        skillDmgPct: 0.15,
+      };
+      activeBonds.push({
+        id: 'devil_hunter_duo',
+        kind: 'bond',
+        nameThai: 'คู่หูนักล่าปีศาจ',
+        subtitleThai: 'นักล่าปีศาจ + เวสเปอร์/เซน/พันธมิตรมืด-ไฟเตอร์',
+        bonusLabelThai: '+18% ATK · +15% Skill DMG',
+        accentHex: '#EF4444',
+        affectedHeroIds: affected,
+        bonus,
+      });
+      for (const id of affected) addSynergyBonus(perHero[id], bonus);
+    }
+  }
+
+  // 3. พันธมิตรนินจา (Shinobi Will): GaleShinobi / ShadowAvenger / LinYuexin / TempestSamurai + KaiShadow / RenRonin
+  const shinobiLeads = uniqueIds.filter((id) =>
+    id === 'GaleShinobi' ||
+    id === 'ShadowAvenger' ||
+    id === 'LinYuexin' ||
+    id === 'TempestSamurai'
+  );
+  const shinobiAllies = uniqueIds.filter((id) => id === 'KaiShadow' || id === 'RenRonin');
+  if (shinobiLeads.length > 0 && shinobiAllies.length > 0) {
+    const affected = Array.from(new Set([...shinobiLeads, ...shinobiAllies]));
+    const bonus: TeamSynergyStatBonus = {
+      ...createEmptySynergyBonus(),
+      spdPct: 0.18,
+      hpPct: 0.15,
+    };
+    activeBonds.push({
+      id: 'shinobi_will',
+      kind: 'bond',
+      nameThai: 'พันธมิตรนินจา',
+      subtitleThai: 'นินจา/จอมยุทธ์ + ไค / เร็น',
+      bonusLabelThai: '+18% ATK Speed · +15% HP',
+      accentHex: '#10B981',
+      affectedHeroIds: affected,
+      bonus,
+    });
+    for (const id of affected) addSynergyBonus(perHero[id], bonus);
+  }
+
+  // 4. สภาเทพพิพากษา (Divine Judgment): AstraeaGoddess + LelouchViBritannia / ElenaSaintess
+  const hasAstraea = uniqueIds.includes('AstraeaGoddess');
+  const councilPartners = uniqueIds.filter(
+    (id) => id === 'LelouchViBritannia' || id === 'ElenaSaintess'
+  );
+  if (hasAstraea && councilPartners.length > 0) {
+    const affected = Array.from(new Set(['AstraeaGoddess', ...councilPartners]));
+    const bonus: TeamSynergyStatBonus = {
+      ...createEmptySynergyBonus(),
+      hpPct: 0.15,
+      atkPct: 0.15,
+      defPct: 0.15,
+      healShieldPct: 0.15,
+    };
+    activeBonds.push({
+      id: 'divine_judgment',
+      kind: 'bond',
+      nameThai: 'สภาเทพพิพากษา',
+      subtitleThai: 'อัสเตรีย + ลูลูช / เอเลน่า',
+      bonusLabelThai: '+15% All Stats · +15% Healing',
+      accentHex: '#FACC15',
+      affectedHeroIds: affected,
+      bonus,
+    });
+    for (const id of affected) addSynergyBonus(perHero[id], bonus);
+  }
+
+  // 5. Elemental Resonance (3+ / 4+ / 5 Same Element across entire squad)
+  const elemCounts: Record<ElementType, number> = {
+    Fire: 0,
+    Water: 0,
+    Wind: 0,
+    Light: 0,
+    Dark: 0,
+  };
+  for (const id of squadHeroIds) {
+    const def = HEROES[id];
+    if (def) elemCounts[def.element] += 1;
+  }
+
+  let dominantElement: ElementType | null = null;
+  let dominantElementCount = 0;
+  for (const el of ['Fire', 'Water', 'Wind', 'Light', 'Dark'] as ElementType[]) {
+    if (elemCounts[el] > dominantElementCount) {
+      dominantElementCount = elemCounts[el];
+      dominantElement = el;
+    }
+  }
+
+  let activeResonance: ActiveTeamSynergy | null = null;
+  if (dominantElement && dominantElementCount >= 3) {
+    const elInfo = ELEMENT_INFO[dominantElement];
+    const bonus: TeamSynergyStatBonus =
+      dominantElementCount >= 5
+        ? { ...createEmptySynergyBonus(), atkPct: 0.3, hpPct: 0.3, critRateAdd: 0.15 }
+        : dominantElementCount === 4
+          ? { ...createEmptySynergyBonus(), atkPct: 0.22, hpPct: 0.22 }
+          : { ...createEmptySynergyBonus(), atkPct: 0.15, hpPct: 0.15 };
+
+    const bonusLabelThai =
+      dominantElementCount >= 5
+        ? '+30% ATK · +30% HP · +15% CRIT Rate'
+        : dominantElementCount === 4
+          ? '+22% ATK · +22% HP'
+          : '+15% ATK · +15% HP';
+
+    activeResonance = {
+      id: `elem_resonance_${dominantElement}_${dominantElementCount}`,
+      kind: 'element',
+      nameThai:
+        dominantElementCount >= 5
+          ? `เรโซแนนซ์${elInfo.nameThai}บริสุทธิ์ (${dominantElementCount}/5)`
+          : `เรโซแนนซ์ธาตุ${elInfo.nameThai} (${dominantElementCount})`,
+      subtitleThai: `ธาตุ${elInfo.nameThai} ${dominantElementCount} ตัว — บัพทั้งทีม`,
+      bonusLabelThai,
+      accentHex: elInfo.colorHex,
+      element: dominantElement,
+      affectedHeroIds: uniqueIds,
+      bonus,
+    };
+    for (const id of uniqueIds) addSynergyBonus(perHero[id], bonus);
+  }
+
+  return {
+    activeBonds,
+    activeResonance,
+    allActive: [...activeBonds, ...(activeResonance ? [activeResonance] : [])],
+    perHero,
+    dominantElement,
+    dominantElementCount,
+  };
+}
+
+// ==================== IDLE / AFK FARMING SYSTEM (12H CAP + 30-MIN BONUS ROLLS + 2H QUICK FARM) ====================
+export const AFK_MAX_SECONDS = 43200; // 12 hours max cap
+export const AFK_OFFLINE_POPUP_MIN_SECONDS = 300; // 5 minutes offline -> show Welcome Back AFK popup
+export const AFK_HUD_BADGE_MIN_SECONDS = 60; // 1 minute -> show live timer badge on HUD
+export const AFK_LOOT_CHUNK_SECONDS = 1800; // Every 30 minutes of AFK time rolls bonus Equipment / Evo Stones
+export const AFK_QUICK_FARM_SECONDS = 7200; // 2 hours instant Quick-Farm
+export const AFK_QUICK_FARM_GEM_COST = 50;
+export const AFK_QUICK_FARM_MAX_DAILY = 3;
+
+export interface AfkYieldRates {
+  stageIndex: number;
+  chapter: number;
+  stage: number;
+  stageLabel: string;
+  goldPerMin: number;
+  expPerMin: number;
+  gemsPerHour: number;
+  gearChancePerRoll: number;
+  evoStoneChancePerRoll: number;
+  evoStonesPerDrop: number;
+}
+
+export interface AfkAccumulatedPreview {
+  elapsedSeconds: number;
+  capped: boolean;
+  gold: number;
+  exp: number;
+  gems: number;
+  lootRolls: number;
+  rates: AfkYieldRates;
+}
+
+export interface AfkBonusLootResult {
+  droppedGearTemplateIds: string[];
+  gokuEvoStones: number;
+}
+
+export function getHighestClearedStoryIndex(profile: PlayerProfile): number {
+  let maxIdx = 0;
+  for (const id of profile.clearedStoryStages ?? []) {
+    const match = /^(\d+)-(\d+)$/.exec(id);
+    if (!match) continue;
+    const ch = Number(match[1]);
+    const st = Number(match[2]);
+    if (ch >= 1 && ch <= STORY_CHAPTER_COUNT && st >= 1 && st <= STORY_STAGES_PER_CHAPTER) {
+      maxIdx = Math.max(maxIdx, getStoryStageIndex(ch, st));
+    }
+  }
+  if (maxIdx <= 0) {
+    const unlockedIdx = getStoryStageIndex(
+      profile.maxStoryChapter || 1,
+      profile.maxStoryStage || 1
+    );
+    return Math.max(1, unlockedIdx > 1 ? unlockedIdx - 1 : 1);
+  }
+  return maxIdx;
+}
+
+export function getAfkYieldRates(stageIndex: number): AfkYieldRates {
+  const clampedIdx = Math.max(1, Math.min(STORY_CHAPTER_COUNT * STORY_STAGES_PER_CHAPTER, Math.floor(stageIndex)));
+  const chapter = Math.ceil(clampedIdx / STORY_STAGES_PER_CHAPTER);
+  const stage = ((clampedIdx - 1) % STORY_STAGES_PER_CHAPTER) + 1;
+  return {
+    stageIndex: clampedIdx,
+    chapter,
+    stage,
+    stageLabel: `${chapter}-${stage}`,
+    goldPerMin: 120 + clampedIdx * 45,
+    expPerMin: 80 + clampedIdx * 30,
+    gemsPerHour: 15 + Math.floor(clampedIdx / 3) * 5,
+    gearChancePerRoll: Math.min(0.65, 0.25 + clampedIdx * 0.007),
+    evoStoneChancePerRoll: Math.min(0.55, 0.22 + clampedIdx * 0.005),
+    evoStonesPerDrop: 5 + Math.floor(clampedIdx / 6) * 2,
+  };
+}
+
+export function computeAfkAccumulatedPreview(
+  profile: PlayerProfile,
+  nowMs: number = Date.now(),
+  fixedSeconds?: number
+): AfkAccumulatedPreview {
+  const stageIdx = getHighestClearedStoryIndex(profile);
+  const rates = getAfkYieldRates(stageIdx);
+  const rawElapsed =
+    fixedSeconds !== undefined
+      ? Math.max(0, Math.floor(fixedSeconds))
+      : Math.max(0, Math.floor((nowMs - (profile.lastAfkClaimTimestamp || nowMs)) / 1000));
+  const elapsedSeconds = Math.min(AFK_MAX_SECONDS, rawElapsed);
+
+  return {
+    elapsedSeconds,
+    capped: elapsedSeconds >= AFK_MAX_SECONDS,
+    gold: Math.floor((elapsedSeconds / 60) * rates.goldPerMin),
+    exp: Math.floor((elapsedSeconds / 60) * rates.expPerMin),
+    gems: Math.floor((elapsedSeconds / 3600) * rates.gemsPerHour),
+    lootRolls: Math.floor(elapsedSeconds / AFK_LOOT_CHUNK_SECONDS),
+    rates,
+  };
+}
+
+export function rollAfkBonusLoot(stageIndex: number, rollCount: number): AfkBonusLootResult {
+  const rates = getAfkYieldRates(stageIndex);
+  const droppedGearTemplateIds: string[] = [];
+  let gokuEvoStones = 0;
+  const rolls = Math.max(0, Math.floor(rollCount));
+
+  const rarityWeights: { rarity: GearRarity; weight: number }[] =
+    rates.chapter <= 2
+      ? [
+          { rarity: 'R', weight: 65 },
+          { rarity: 'SR', weight: 30 },
+          { rarity: 'SSR', weight: 5 },
+        ]
+      : rates.chapter <= 4
+        ? [
+            { rarity: 'R', weight: 35 },
+            { rarity: 'SR', weight: 45 },
+            { rarity: 'SSR', weight: 18 },
+            { rarity: 'UR', weight: 2 },
+          ]
+        : rates.chapter <= 7
+          ? [
+              { rarity: 'SR', weight: 40 },
+              { rarity: 'SSR', weight: 45 },
+              { rarity: 'UR', weight: 15 },
+            ]
+          : [
+              { rarity: 'SR', weight: 20 },
+              { rarity: 'SSR', weight: 50 },
+              { rarity: 'UR', weight: 30 },
+            ];
+
+  const totalW = rarityWeights.reduce((sum, w) => sum + w.weight, 0);
+
+  for (let i = 0; i < rolls; i++) {
+    if (Math.random() < rates.gearChancePerRoll) {
+      let r = Math.random() * totalW;
+      let chosen: GearRarity = rarityWeights[0].rarity;
+      for (const w of rarityWeights) {
+        r -= w.weight;
+        if (r <= 0) {
+          chosen = w.rarity;
+          break;
+        }
+      }
+      const pool = Object.values(GEAR_TEMPLATES).filter((t) => t.rarity === chosen);
+      if (pool.length > 0) {
+        const picked = pool[Math.floor(Math.random() * pool.length)];
+        if (picked) droppedGearTemplateIds.push(picked.templateId);
+      }
+    }
+    if (Math.random() < rates.evoStoneChancePerRoll) {
+      gokuEvoStones += rates.evoStonesPerDrop;
+    }
+  }
+
+  return { droppedGearTemplateIds, gokuEvoStones };
+}
+
+export function formatAfkDurationShortThai(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s >= AFK_MAX_SECONDS) return '12ชม. MAX';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${h}ชม. ${m}น.`;
+  if (m > 0) return `${m}น.`;
+  return '< 1น.';
+}
+
+export function formatAfkDurationLongThai(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (h > 0) return `${h} ชม. ${m} นาที`;
+  if (m > 0) return `${m} นาที ${sec} วิ`;
+  return `${sec} วินาที`;
+}
+
+

@@ -22,21 +22,41 @@ import {
   Archive,
   User,
   UserCheck,
+  Repeat,
+  SkipForward,
+  Sparkles,
+  CheckCircle2,
+  Gift,
+  Clock,
+  Moon,
+  Unlock,
+  ChevronsRight,
+  ChevronLeft,
+  ChevronUp,
+  ChevronDown,
+  Clapperboard,
+  Megaphone,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
+import { UpdateLogModal, UPDATE_LOG_HIDE_TODAY_KEY } from './UpdateLogModal';
 import {
   extractUsernameFromUser,
   fetchCloudSave,
   fetchLiveLeaderboard,
+  fetchWorldBossStateAndBoard,
   isSupabaseConfigured,
+  markWorldBossRewardClaimed,
   signInWithGoogleOAuth,
+  submitWorldBossDamage,
+  subscribeWorldBossRealtime,
   supabase,
   uploadCloudSave,
   upsertLeaderboardRecord,
   type CloudPlayerSession,
   type LeaderboardEntry,
   type LeaderboardSortBy,
+  type WorldBossSnapshot,
 } from '../lib/supabase';
 import {
   ALL_STAGE_BACKGROUND_URLS,
@@ -55,8 +75,13 @@ import {
   ELEMENTAL_RAID_BOSSES,
   UR_PITY_THRESHOLD,
   SSR_PITY_THRESHOLD,
+  SUMMON_COST_SINGLE,
+  SUMMON_COST_TEN,
+  LIMITED_BANNER_HERO_ID,
+  getFeaturedRateUpUrHero,
   MAX_HERO_STARS,
   HERO_DUPLICATE_SHARDS,
+  STORY_CHAPTER_COUNT,
   STORY_STAGES_PER_CHAPTER,
   getStoryChapter,
   getStoryStageId,
@@ -64,11 +89,11 @@ import {
   getNextStoryStage,
   getStoryFirstClearGems,
   resolveStageBackground,
+  computeTeamSynergies,
   ONLINE_DAILY_QUESTS,
   REDEEM_CODES,
   SEVEN_DAY_LOGIN_REWARDS,
   getLocalDateKey,
-  getFeaturedRateUpUrHero,
   refreshQuestResets,
   incrementQuestMetrics,
   getClaimableQuestCount,
@@ -108,6 +133,21 @@ import {
   getGachaPoolByRarity,
   calculateSquadCombatPower,
   resolvePlayerAvatarHeroId,
+  AFK_HUD_BADGE_MIN_SECONDS,
+  AFK_OFFLINE_POPUP_MIN_SECONDS,
+  AFK_QUICK_FARM_GEM_COST,
+  AFK_QUICK_FARM_MAX_DAILY,
+  AFK_QUICK_FARM_SECONDS,
+  computeAfkAccumulatedPreview,
+  formatAfkDurationShortThai,
+  rollAfkBonusLoot,
+  LIMITED_TICKET_LOGIN_REWARDS,
+  canClaimLimitedLoginEvent,
+  WORLD_BOSS_CONFIG,
+  calculateWorldBossParticipationGems,
+  calculateWorldBossKillChestGems,
+  rollWorldBossKillChestHero,
+  type GachaBannerType,
   type PlayerProfile,
   type OwnedHeroData,
   type GameMode,
@@ -153,6 +193,7 @@ import {
   type HeroBattleStats,
   type UltimateCutInCallbackPayload,
   type BossWarningCallbackPayload,
+  type WorldBossFinishPayload,
 } from '../game/combatEngine';
 import { BattlefieldCanvas } from './BattlefieldCanvas';
 import {
@@ -161,6 +202,8 @@ import {
   type SummonPullResult,
   type RedeemCodeResult,
   type LoginClaimResult,
+  type LimitedLoginClaimResult,
+  type AfkClaimSummaryResult,
 } from './GameModals';
 import { UltimateVfxOverlay, type ActiveUltimateScene } from './UltimateVfxOverlay';
 import {
@@ -255,7 +298,52 @@ interface SweepRewardSummaryState {
   tier?: number;
 }
 
+interface StoryOutcomeModalState {
+  kind: 'victory' | 'defeat';
+  chapter: number;
+  stage: number;
+  nextChapter: number;
+  nextStage: number;
+  isFinalCleared: boolean;
+  stageId: string;
+  chapterTitleThai: string;
+  isChapterBoss: boolean;
+  gold: number;
+  gems: number;
+  exp: number;
+  enhanceStones: number;
+  elementalStones: number;
+  element: ElementType;
+  isFirstClear: boolean;
+  autoCountdownKind: 'next' | 'repeat' | null;
+}
+
+interface DefeatSummaryModalState {
+  mode: GameMode;
+  titleThai: string;
+  subtitleThai: string;
+  noteThai: string;
+  retryLabelThai: string;
+  wave: number;
+  gearTier?: number;
+  raidElement?: ElementType;
+}
+
 const BOSS_ELEMENTS_ORDER: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
+
+interface WakeLockSentinelLike {
+  released: boolean;
+  release: () => Promise<void>;
+  addEventListener?: (type: string, listener: () => void) => void;
+}
+
+function formatHmsClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+}
 
 export interface PlayableGameProps {
   onOpenRobloxCode?: () => void;
@@ -284,6 +372,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   );
   const [isPaused, setIsPaused] = useState(false);
   const [activeTab, setActiveTab] = useState<GameTab>('Play');
+  const [requestedSummonBanner, setRequestedSummonBanner] = useState<GachaBannerType>('limited');
+  const [updateLogOpen, setUpdateLogOpen] = useState<boolean>(() => {
+    try {
+      const hiddenDate = localStorage.getItem(UPDATE_LOG_HIDE_TODAY_KEY);
+      return hiddenDate !== getLocalDateKey();
+    } catch {
+      return true;
+    }
+  });
   const [muted, setMuted] = useState(false);
   const [authSession, setAuthSession] = useState<CloudPlayerSession | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -357,9 +454,49 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [raidVictoryLoot, setRaidVictoryLoot] = useState<RaidVictoryLootState | null>(null);
   const [evoDungeonVictory, setEvoDungeonVictory] = useState<EvoDungeonVictoryState | null>(null);
   const [gearDungeonVictory, setGearDungeonVictory] = useState<GearDungeonVictoryState | null>(null);
+  const [storyOutcomeModal, setStoryOutcomeModal] = useState<StoryOutcomeModalState | null>(null);
+  const [defeatSummaryModal, setDefeatSummaryModal] = useState<DefeatSummaryModalState | null>(null);
   const [sweepSummary, setSweepSummary] = useState<SweepRewardSummaryState | null>(null);
+  const [worldBossSnap, setWorldBossSnap] = useState<WorldBossSnapshot | null>(null);
+  const [worldBossLoading, setWorldBossLoading] = useState(false);
+  const [worldBossHud, setWorldBossHud] = useState<{
+    timeLeft: number;
+    damageDealt: number;
+    hp: number;
+    maxHp: number;
+    enrageStacks: number;
+  } | null>(null);
+  const [worldBossResultModal, setWorldBossResultModal] = useState<{
+    damageDealt: number;
+    gemsEarned: number;
+    bossDefeated: boolean;
+    squadWiped: boolean;
+    updatedCurrentHp: number;
+    maxHp: number;
+    totalAccumulatedDamage: number;
+  } | null>(null);
+  const [worldBossKillChestModal, setWorldBossKillChestModal] = useState<{
+    gemsEarned: number;
+    heroId: string;
+    isNew: boolean;
+    shardsGained: number;
+  } | null>(null);
   const [battleLogOpen, setBattleLogOpen] = useState(false);
+  const [synergyPopoverOpen, setSynergyPopoverOpen] = useState(false);
   const [battleStatsSnap, setBattleStatsSnap] = useState<HeroBattleStats[]>([]);
+  const [afkNowMs, setAfkNowMs] = useState<number>(() => Date.now());
+  const [activeAfkMode, setActiveAfkMode] = useState(false);
+  const [wakeLockStatus, setWakeLockStatus] = useState<'idle' | 'active' | 'unsupported'>('idle');
+  const [oledDimmerOpen, setOledDimmerOpen] = useState(false);
+  const [afkSessionSeconds, setAfkSessionSeconds] = useState(0);
+  const [afkSessionGold, setAfkSessionGold] = useState(0);
+  const [afkSessionGems, setAfkSessionGems] = useState(0);
+  const [oledSlidePct, setOledSlidePct] = useState(0);
+  const [oledDragging, setOledDragging] = useState(false);
+  const [rightSquadOpen, setRightSquadOpen] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
+  const [bottomSkillDockOpen, setBottomSkillDockOpen] = useState<boolean>(true);
 
   const [waveBanner, setWaveBanner] = useState<{
     id: number;
@@ -400,11 +537,47 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const raidVictoryOpenRef = useRef(false);
   const evoDungeonVictoryOpenRef = useRef(false);
   const gearDungeonVictoryOpenRef = useRef(false);
+  const storyOutcomeOpenRef = useRef(false);
+  const defeatSummaryOpenRef = useRef(false);
+  const worldBossResultOpenRef = useRef(false);
+  const autoStageTimerRef = useRef<number | null>(null);
   const fxIdRef = useRef(10);
   const authSessionRef = useRef<CloudPlayerSession | null>(null);
+  const localPlayerIdRef = useRef<string>(
+    (() => {
+      try {
+        const key = 'anime_pixel_local_uid_v1';
+        const existing = localStorage.getItem(key);
+        if (existing) return existing;
+        const created = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        localStorage.setItem(key, created);
+        return created;
+      } catch {
+        return 'guest_local_player';
+      }
+    })()
+  );
   const cloudDebounceRef = useRef<number | null>(null);
   const skipNextCloudDebounceRef = useRef(false);
   const activeTabRef = useRef<GameTab>(activeTab);
+  const activeAfkModeRef = useRef(activeAfkMode);
+  const wakeLockSentinelRef = useRef<WakeLockSentinelLike | null>(null);
+  const welcomeAfkShownRef = useRef(false);
+  const oledTrackRef = useRef<HTMLDivElement | null>(null);
+  const oledSlideActiveRef = useRef(false);
+
+  const clearAutoStageTimer = useCallback(() => {
+    if (autoStageTimerRef.current !== null) {
+      window.clearTimeout(autoStageTimerRef.current);
+      autoStageTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearAutoStageTimer();
+    };
+  }, [clearAutoStageTimer]);
 
   profileRef.current = profile;
   waveRef.current = wave;
@@ -416,8 +589,50 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   raidVictoryOpenRef.current = raidVictoryLoot !== null;
   evoDungeonVictoryOpenRef.current = evoDungeonVictory !== null;
   gearDungeonVictoryOpenRef.current = gearDungeonVictory !== null;
+  storyOutcomeOpenRef.current = storyOutcomeModal !== null;
+  defeatSummaryOpenRef.current = defeatSummaryModal !== null;
+  worldBossResultOpenRef.current = worldBossResultModal !== null;
   authSessionRef.current = authSession;
   activeTabRef.current = activeTab;
+  activeAfkModeRef.current = activeAfkMode;
+
+  const getEffectivePlayerId = useCallback(() => {
+    return authSessionRef.current?.id ?? localPlayerIdRef.current;
+  }, []);
+
+  const refreshWorldBoss = useCallback(
+    async (silent = true) => {
+      if (!silent) setWorldBossLoading(true);
+      try {
+        const snap = await fetchWorldBossStateAndBoard(getEffectivePlayerId());
+        setWorldBossSnap(snap);
+        return snap;
+      } finally {
+        if (!silent) setWorldBossLoading(false);
+      }
+    },
+    [getEffectivePlayerId]
+  );
+
+  // Sync Global World Boss on mount, via Realtime, and periodic polling when Events/WorldBoss is active
+  useEffect(() => {
+    void refreshWorldBoss(true);
+    const unsub = subscribeWorldBossRealtime(() => {
+      void refreshWorldBoss(true);
+    });
+    return () => {
+      unsub();
+    };
+  }, [refreshWorldBoss]);
+
+  useEffect(() => {
+    if (activeTab !== 'Events' && mode !== 'WorldBoss') return;
+    void refreshWorldBoss(false);
+    const id = window.setInterval(() => {
+      void refreshWorldBoss(true);
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [activeTab, mode, refreshWorldBoss]);
 
   const saveToCloudNow = useCallback(
     async (profileToSave: PlayerProfile, silent = true) => {
@@ -431,10 +646,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
       setCloudSyncing(true);
       try {
+        const stampedProfile: PlayerProfile = {
+          ...profileToSave,
+          lastSavedTimestamp: Date.now(),
+        };
         const res = await uploadCloudSave(
           activeSession.id,
           activeSession.username,
-          profileToSave
+          stampedProfile
         );
         if (res.ok) {
           setLastCloudSyncAt(Date.now());
@@ -640,6 +859,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           if (worldRef.current) {
             worldRef.current.heroes = buildHeroCombatUnits(cloudRes.profile);
           }
+          if (!welcomeAfkShownRef.current) {
+            const awaySec = Math.floor(
+              (Date.now() - (cloudRes.profile.lastAfkClaimTimestamp || Date.now())) / 1000
+            );
+            const closedSec = Math.floor(
+              (Date.now() - (cloudRes.profile.lastSavedTimestamp || Date.now())) / 1000
+            );
+            if (awaySec >= AFK_OFFLINE_POPUP_MIN_SECONDS || closedSec >= AFK_OFFLINE_POPUP_MIN_SECONDS) {
+              welcomeAfkShownRef.current = true;
+              setAfkNowMs(Date.now());
+              setActiveTab('AFK');
+            }
+          }
           void syncLeaderboardRecord(cloudRes.profile, {
             id: user.id,
             username: cloudRes.username ?? username,
@@ -724,10 +956,44 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   }, []);
 
-  // Track live daily online seconds for ออนไลน์ต่อเนื่อง (5 / 15 / 30 / 60 min) quests
+  // Track live daily online seconds + AFK ticker + flush lastSavedTimestamp on page hide/unload
   useEffect(() => {
+    const initialCur = profileRef.current;
+    if (!welcomeAfkShownRef.current) {
+      const nowInit = Date.now();
+      const afkSec = Math.floor((nowInit - (initialCur.lastAfkClaimTimestamp || nowInit)) / 1000);
+      const offlineSec = Math.floor((nowInit - (initialCur.lastSavedTimestamp || nowInit)) / 1000);
+      if (afkSec >= AFK_OFFLINE_POPUP_MIN_SECONDS || offlineSec >= AFK_OFFLINE_POPUP_MIN_SECONDS) {
+        welcomeAfkShownRef.current = true;
+        setAfkNowMs(nowInit);
+        setActiveTab('AFK');
+      }
+    }
+
+    const flushSaveOnHide = () => {
+      if (document.visibilityState === 'hidden') {
+        saveProfile(profileRef.current);
+      } else if (document.visibilityState === 'visible') {
+        setAfkNowMs(Date.now());
+      }
+    };
+    const flushOnPageHide = () => {
+      saveProfile(profileRef.current);
+    };
+    document.addEventListener('visibilitychange', flushSaveOnHide);
+    window.addEventListener('pagehide', flushOnPageHide);
+
     let pendingSecs = 0;
+    let afkTickCount = 0;
     const intervalId = window.setInterval(() => {
+      afkTickCount += 1;
+      if (activeAfkModeRef.current) {
+        setAfkSessionSeconds((prev) => prev + 1);
+        setAfkNowMs(Date.now());
+      } else if (afkTickCount % 15 === 0) {
+        setAfkNowMs(Date.now());
+      }
+
       if (document.visibilityState !== 'visible') return;
       pendingSecs += 1;
       const cur = refreshQuestResets(profileRef.current);
@@ -755,7 +1021,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         });
       }
     }, 1000);
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', flushSaveOnHide);
+      window.removeEventListener('pagehide', flushOnPageHide);
+    };
   }, []);
 
   // Track mobile/desktop landscape orientation, short-height landscape (<=550px), and fullscreen status
@@ -791,6 +1061,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const isStoryBoss = mode === 'Campaign' && storyStage === STORY_STAGES_PER_CHAPTER;
     const bossActive =
       mode === 'ElementalRaid' ||
+      mode === 'WorldBoss' ||
       isStoryBoss ||
       (mode !== 'Campaign' && wave % 5 === 0) ||
       bossHud !== null;
@@ -825,6 +1096,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             : { heroId: h.heroId, damageDealt: 0, damageTaken: 0, healingDone: 0 };
         })
     );
+
+    if (world.mode === 'WorldBoss') {
+      const wbUnit = world.enemies.find((e) => e.isWorldBoss);
+      setWorldBossHud({
+        timeLeft: Math.max(0, world.worldBossTimeLeft),
+        damageDealt: Math.floor(world.worldBossDamageDealt),
+        hp: Math.max(0, Math.floor(wbUnit?.hp ?? 0)),
+        maxHp: Math.max(1, Math.floor(wbUnit?.maxHP ?? world.worldBossMaxHp)),
+        enrageStacks: Math.max(0, Math.floor(wbUnit?.bossEnrageTier ?? 0)),
+      });
+      setBossHud(null);
+      return;
+    }
+    setWorldBossHud(null);
 
     const raidBossUnit = world.enemies.find((e) => e.isElementalRaidBoss && e.bossElement);
     if (raidBossUnit && raidBossUnit.bossElement) {
@@ -901,7 +1186,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     });
     window.setTimeout(() => {
       setUltScene((prev) => (prev && prev.id === sceneId ? null : prev));
-    }, 1300);
+    }, 860);
   }, []);
 
   const showBossWarningBanner = useCallback((payload: BossWarningCallbackPayload) => {
@@ -931,8 +1216,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (activeTab !== 'Play' || isPaused || authModalOpen || devDrawerOpen) return;
-      if (raidVictoryLoot || evoDungeonVictory || gearDungeonVictory || sweepSummary) return;
+      if (activeTab !== 'Play' || isPaused || authModalOpen || devDrawerOpen || oledDimmerOpen) return;
+      if (
+        raidVictoryLoot ||
+        evoDungeonVictory ||
+        gearDungeonVictory ||
+        storyOutcomeModal ||
+        defeatSummaryModal ||
+        sweepSummary
+      ) {
+        return;
+      }
       const tgt = e.target as HTMLElement | null;
       if (
         tgt &&
@@ -955,9 +1249,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     isPaused,
     authModalOpen,
     devDrawerOpen,
+    oledDimmerOpen,
     raidVictoryLoot,
     evoDungeonVictory,
     gearDungeonVictory,
+    storyOutcomeModal,
+    defeatSummaryModal,
     sweepSummary,
     castUltimate,
   ]);
@@ -982,6 +1279,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const pendingWinDmg = Math.max(0, Math.floor(world.questDamageBuffer || 0));
     if (pendingWinDmg > 0) {
       world.questDamageBuffer -= pendingWinDmg;
+    }
+
+    if (curMode === 'WorldBoss') {
+      return;
     }
 
     if (curMode === 'ElementalRaid') {
@@ -1012,6 +1313,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       profileRef.current = updatedRaidProfile;
       setProfile(updatedRaidProfile);
       void saveToCloudNow(updatedRaidProfile, true);
+      if (activeAfkModeRef.current) {
+        setAfkSessionGold((prev) => prev + loot.gold);
+        setAfkSessionGems((prev) => prev + loot.gems);
+      }
 
       world.afterimages = [];
       world.bossSkillVfx = [];
@@ -1142,11 +1447,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         { wavesCleared: 1 }
       );
 
+      const outOfKeysDuringAutoRepeat =
+        Boolean(refreshed.settings.autoRepeatStage) && nextKeys <= 0;
+      const finalizedEvoProfile: PlayerProfile = outOfKeysDuringAutoRepeat
+        ? {
+            ...updatedEvoProfile,
+            settings: { ...updatedEvoProfile.settings, autoRepeatStage: false },
+          }
+        : updatedEvoProfile;
+
       skipNextCloudDebounceRef.current = true;
-      profileRef.current = updatedEvoProfile;
-      setProfile(updatedEvoProfile);
-      saveProfile(updatedEvoProfile);
-      void saveToCloudNow(updatedEvoProfile, true);
+      profileRef.current = finalizedEvoProfile;
+      setProfile(finalizedEvoProfile);
+      saveProfile(finalizedEvoProfile);
+      void saveToCloudNow(finalizedEvoProfile, true);
+      if (activeAfkModeRef.current) {
+        setAfkSessionGold((prev) => prev + goldReward);
+        if (bonusGems > 0) setAfkSessionGems((prev) => prev + bonusGems);
+      }
 
       world.afterimages = [];
       world.bossSkillVfx = [];
@@ -1173,9 +1491,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         totalStones: nextTotalStones,
       });
 
-      showToast(
-        `พิชิตดันอีโวธาตุแสง! +${stonesReward} หินอีโวโกคู · +${goldReward} ทอง (กุญแจคงเหลือ ${nextKeys}/${EVO_KEY_MAX})`
-      );
+      if (outOfKeysDuringAutoRepeat) {
+        showToast('กุญแจหมดแล้ว หยุดเล่นซ้ำอัตโนมัติ');
+      } else {
+        showToast(
+          `พิชิตดันอีโวธาตุแสง! +${stonesReward} หินอีโวโกคู · +${goldReward} ทอง (กุญแจคงเหลือ ${nextKeys}/${EVO_KEY_MAX})`
+        );
+      }
       syncSquadHudNow();
       return;
     }
@@ -1288,11 +1610,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         { wavesCleared: 1 }
       );
 
+      const outOfKeysDuringAutoRepeat =
+        Boolean(refreshed.settings.autoRepeatStage) && nextKeys <= 0;
+      const finalizedGearProfile: PlayerProfile = outOfKeysDuringAutoRepeat
+        ? {
+            ...updatedGearProfile,
+            settings: { ...updatedGearProfile.settings, autoRepeatStage: false },
+          }
+        : updatedGearProfile;
+
       skipNextCloudDebounceRef.current = true;
-      profileRef.current = updatedGearProfile;
-      setProfile(updatedGearProfile);
-      saveProfile(updatedGearProfile);
-      void saveToCloudNow(updatedGearProfile, true);
+      profileRef.current = finalizedGearProfile;
+      setProfile(finalizedGearProfile);
+      saveProfile(finalizedGearProfile);
+      void saveToCloudNow(finalizedGearProfile, true);
+      if (activeAfkModeRef.current) {
+        setAfkSessionGold((prev) => prev + tierDef.goldReward);
+        if (bonusGems > 0) setAfkSessionGems((prev) => prev + bonusGems);
+      }
 
       world.afterimages = [];
       world.bossSkillVfx = [];
@@ -1321,10 +1656,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         keysLeft: nextKeys,
       });
 
-      const firstItemName = GEAR_TEMPLATES[droppedTplIds[0]]?.nameThai ?? 'อุปกรณ์';
-      showToast(
-        `พิชิตคลังแสง ระดับ ${tierDef.tier}! ได้รับ ${firstItemName}${droppedTplIds.length > 1 ? ` (+อีก ${droppedTplIds.length - 1})` : ''} · กุญแจ ${nextKeys}/${EVO_KEY_MAX}`
-      );
+      if (outOfKeysDuringAutoRepeat) {
+        showToast('กุญแจหมดแล้ว หยุดเล่นซ้ำอัตโนมัติ');
+      } else {
+        const firstItemName = GEAR_TEMPLATES[droppedTplIds[0]]?.nameThai ?? 'อุปกรณ์';
+        showToast(
+          `พิชิตคลังแสง ระดับ ${tierDef.tier}! ได้รับ ${firstItemName}${droppedTplIds.length > 1 ? ` (+อีก ${droppedTplIds.length - 1})` : ''} · กุญแจ ${nextKeys}/${EVO_KEY_MAX}`
+        );
+      }
       syncSquadHudNow();
       return;
     }
@@ -1414,8 +1753,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       skipNextCloudDebounceRef.current = true;
       profileRef.current = updatedStoryProfile;
       setProfile(updatedStoryProfile);
+      saveProfile(updatedStoryProfile);
       void saveToCloudNow(updatedStoryProfile, true);
       void syncLeaderboardRecord(updatedStoryProfile);
+      if (activeAfkModeRef.current) {
+        setAfkSessionGold((prev) => prev + goldReward);
+        if (gemReward + bonusGems > 0) setAfkSessionGems((prev) => prev + gemReward + bonusGems);
+      }
 
       const firstClearTag = isFirstClear && gemReward > 0 ? ` · เพชรผ่านครั้งแรก +${gemReward}!` : gemReward > 0 ? ` · +${gemReward} เพชร` : '';
       const bossNote = isChapterBoss ? ` · +${bonusStones} ${ELEMENT_INFO[chDef.element].stoneNameThai}` : '';
@@ -1423,29 +1767,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         `ผ่านด่าน ${stageId}! +${goldReward.toLocaleString()} ทอง${firstClearTag}${bossNote}`
       );
 
-      // Auto-advance sequentially (1-1 -> 1-2 -> ... -> 1-6 -> 2-1 ... -> 6-6)
-      storyChapterRef.current = nextPos.chapter;
-      storyStageRef.current = nextPos.stage;
-      setStoryChapter(nextPos.chapter);
-      setStoryStage(nextPos.stage);
-      waveRef.current = nextIdx;
-      setWave(nextIdx);
-      const nextChDef = getStoryChapter(nextPos.chapter);
-      triggerWaveBanner(nextIdx, {
-        isBoss: nextPos.stage === STORY_STAGES_PER_CHAPTER,
-        titleOverride: `ด่าน ${nextPos.chapter}-${nextPos.stage}`,
-        subtitleOverride:
-          nextPos.stage === STORY_STAGES_PER_CHAPTER
-            ? `BOSS · ${nextChDef.bossNameThai}`
-            : nextChDef.titleThai,
-      });
-
       world.afterimages = [];
+      world.bossSkillVfx = [];
       for (const h of world.heroes) {
-        h.hp = h.hp > 0 ? Math.min(h.maxHP, h.hp + Math.floor(h.maxHP * 0.25)) : Math.floor(h.maxHP * 0.45);
         h.x = h.homeX;
         h.y = h.homeY;
-        h.state = 'IDLE';
+        h.state = 'VICTORY';
         h.stateTimer = 0;
         h.stateDuration = 0;
         h.isUltimateStrike = false;
@@ -1457,8 +1784,33 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         h.maxShieldHp = 0;
         h.aspdStacks = 0;
       }
-      world.enemies = spawnStoryStageEnemies(nextPos.chapter, nextPos.stage);
-      resetBattleStats(world);
+
+      const autoCountdownKind: 'next' | 'repeat' | null = updatedStoryProfile.settings.autoRepeatStage
+        ? 'repeat'
+        : updatedStoryProfile.settings.autoNextStage && !nextPos.isFinalCleared
+          ? 'next'
+          : null;
+
+      setStoryOutcomeModal({
+        kind: 'victory',
+        chapter: curCh,
+        stage: curSt,
+        nextChapter: nextPos.chapter,
+        nextStage: nextPos.stage,
+        isFinalCleared: nextPos.isFinalCleared,
+        stageId,
+        chapterTitleThai: chDef.titleThai,
+        isChapterBoss,
+        gold: goldReward,
+        gems: gemReward + bonusGems,
+        exp: expReward,
+        enhanceStones: enhanceStonesGained,
+        elementalStones: bonusStones,
+        element: chDef.element,
+        isFirstClear,
+        autoCountdownKind,
+      });
+
       syncSquadHudNow();
       return;
     }
@@ -1589,6 +1941,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setProfile(updatedWaveProfile);
     saveProfile(updatedWaveProfile);
     void saveToCloudNow(updatedWaveProfile, true);
+    if (activeAfkModeRef.current) {
+      setAfkSessionGold((prev) => prev + goldReward);
+      if (gemReward + bonusGems > 0) setAfkSessionGems((prev) => prev + gemReward + bonusGems);
+    }
     if (isInfiniteMode) {
       currentInfiniteWaveRef.current = nextCurrentInfiniteWave;
       setCurrentInfiniteWave(nextCurrentInfiniteWave);
@@ -1649,6 +2005,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const handleWaveLose = useCallback(() => {
     const world = worldRef.current;
     if (!world) return;
+    clearAutoStageTimer();
     const curProfile = profileRef.current;
     const curMode = modeRef.current;
 
@@ -1658,33 +2015,73 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     world.slashes = [];
     world.ultDimTimer = 0;
 
+    // Pause/stop Auto-Next & Auto-Repeat cleanly on defeat
+    const hadAutoStage = Boolean(
+      curProfile.settings.autoNextStage || curProfile.settings.autoRepeatStage
+    );
+    let activeProfile = curProfile;
+    if (
+      hadAutoStage &&
+      (curMode === 'Campaign' ||
+        curMode === 'ElementalRaid' ||
+        curMode === 'LightEvoDungeon' ||
+        curMode === 'GearDungeon')
+    ) {
+      activeProfile = {
+        ...curProfile,
+        settings: {
+          ...curProfile.settings,
+          autoNextStage: false,
+          autoRepeatStage: false,
+        },
+      };
+      profileRef.current = activeProfile;
+      setProfile(activeProfile);
+      saveProfile(activeProfile);
+    }
+
+    if (curMode === 'WorldBoss') {
+      return;
+    }
+
     if (curMode === 'ElementalRaid') {
       const rElem = raidElementRef.current;
+      const raidBoss = ELEMENTAL_RAID_BOSSES[rElem];
       showToast(
-        `พ่ายแพ้ต่อ ${ELEMENTAL_RAID_BOSSES[rElem].bossNameThai} Wave ${waveRef.current} — ฟื้นฟูทีมเต็มพลังและท้าทายใหม่!`
+        hadAutoStage
+          ? `พ่ายแพ้ต่อ ${raidBoss.bossNameThai} Wave ${waveRef.current} — หยุดระบบอัตโนมัติชั่วคราว`
+          : `พ่ายแพ้ต่อ ${raidBoss.bossNameThai} Wave ${waveRef.current}`
       );
-      world.bossSkillVfx = [];
-      world.lootOrbs = [];
-      world.heroes = buildHeroCombatUnits(curProfile);
-      world.enemies = spawnElementalRaidEnemies(rElem, waveRef.current);
-      resetBattleStats(world);
+      setDefeatSummaryModal({
+        mode: 'ElementalRaid',
+        titleThai: `พ่ายแพ้ · ${raidBoss.bossNameThai}`,
+        subtitleThai: `${raidBoss.raidNameThai} · Wave ${waveRef.current}`,
+        noteThai: hadAutoStage
+          ? 'ระบบเล่นอัตโนมัติหยุดทำงานชั่วคราวเมื่อพ่ายแพ้ — อัปเกรดทีมหรือลองท้าทายใหม่อีกครั้ง'
+          : 'ลองจัดทีมชนะทางธาตุ หรืออัปเกรดอุปกรณ์ก่อนท้าทายใหม่อีกครั้ง',
+        retryLabelThai: `ท้าทาย Wave ${waveRef.current} ใหม่`,
+        wave: waveRef.current,
+        raidElement: rElem,
+      });
       syncSquadHudNow();
       return;
     }
 
     if (curMode === 'LightEvoDungeon') {
       // NEVER deduct Evolution Keys on defeat!
-      showToast('พ่ายแพ้ในดันอีโวธาตุแสง — ไม่เสียกุญแจดันเจี้ยน! รีเซ็ตเวฟ 1/3');
-      waveRef.current = 1;
-      setWave(1);
-      triggerWaveBanner(1, {
-        isBoss: false,
-        titleOverride: `ดันอีโวธาตุแสง · เวฟ 1/${EVO_DUNGEON_WAVES}`,
-        subtitleOverride: 'แพ้ไม่เสียกุญแจ · ฟื้นฟูทีมเต็มพลัง!',
+      showToast(
+        hadAutoStage
+          ? 'พ่ายแพ้ในดันอีโวธาตุแสง — ไม่เสียกุญแจ! หยุดเล่นซ้ำอัตโนมัติ'
+          : 'พ่ายแพ้ในดันอีโวธาตุแสง — ไม่เสียกุญแจดันเจี้ยน!'
+      );
+      setDefeatSummaryModal({
+        mode: 'LightEvoDungeon',
+        titleThai: 'พ่ายแพ้ · ดันอีโวธาตุแสง',
+        subtitleThai: `ล้มเหลวที่เวฟ ${waveRef.current}/${EVO_DUNGEON_WAVES}`,
+        noteThai: 'แพ้ไม่เสียกุญแจดันเจี้ยน! ปรับทีมหรืออัปเกรดฮีโร่แล้วลองใหม่ได้ทันที',
+        retryLabelThai: 'เริ่มเวฟ 1 ใหม่',
+        wave: 1,
       });
-      world.heroes = buildHeroCombatUnits(curProfile);
-      world.enemies = spawnLightEvoDungeonEnemies(1);
-      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -1692,17 +2089,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     if (curMode === 'GearDungeon') {
       // NEVER deduct Dungeon Keys on defeat!
       const curTier = gearDungeonTierRef.current;
-      showToast(`พ่ายแพ้ในคลังแสงโบราณ ระดับ ${curTier} — ไม่เสียกุญแจดันเจี้ยน! รีเซ็ตเวฟ 1/3`);
-      waveRef.current = 1;
-      setWave(1);
-      triggerWaveBanner(1, {
-        isBoss: false,
-        titleOverride: `คลังแสงโบราณ ระดับ ${curTier} · เวฟ 1/${GEAR_DUNGEON_WAVES}`,
-        subtitleOverride: 'แพ้ไม่เสียกุญแจ · ฟื้นฟูทีมเต็มพลัง!',
+      showToast(
+        hadAutoStage
+          ? `พ่ายแพ้ในคลังแสงโบราณ ระดับ ${curTier} — ไม่เสียกุญแจ! หยุดเล่นซ้ำอัตโนมัติ`
+          : `พ่ายแพ้ในคลังแสงโบราณ ระดับ ${curTier} — ไม่เสียกุญแจดันเจี้ยน!`
+      );
+      setDefeatSummaryModal({
+        mode: 'GearDungeon',
+        titleThai: `พ่ายแพ้ · คลังแสงโบราณ ระดับ ${curTier}`,
+        subtitleThai: `ล้มเหลวที่เวฟ ${waveRef.current}/${GEAR_DUNGEON_WAVES}`,
+        noteThai: 'แพ้ไม่เสียกุญแจดันเจี้ยน! ลองปรับทีมหรือลองระดับที่เหมาะสมก่อนได้',
+        retryLabelThai: 'เริ่มเวฟ 1 ใหม่',
+        wave: 1,
+        gearTier: curTier,
       });
-      world.heroes = buildHeroCombatUnits(curProfile);
-      world.enemies = spawnGearDungeonEnemies(curTier, 1);
-      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -1711,15 +2111,32 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const curCh = storyChapterRef.current;
       const curSt = storyStageRef.current;
       const chDef = getStoryChapter(curCh);
-      showToast(`พ่ายแพ้ที่ด่าน ${curCh}-${curSt} — ฟื้นฟูทีมเต็มพลังและเริ่มด่านใหม่!`);
-      triggerWaveBanner(getStoryStageIndex(curCh, curSt), {
-        isBoss: curSt === STORY_STAGES_PER_CHAPTER,
-        titleOverride: `ด่าน ${curCh}-${curSt}`,
-        subtitleOverride: chDef.titleThai,
+      const stageId = getStoryStageId(curCh, curSt);
+      const nextPos = getNextStoryStage(curCh, curSt);
+      showToast(
+        hadAutoStage
+          ? `พ่ายแพ้ที่ด่าน ${stageId} — หยุดระบบด่านอัตโนมัติชั่วคราว`
+          : `พ่ายแพ้ที่ด่าน ${stageId}`
+      );
+      setStoryOutcomeModal({
+        kind: 'defeat',
+        chapter: curCh,
+        stage: curSt,
+        nextChapter: nextPos.chapter,
+        nextStage: nextPos.stage,
+        isFinalCleared: nextPos.isFinalCleared,
+        stageId,
+        chapterTitleThai: chDef.titleThai,
+        isChapterBoss: curSt === STORY_STAGES_PER_CHAPTER,
+        gold: 0,
+        gems: 0,
+        exp: 0,
+        enhanceStones: 0,
+        elementalStones: 0,
+        element: chDef.element,
+        isFirstClear: false,
+        autoCountdownKind: null,
       });
-      world.heroes = buildHeroCombatUnits(curProfile);
-      world.enemies = spawnStoryStageEnemies(curCh, curSt);
-      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -1733,11 +2150,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     waveRef.current = retryWave;
     setWave(retryWave);
     triggerWaveBanner(retryWave);
-    world.heroes = buildHeroCombatUnits(curProfile);
+    world.heroes = buildHeroCombatUnits(activeProfile);
     world.enemies = spawnWaveEnemies(retryWave, curMode);
     resetBattleStats(world);
     syncSquadHudNow();
-  }, [showToast, syncSquadHudNow, triggerWaveBanner]);
+  }, [clearAutoStageTimer, showToast, syncSquadHudNow, triggerWaveBanner]);
 
   const handleEnemyKilled = useCallback((isBoss: boolean) => {
     setProfile((prev) => {
@@ -1770,6 +2187,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         !raidVictoryOpenRef.current &&
         !evoDungeonVictoryOpenRef.current &&
         !gearDungeonVictoryOpenRef.current &&
+        !storyOutcomeOpenRef.current &&
+        !defeatSummaryOpenRef.current &&
+        !worldBossResultOpenRef.current &&
         worldRef.current
       ) {
         const curProfile = profileRef.current;
@@ -1786,6 +2206,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           onEnemyKilled: handleEnemyKilled,
           onWaveWin: handleWaveWin,
           onWaveLose: handleWaveLose,
+          onWorldBossFinish: (res) => {
+            void worldBossFinishRef.current(res);
+          },
         });
 
         hudSyncAccum += rawDt;
@@ -2114,16 +2537,28 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
   const handleSummon = (
     count: 1 | 10,
-    bannerType: 'limited' | 'standard' = 'limited'
+    bannerType: GachaBannerType = 'limited'
   ): SummonPullResult[] | null => {
-    const cost = count === 10 ? 900 : 100;
-    if (profile.gems < cost) {
-      showToast(`เพชรไม่เพียงพอ (ต้องการ ${cost} เพชร)`);
+    if (bannerType === 'limited' && Date.now() >= profile.limitedBannerEndTimestamp) {
+      showToast('ตู้ลิมิเต็ดเฟิ่งหวงสิ้นสุดลงแล้ว กรุณาเลือกตู้ถาวรหรือตู้เรตอัป');
+      return null;
+    }
+    const cost = count === 10 ? SUMMON_COST_TEN : SUMMON_COST_SINGLE;
+    const useLimitedTicket =
+      bannerType === 'limited' && (profile.limitedTickets ?? 0) >= count;
+    if (!useLimitedTicket && profile.gems < cost) {
+      showToast(
+        bannerType === 'limited'
+          ? `ตั๋วอัญเชิญลิมิเต็ดและเพชรไม่เพียงพอ (ต้องการตั๋ว ${count} ใบ หรือ ${cost.toLocaleString()} เพชร)`
+          : `เพชรไม่เพียงพอ (ต้องการ ${cost.toLocaleString()} เพชร)`
+      );
       return null;
     }
 
     let ssrPity = profile.pityCount;
     let urPity = profile.urPityCount;
+    let limitedGuaranteeNextUr = Boolean(profile.limitedGuaranteeNextUr);
+    let rateUpGuaranteeNextUr = Boolean(profile.rateUpGuaranteeNextUr);
     let totalPulls = profile.totalPulls;
     let soulShards = profile.soulShards;
     let starFragments = profile.starFragments;
@@ -2132,14 +2567,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const results: SummonPullResult[] = [];
     let gotSRPlus = false;
 
-    const bannerRates =
-      bannerType === 'limited' ? GACHA_BANNER_RATES.limited : GACHA_BANNER_RATES.standard;
-    const { hero: featuredUrHero, allUrHeroes } = getFeaturedRateUpUrHero(Date.now());
-    const nonFeaturedUrHeroes = allUrHeroes.filter((h) => h.id !== featuredUrHero.id);
+    const bannerRates = GACHA_BANNER_RATES[bannerType];
+    const limitedHero = HEROES[LIMITED_BANNER_HERO_ID];
+    const standardUrPool = getGachaPoolByRarity('UR');
+    const hourlyRateUp = getFeaturedRateUpUrHero(Date.now());
+    const featuredHourlyUr = hourlyRateUp.hero;
+    const offBannerHourlyUrPool = standardUrPool.filter((h) => h.id !== featuredHourlyUr.id);
 
-    // Exact Rebalanced Dual-Banner Drop Rates:
-    // Both Banners: UR 1%, SSR 10%, SR 25%, R 64%
-    // Limited UR Rate-Up Banner: 75% Featured UR / 25% other non-excluded URs when rolling UR
+    // Shared 80-Pull UR Pity across Limited, Standard & Hourly Rate-Up Banners
+    // Limited Fenghuang & Hourly Rate-Up Banners: 50% featured UR on UR pull; guaranteed on next UR if missed!
     const rollRarity = (forceSR: boolean, hitSSRPity: boolean, hitURPity: boolean): RarityType => {
       if (hitURPity) return 'UR';
       if (hitSSRPity) return Math.random() <= 0.12 ? 'UR' : 'SSR';
@@ -2178,20 +2614,37 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       }
 
       let picked = HERO_LIST[0];
-      if (rarity === 'UR' && bannerType === 'limited') {
-        // 75% Featured Hourly Rate-Up UR, 25% split evenly among all other UR heroes
+      if (rarity === 'UR' && bannerType === 'limited' && limitedHero) {
+        // 50/50 Limited Fenghuang rate-up, guaranteed on next UR if previously missed
         if (
+          limitedGuaranteeNextUr ||
           Math.random() < GACHA_BANNER_RATES.limited.featuredUrShare ||
-          nonFeaturedUrHeroes.length === 0
+          standardUrPool.length === 0
         ) {
-          picked = featuredUrHero;
+          picked = limitedHero;
+          limitedGuaranteeNextUr = false;
         } else {
           picked =
-            nonFeaturedUrHeroes[Math.floor(Math.random() * nonFeaturedUrHeroes.length)] ??
-            featuredUrHero;
+            standardUrPool[Math.floor(Math.random() * standardUrPool.length)] ?? limitedHero;
+          limitedGuaranteeNextUr = true;
+        }
+      } else if (rarity === 'UR' && bannerType === 'rateup' && featuredHourlyUr) {
+        // Hourly Rotating UR Rate-Up Banner: 50% featured hourly UR, guaranteed on next UR if missed
+        if (
+          rateUpGuaranteeNextUr ||
+          Math.random() < GACHA_BANNER_RATES.rateup.featuredUrShare ||
+          offBannerHourlyUrPool.length === 0
+        ) {
+          picked = featuredHourlyUr;
+          rateUpGuaranteeNextUr = false;
+        } else {
+          picked =
+            offBannerHourlyUrPool[Math.floor(Math.random() * offBannerHourlyUrPool.length)] ??
+            featuredHourlyUr;
+          rateUpGuaranteeNextUr = true;
         }
       } else {
-        // Strictly exclude gachaExcluded heroes (e.g. Goku (God) UR) and SECRET heroes from Gacha pools
+        // Standard pool strictly excludes limitedExclusive (Fenghuang), gachaExcluded (Goku God/UI), and SECRET heroes
         let pool = getGachaPoolByRarity(rarity);
         if (pool.length === 0) {
           pool = getGachaPoolByRarity('SR');
@@ -2262,9 +2715,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     const updated = incrementQuestMetrics(
       {
         ...profile,
-        gems: profile.gems - cost,
+        gems: useLimitedTicket ? profile.gems : profile.gems - cost,
+        limitedTickets: useLimitedTicket
+          ? Math.max(0, (profile.limitedTickets ?? 0) - count)
+          : (profile.limitedTickets ?? 0),
         pityCount: ssrPity,
         urPityCount: urPity,
+        limitedGuaranteeNextUr,
+        rateUpGuaranteeNextUr,
         totalPulls,
         soulShards,
         starFragments,
@@ -2469,8 +2927,320 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     );
   };
 
+  const handleToggleAutoNextStage = useCallback(() => {
+    soundFX.playUiClick();
+    const cur = profileRef.current;
+    const nextVal = !cur.settings.autoNextStage;
+    const updated: PlayerProfile = {
+      ...cur,
+      settings: {
+        ...cur.settings,
+        autoNextStage: nextVal,
+        autoRepeatStage: nextVal ? false : cur.settings.autoRepeatStage,
+      },
+    };
+    if (!nextVal) {
+      clearAutoStageTimer();
+    }
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    setStoryOutcomeModal((prev) =>
+      prev && prev.kind === 'victory'
+        ? {
+            ...prev,
+            autoCountdownKind:
+              nextVal && !prev.isFinalCleared
+                ? 'next'
+                : updated.settings.autoRepeatStage
+                  ? 'repeat'
+                  : null,
+          }
+        : prev
+    );
+    showToast(
+      nextVal
+        ? 'เปิดด่านถัดไปอัตโนมัติ (ปิดเล่นซ้ำอัตโนมัติ)'
+        : 'ปิดด่านถัดไปอัตโนมัติแล้ว'
+    );
+  }, [clearAutoStageTimer, showToast]);
+
+  const handleToggleAutoRepeatStage = useCallback(() => {
+    soundFX.playUiClick();
+    const cur = profileRef.current;
+    const nextVal = !cur.settings.autoRepeatStage;
+    const updated: PlayerProfile = {
+      ...cur,
+      settings: {
+        ...cur.settings,
+        autoRepeatStage: nextVal,
+        autoNextStage: nextVal ? false : cur.settings.autoNextStage,
+      },
+    };
+    if (!nextVal) {
+      clearAutoStageTimer();
+    }
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    setStoryOutcomeModal((prev) =>
+      prev && prev.kind === 'victory'
+        ? {
+            ...prev,
+            autoCountdownKind: nextVal
+              ? 'repeat'
+              : updated.settings.autoNextStage && !prev.isFinalCleared
+                ? 'next'
+                : null,
+          }
+        : prev
+    );
+    showToast(
+      nextVal
+        ? 'เปิดเล่นซ้ำด่านนี้อัตโนมัติ (ปิดด่านถัดไปอัตโนมัติ)'
+        : 'ปิดเล่นซ้ำด่านนี้อัตโนมัติแล้ว'
+    );
+  }, [clearAutoStageTimer, showToast]);
+
+  // ==================== IDLE / AFK CHEST & SCREEN WAKE LOCK HANDLERS ====================
+  const releaseScreenWakeLock = useCallback(async () => {
+    const sentinel = wakeLockSentinelRef.current;
+    wakeLockSentinelRef.current = null;
+    if (sentinel) {
+      try {
+        if (!sentinel.released) {
+          await sentinel.release();
+        }
+      } catch {
+        // Ignore release errors
+      }
+    }
+    setWakeLockStatus('idle');
+  }, []);
+
+  const requestScreenWakeLock = useCallback(async () => {
+    try {
+      const nav = navigator as Navigator & {
+        wakeLock?: {
+          request: (type: 'screen') => Promise<WakeLockSentinelLike>;
+        };
+      };
+      if (!nav.wakeLock || typeof nav.wakeLock.request !== 'function') {
+        setWakeLockStatus('unsupported');
+        return false;
+      }
+      if (wakeLockSentinelRef.current && !wakeLockSentinelRef.current.released) {
+        setWakeLockStatus('active');
+        return true;
+      }
+      const sentinel = await nav.wakeLock.request('screen');
+      wakeLockSentinelRef.current = sentinel;
+      setWakeLockStatus('active');
+      sentinel.addEventListener?.('release', () => {
+        if (wakeLockSentinelRef.current === sentinel) {
+          wakeLockSentinelRef.current = null;
+        }
+        if (!activeAfkModeRef.current) {
+          setWakeLockStatus('idle');
+        }
+      });
+      return true;
+    } catch {
+      setWakeLockStatus('unsupported');
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    const onWakeVisibility = () => {
+      if (document.visibilityState === 'visible' && activeAfkModeRef.current) {
+        void requestScreenWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onWakeVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onWakeVisibility);
+      void releaseScreenWakeLock();
+    };
+  }, [requestScreenWakeLock, releaseScreenWakeLock]);
+
+  const handleToggleActiveAfkMode = useCallback(() => {
+    soundFX.playUiClick();
+    if (!activeAfkModeRef.current) {
+      setActiveAfkMode(true);
+      activeAfkModeRef.current = true;
+      setAfkSessionSeconds(0);
+      setAfkSessionGold(0);
+      setAfkSessionGems(0);
+
+      const cur = profileRef.current;
+      const shouldEnableAutoNext = !cur.settings.autoNextStage && !cur.settings.autoRepeatStage;
+      if (!cur.settings.autoBattle || shouldEnableAutoNext) {
+        const updated: PlayerProfile = {
+          ...cur,
+          settings: {
+            ...cur.settings,
+            autoBattle: true,
+            autoNextStage: shouldEnableAutoNext ? true : cur.settings.autoNextStage,
+          },
+        };
+        profileRef.current = updated;
+        setProfile(updated);
+        saveProfile(updated);
+      }
+
+      void requestScreenWakeLock().then((ok) => {
+        showToast(
+          ok
+            ? 'เปิดโหมด AFK จอค้าง (Wake Lock + Auto Skill/Stage) แล้ว!'
+            : 'เปิดโหมดฟาร์ม AFK ต่อเนื่อง (Auto Skill/Stage) แล้ว!'
+        );
+      });
+    } else {
+      setActiveAfkMode(false);
+      activeAfkModeRef.current = false;
+      setOledDimmerOpen(false);
+      void releaseScreenWakeLock();
+      showToast('ปิดโหมด AFK จอค้างแล้ว');
+    }
+  }, [releaseScreenWakeLock, requestScreenWakeLock, showToast]);
+
+  const applyAfkGrant = useCallback(
+    (kind: 'claim' | 'quick2h'): AfkClaimSummaryResult | null => {
+      const nowMs = Date.now();
+      const cur = refreshQuestResets(profileRef.current, new Date(nowMs));
+
+      if (kind === 'quick2h') {
+        const usedToday = Math.max(0, cur.quickAfkCountToday ?? 0);
+        if (usedToday >= AFK_QUICK_FARM_MAX_DAILY) {
+          showToast(`ใช้ฟาร์มด่วน 2 ชม. ครบ ${AFK_QUICK_FARM_MAX_DAILY} ครั้งของวันนี้แล้ว!`);
+          return null;
+        }
+        if (cur.gems < AFK_QUICK_FARM_GEM_COST) {
+          showToast(`เพชรไม่พอ (ต้องการ ${AFK_QUICK_FARM_GEM_COST} เพชร)`);
+          return null;
+        }
+      }
+
+      const preview = computeAfkAccumulatedPreview(
+        cur,
+        nowMs,
+        kind === 'quick2h' ? AFK_QUICK_FARM_SECONDS : undefined
+      );
+      if (kind === 'claim' && preview.elapsedSeconds < 60) {
+        showToast('ต้องสะสมเวลา AFK อย่างน้อย 1 นาทีจึงจะรับได้');
+        return null;
+      }
+
+      const bonusLoot = rollAfkBonusLoot(preview.rates.stageIndex, preview.lootRolls);
+      const newGearItems = bonusLoot.droppedGearTemplateIds.map((tplId, idx) => {
+        const uid = `afk-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 6)}`;
+        return {
+          uid,
+          instanceId: uid,
+          templateId: tplId,
+          level: 0,
+          limitBroken: false,
+          equippedHeroId: null,
+        };
+      });
+
+      let nextExp = cur.exp + preview.exp;
+      let nextLevel = cur.level;
+      let levelUps = 0;
+      let bonusLevelGems = 0;
+      const nextOwned = { ...cur.ownedHeroes };
+
+      while (nextExp >= getExpNeeded(nextLevel)) {
+        nextExp -= getExpNeeded(nextLevel);
+        nextLevel += 1;
+        levelUps += 1;
+        bonusLevelGems += 50;
+        for (const key of Object.keys(nextOwned)) {
+          const hero = nextOwned[key];
+          nextOwned[key] = {
+            ...hero,
+            level: Math.min(hero.levelCap, Math.max(hero.level, nextLevel)),
+          };
+        }
+      }
+
+      const gemDelta =
+        preview.gems +
+        bonusLevelGems -
+        (kind === 'quick2h' ? AFK_QUICK_FARM_GEM_COST : 0);
+
+      const updated: PlayerProfile = {
+        ...cur,
+        gold: cur.gold + preview.gold,
+        gems: Math.max(0, cur.gems + gemDelta),
+        level: nextLevel,
+        exp: nextExp,
+        ownedHeroes: nextOwned,
+        gokuEvoStones: (cur.gokuEvoStones ?? 0) + bonusLoot.gokuEvoStones,
+        gearInventory: [...cur.gearInventory, ...newGearItems],
+        lastAfkClaimTimestamp: kind === 'claim' ? nowMs : cur.lastAfkClaimTimestamp,
+        lastSavedTimestamp: nowMs,
+        quickAfkCountToday:
+          kind === 'quick2h' ? Math.max(0, cur.quickAfkCountToday ?? 0) + 1 : (cur.quickAfkCountToday ?? 0),
+        quickAfkDateKey: getLocalDateKey(new Date(nowMs)),
+      };
+
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updated;
+      setProfile(updated);
+      saveProfile(updated);
+      void saveToCloudNow(updated, true);
+      setAfkNowMs(nowMs);
+
+      if (levelUps > 0) {
+        rebuildSquadInArena(updated);
+      }
+      if (activeAfkModeRef.current) {
+        setAfkSessionGold((prev) => prev + preview.gold);
+        const netPositiveGems = preview.gems + bonusLevelGems;
+        if (netPositiveGems > 0) {
+          setAfkSessionGems((prev) => prev + netPositiveGems);
+        }
+      }
+
+      soundFX.playWaveClear();
+      const stoneNote =
+        bonusLoot.gokuEvoStones > 0 ? ` · +${bonusLoot.gokuEvoStones} หินอีโวโกคู` : '';
+      const gearNote =
+        newGearItems.length > 0 ? ` · +${newGearItems.length} อุปกรณ์` : '';
+      showToast(
+        `${kind === 'quick2h' ? 'ฟาร์มด่วน 2 ชม.' : 'รับหีบ AFK'} สำเร็จ! +${preview.gold.toLocaleString()} ทอง · +${preview.gems + bonusLevelGems} เพชร${stoneNote}${gearNote}`
+      );
+
+      return {
+        kind,
+        elapsedSeconds: preview.elapsedSeconds,
+        gold: preview.gold,
+        exp: preview.exp,
+        gems: preview.gems,
+        levelUps,
+        bonusLevelGems,
+        gokuEvoStones: bonusLoot.gokuEvoStones,
+        droppedGearTemplateIds: bonusLoot.droppedGearTemplateIds,
+      };
+    },
+    [rebuildSquadInArena, saveToCloudNow, showToast]
+  );
+
+  const handleClaimAfkRewards = useCallback(
+    () => applyAfkGrant('claim'),
+    [applyAfkGrant]
+  );
+
+  const handleQuickAfkFarm = useCallback(
+    () => applyAfkGrant('quick2h'),
+    [applyAfkGrant]
+  );
+
   const handleStartStoryStage = (chapter: number, stage: number) => {
-    const ch = Math.max(1, Math.min(6, Math.floor(chapter) || 1));
+    clearAutoStageTimer();
+    const ch = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
     const st = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
     const stageIdx = getStoryStageIndex(ch, st);
     const chDef = getStoryChapter(ch);
@@ -2478,6 +3248,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
     setBossWarning(null);
     setIsPaused(false);
     pausedRef.current = false;
@@ -2538,6 +3311,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleStartLightEvoDungeon = (): boolean => {
+    clearAutoStageTimer();
     const nowMs = Date.now();
     const cur = syncEvoKeyRegen(profileRef.current, nowMs);
     if (
@@ -2556,6 +3330,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
     setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
     setBossWarning(null);
     setIsPaused(false);
     pausedRef.current = false;
@@ -2575,6 +3351,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleStartGearDungeon = (tier: number): boolean => {
+    clearAutoStageTimer();
     const safeTier = Math.max(1, Math.min(4, Math.floor(tier) || 1));
     const tierDef = getGearDungeonTierDef(safeTier);
     const nowMs = Date.now();
@@ -2595,6 +3372,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
     setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
     setBossWarning(null);
     setIsPaused(false);
     pausedRef.current = false;
@@ -2953,7 +3732,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     return { ok: true, heroId: recipe.targetHeroId, isDuplicate, message: msg };
   };
 
-  const handleSwitchMode = (nextMode: Exclude<GameMode, 'ElementalRaid'>) => {
+  const handleSwitchMode = (nextMode: Exclude<GameMode, 'ElementalRaid' | 'WorldBoss'>) => {
+    clearAutoStageTimer();
+    setWorldBossResultModal(null);
     if (nextMode === 'Campaign') {
       handleStartStoryStage(profile.maxStoryChapter || 1, profile.maxStoryStage || 1);
       return;
@@ -2969,6 +3750,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
     setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
     setBossWarning(null);
     setMode(nextMode);
     modeRef.current = nextMode;
@@ -3003,6 +3786,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const resumeFloorNote = (w: number) => w > 1;
 
   const handleRestartInfiniteFromWave1 = () => {
+    clearAutoStageTimer();
     const cur = profileRef.current;
     const updated: PlayerProfile = {
       ...cur,
@@ -3018,6 +3802,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     currentInfiniteWaveRef.current = 1;
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
     setBossWarning(null);
     setMode('Endless');
     modeRef.current = 'Endless';
@@ -3030,9 +3817,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const handleStartElementalRaid = (element: ElementType, targetWave: number) => {
+    clearAutoStageTimer();
     const safeWave = Math.max(1, Math.min(200, Math.floor(targetWave)));
     const enrageTier = Math.floor(safeWave / 5);
     setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
     setBossWarning(null);
     setIsPaused(false);
     pausedRef.current = false;
@@ -3049,10 +3841,239 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       titleOverride: `RAID WAVE ${safeWave}`,
       subtitleOverride: `${raidBoss.bossNameThai}${enrageTier > 0 ? ` · Enrage Lv.${enrageTier}` : ''}`,
     });
-    worldRef.current = createCombatWorld(profile, safeWave, 'ElementalRaid', element, 'Normal');
+    worldRef.current = createCombatWorld(
+      profileRef.current,
+      safeWave,
+      'ElementalRaid',
+      element,
+      'Normal'
+    );
     syncSquadHudNow();
     showToast(`เข้าท้าทาย ${raidBoss.bossNameThai} (Wave ${safeWave})!`);
   };
+
+  const handleStartWorldBoss = async () => {
+    clearAutoStageTimer();
+    const snap = (await refreshWorldBoss(false)) ?? worldBossSnap;
+    const boss = snap?.boss;
+    if (!boss || boss.currentHp <= 0) {
+      showToast('บอสโลกถูกปราบไปแล้ว! รอบอสเกิดใหม่หรือรับรางวัลปราบบอสโลก');
+      setActiveTab('Events');
+      return;
+    }
+
+    setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
+    setWorldBossResultModal(null);
+    setBossWarning(null);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setMode('WorldBoss');
+    modeRef.current = 'WorldBoss';
+    setActiveTab('Play');
+
+    triggerWaveBanner(1, {
+      isBoss: true,
+      titleOverride: 'WORLD BOSS RAID',
+      subtitleOverride: `${WORLD_BOSS_CONFIG.nameThai} · โจมตีสุดกำลัง 60 วินาที!`,
+    });
+    worldRef.current = createCombatWorld(
+      profileRef.current,
+      1,
+      'WorldBoss',
+      'Dark',
+      'Normal',
+      storyChapterRef.current,
+      storyStageRef.current,
+      gearDungeonTierRef.current,
+      { currentHp: boss.currentHp, maxHp: boss.maxHp }
+    );
+    syncSquadHudNow();
+    showToast(`เข้าท้าทายบอสโลก ${WORLD_BOSS_CONFIG.nameThai} (60 วินาที)!`);
+  };
+
+  const handleWorldBossFinish = async (res: WorldBossFinishPayload) => {
+    const cur = profileRef.current;
+    const dmg = Math.max(1, Math.round(res.damageDealt));
+    const gemsEarned = calculateWorldBossParticipationGems(dmg);
+    const activeCycleId = worldBossSnap?.boss.cycleId ?? 'active';
+    const prevCycleDmg =
+      cur.worldBossLocalCycleId === activeCycleId ? (cur.worldBossLocalDamage ?? 0) : 0;
+
+    const updatedProfile = incrementQuestMetrics(
+      {
+        ...cur,
+        gems: cur.gems + gemsEarned,
+        totalDamageDealt: (cur.totalDamageDealt ?? 0) + dmg,
+        worldBossLocalCycleId: activeCycleId,
+        worldBossLocalDamage: prevCycleDmg + dmg,
+      },
+      { enemiesKilled: res.bossDefeated ? 1 : 0 }
+    );
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updatedProfile;
+    setProfile(updatedProfile);
+    saveProfile(updatedProfile);
+    void saveToCloudNow(updatedProfile, true);
+
+    const playerKey = getEffectivePlayerId();
+    const displayName =
+      updatedProfile.playerName?.trim() || authSessionRef.current?.username?.trim() || 'ผู้กล้า';
+    const avatarHeroId = resolvePlayerAvatarHeroId(updatedProfile);
+
+    // Immediately reflect deducted HP and cumulative damage in React state before awaiting Supabase
+    setWorldBossSnap((prev) => {
+      if (!prev) return prev;
+      const nextHp = Math.max(0, prev.boss.currentHp - dmg);
+      const nextRespawn =
+        nextHp === 0
+          ? prev.boss.respawnAt ??
+            new Date(Date.now() + WORLD_BOSS_CONFIG.respawnDurationMs).toISOString()
+          : prev.boss.respawnAt;
+      const prevPlayerTotal = prev.playerEntry?.totalDamage ?? prevCycleDmg;
+      const updatedEntry = {
+        userId: playerKey,
+        playerName: displayName,
+        avatarHeroId,
+        totalDamage: prevPlayerTotal + dmg,
+        claimedKillReward: prev.playerEntry?.claimedKillReward ?? false,
+        updatedAt: new Date().toISOString(),
+        isCurrentPlayer: true,
+      };
+      const mergedBoard = [
+        ...prev.leaderboard.filter((e) => e.userId !== playerKey),
+        updatedEntry,
+      ]
+        .sort((a, b) => b.totalDamage - a.totalDamage)
+        .slice(0, 20);
+      return {
+        boss: {
+          ...prev.boss,
+          currentHp: nextHp,
+          respawnAt: nextRespawn,
+          cycleId: nextRespawn ?? 'active',
+        },
+        leaderboard: mergedBoard,
+        playerEntry: updatedEntry,
+      };
+    });
+
+    const nextSnap = await submitWorldBossDamage({
+      userId: playerKey,
+      playerName: displayName,
+      avatarHeroId,
+      damageDealt: dmg,
+    });
+    setWorldBossSnap(nextSnap);
+
+    const updatedCurrentHp = nextSnap.boss.currentHp;
+    const bossNowDefeated = res.bossDefeated || updatedCurrentHp <= 0;
+    if (bossNowDefeated) {
+      soundFX.playVictoryFanfare();
+    } else {
+      soundFX.playWaveClear();
+    }
+
+    setWorldBossResultModal({
+      damageDealt: dmg,
+      gemsEarned,
+      bossDefeated: bossNowDefeated,
+      squadWiped: res.squadWiped,
+      updatedCurrentHp,
+      maxHp: nextSnap.boss.maxHp,
+      totalAccumulatedDamage:
+        nextSnap.playerEntry?.totalDamage ?? prevCycleDmg + dmg,
+    });
+  };
+
+  const worldBossFinishRef = useRef(handleWorldBossFinish);
+  worldBossFinishRef.current = handleWorldBossFinish;
+
+  const starterActionsRef = useRef({
+    startStory: handleStartStoryStage,
+    startEvo: handleStartLightEvoDungeon,
+    startGear: handleStartGearDungeon,
+    startRaid: handleStartElementalRaid,
+  });
+  starterActionsRef.current = {
+    startStory: handleStartStoryStage,
+    startEvo: handleStartLightEvoDungeon,
+    startGear: handleStartGearDungeon,
+    startRaid: handleStartElementalRaid,
+  };
+
+  // 1.5-second Auto-Next Stage / Auto-Repeat Stage Victory Countdown Loop
+  useEffect(() => {
+    clearAutoStageTimer();
+    if (activeTab !== 'Play') return;
+    const autoNext = Boolean(profile.settings.autoNextStage);
+    const autoRepeat = Boolean(profile.settings.autoRepeatStage);
+    if (!autoNext && !autoRepeat) return;
+
+    if (storyOutcomeModal && storyOutcomeModal.kind === 'victory') {
+      if (autoRepeat) {
+        autoStageTimerRef.current = window.setTimeout(() => {
+          starterActionsRef.current.startStory(storyOutcomeModal.chapter, storyOutcomeModal.stage);
+        }, 1500);
+      } else if (autoNext && !storyOutcomeModal.isFinalCleared) {
+        autoStageTimerRef.current = window.setTimeout(() => {
+          starterActionsRef.current.startStory(
+            storyOutcomeModal.nextChapter,
+            storyOutcomeModal.nextStage
+          );
+        }, 1500);
+      }
+      return;
+    }
+
+    if (evoDungeonVictory && autoRepeat && evoDungeonVictory.keysLeft > 0) {
+      autoStageTimerRef.current = window.setTimeout(() => {
+        const ok = starterActionsRef.current.startEvo();
+        if (!ok) {
+          setEvoDungeonVictory(null);
+        }
+      }, 1500);
+      return;
+    }
+
+    if (gearDungeonVictory && autoRepeat && gearDungeonVictory.keysLeft > 0) {
+      autoStageTimerRef.current = window.setTimeout(() => {
+        const ok = starterActionsRef.current.startGear(gearDungeonVictory.tier);
+        if (!ok) {
+          setGearDungeonVictory(null);
+        }
+      }, 1500);
+      return;
+    }
+
+    if (raidVictoryLoot) {
+      if (autoRepeat) {
+        autoStageTimerRef.current = window.setTimeout(() => {
+          starterActionsRef.current.startRaid(raidVictoryLoot.element, raidVictoryLoot.wave);
+        }, 1500);
+      } else if (autoNext) {
+        autoStageTimerRef.current = window.setTimeout(() => {
+          starterActionsRef.current.startRaid(
+            raidVictoryLoot.element,
+            raidVictoryLoot.wave + 1
+          );
+        }, 1500);
+      }
+    }
+  }, [
+    activeTab,
+    storyOutcomeModal,
+    evoDungeonVictory,
+    gearDungeonVictory,
+    raidVictoryLoot,
+    profile.settings.autoNextStage,
+    profile.settings.autoRepeatStage,
+    clearAutoStageTimer,
+  ]);
 
   const handleClaimQuest = (category: QuestCategory, questId: string) => {
     const res = claimQuestById(profileRef.current, category, questId);
@@ -3376,6 +4397,133 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     return { ok: true, message: msg };
   };
 
+  const handleClaimLimitedLoginDay = (): LimitedLoginClaimResult | null => {
+    const cur = profileRef.current;
+    if (!canClaimLimitedLoginEvent(cur)) {
+      showToast(
+        (cur.loginEventDay ?? 0) >= LIMITED_TICKET_LOGIN_REWARDS.length
+          ? 'คุณรับตั๋วอัญเชิญลิมิเต็ดครบทั้ง 7 วัน (10 ใบ) แล้ว!'
+          : 'คุณรับตั๋วอัญเชิญลิมิเต็ดของวันนี้ไปแล้ว กลับมาใหม่พรุ่งนี้!'
+      );
+      return null;
+    }
+
+    const nextDay = (cur.loginEventDay ?? 0) + 1;
+    const reward = LIMITED_TICKET_LOGIN_REWARDS[nextDay - 1];
+    if (!reward) return null;
+
+    const todayKey = getLocalDateKey();
+    const totalTicketsNow = (cur.limitedTickets ?? 0) + reward.tickets;
+    const updated: PlayerProfile = {
+      ...cur,
+      limitedTickets: totalTicketsNow,
+      loginEventDay: nextDay,
+      lastLoginEventClaimDate: todayKey,
+    };
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    soundFX.playWaveClear();
+    showToast(`รับตั๋วอัญเชิญลิมิเต็ด วันที่ ${nextDay} สำเร็จ! (+${reward.tickets} ใบ)`);
+    return {
+      day: nextDay,
+      tickets: reward.tickets,
+      totalTicketsNow,
+      isGrandDay: Boolean(reward.highlight),
+    };
+  };
+
+  const handleClaimWorldBossKillReward = async (): Promise<{ ok: boolean; message?: string }> => {
+    const snap = worldBossSnap ?? (await refreshWorldBoss(false));
+    if (!snap || snap.boss.currentHp > 0) {
+      const msg = 'บอสโลกยังไม่ถูกปราบ ร่วมมือกันโจมตีให้ HP เหลือ 0 ก่อน!';
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+
+    const cur = profileRef.current;
+    const cycleId = snap.boss.cycleId;
+    const alreadyClaimed =
+      cur.worldBossClaimedCycleId === cycleId || Boolean(snap.playerEntry?.claimedKillReward);
+    if (alreadyClaimed) {
+      const msg = 'คุณรับรางวัลปราบบอสโลกรอบนี้ไปแล้ว รอบอสเกิดใหม่ในรอบถัดไป';
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+
+    const playerDmg = Math.max(
+      snap.playerEntry?.totalDamage ?? 0,
+      cur.worldBossLocalCycleId === cycleId ? (cur.worldBossLocalDamage ?? 0) : 0
+    );
+    if (playerDmg <= 0) {
+      const msg = 'ต้องเข้าร่วมโจมตีบอสโลกอย่างน้อย 1 ครั้งจึงจะรับรางวัลปราบบอสได้';
+      showToast(msg);
+      return { ok: false, message: msg };
+    }
+
+    const gemsEarned = calculateWorldBossKillChestGems(playerDmg);
+    const rolledHero = rollWorldBossKillChestHero();
+    const existing = cur.ownedHeroes[rolledHero.id];
+    const nextOwned = { ...cur.ownedHeroes };
+    let isNew = false;
+    let shardsGained = 0;
+
+    if (!existing) {
+      isNew = true;
+      const rolledTrait = rollInitialRareTrait();
+      nextOwned[rolledHero.id] = {
+        id: rolledHero.id,
+        level: Math.min(20, Math.max(1, cur.level)),
+        levelCap: 20,
+        stars: 0,
+        copies: 0,
+        shards: 0,
+        traitId: rolledTrait.id,
+        equippedDamageId: null,
+        equippedTankId: null,
+        equippedAccessoryId: null,
+      };
+    } else {
+      shardsGained = HERO_DUPLICATE_SHARDS;
+      nextOwned[rolledHero.id] = {
+        ...existing,
+        shards: (existing.shards ?? 0) + shardsGained,
+      };
+    }
+
+    const updated: PlayerProfile = {
+      ...cur,
+      gems: cur.gems + gemsEarned,
+      ownedHeroes: nextOwned,
+      worldBossClaimedCycleId: cycleId,
+    };
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+
+    await markWorldBossRewardClaimed(getEffectivePlayerId());
+    void refreshWorldBoss(true);
+
+    soundFX.playVictoryFanfare();
+    setWorldBossKillChestModal({
+      gemsEarned,
+      heroId: rolledHero.id,
+      isNew,
+      shardsGained,
+    });
+    showToast(
+      `รับรางวัลปราบบอสโลกสำเร็จ! +${gemsEarned.toLocaleString()} เพชร และ ${rolledHero.nameThai} (${rolledHero.rarity})!`
+    );
+    return { ok: true };
+  };
+
   const handleResetSave = () => {
     const fresh = createStarterProfile();
     skipNextCloudDebounceRef.current = true;
@@ -3452,6 +4600,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           rebuildSquadInArena(loadedProfile);
         }
         showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
+        const nowLogin = Date.now();
+        const awaySec = Math.floor(
+          (nowLogin - (loadedProfile.lastAfkClaimTimestamp || nowLogin)) / 1000
+        );
+        const closedSec = Math.floor(
+          (nowLogin - (loadedProfile.lastSavedTimestamp || nowLogin)) / 1000
+        );
+        if (awaySec >= AFK_OFFLINE_POPUP_MIN_SECONDS || closedSec >= AFK_OFFLINE_POPUP_MIN_SECONDS) {
+          welcomeAfkShownRef.current = true;
+          setAfkNowMs(nowLogin);
+          setActiveTab('AFK');
+        }
       }
     } else if (authMode === 'register') {
       showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! บันทึกเซฟขึ้นคลาวด์แล้ว`);
@@ -3576,7 +4736,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         : 5 - (wave % 5);
   const expNeeded = getExpNeeded(profile.level);
   const expPct = Math.min(100, Math.round((profile.exp / Math.max(1, expNeeded)) * 100));
-  const summonBadge = Math.floor(profile.gems / 100);
+  const summonBadge = Math.floor(profile.gems / SUMMON_COST_SINGLE);
   const unequippedGearBadge = profile.gearInventory.filter(
     (g) => getGearOwnerHeroId(g, profile.ownedHeroes) === null
   ).length;
@@ -3584,6 +4744,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const nowForBadges = dateKeyTick ? new Date() : new Date();
   const claimableQuestCount = getClaimableQuestCount(profile, nowForBadges);
   const canClaimLoginToday = canClaimDailyLogin(profile, nowForBadges);
+  const teamSynergy = computeTeamSynergies(profile.equippedSquad);
+  const afkHudPreview = computeAfkAccumulatedPreview(profile, afkNowMs);
+  const hasAfkChestBadge = afkHudPreview.elapsedSeconds >= AFK_HUD_BADGE_MIN_SECONDS;
+  const afkChestShortLabel = formatAfkDurationShortThai(afkHudPreview.elapsedSeconds);
 
   const handleToggleFullscreenLandscape = async () => {
     soundFX.playUiClick();
@@ -3886,9 +5050,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     <div className="safe-landscape-pad relative flex h-dvh w-screen flex-col overflow-hidden bg-slate-950 select-none portrait:h-full portrait:w-full">
       {/* ==================== 1. FRAMELESS FLOATING PIXEL TOP HUD ==================== */}
       <div
-        className={`pointer-events-none absolute top-0 left-0 z-30 flex items-center justify-between gap-2 border-none bg-gradient-to-b from-black/60 via-black/20 to-transparent px-2.5 shadow-none ${
-          isLandscape ? 'right-56 sm:right-60' : 'right-0'
-        } ${
+        className={`pointer-events-none absolute top-0 right-0 left-0 z-30 flex items-center justify-between gap-2 border-none bg-gradient-to-b from-black/60 via-black/20 to-transparent px-2.5 shadow-none ${
           isLandscape
             ? isShortLandscape
               ? 'h-10 flex-nowrap overflow-x-auto no-scrollbar py-0.5'
@@ -3993,6 +5155,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 ↻ W.1
               </button>
             )}
+
+            {/* Compact Glowing Team Synergy HUD Badge */}
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playUiClick();
+                setSynergyPopoverOpen((prev) => !prev);
+              }}
+              title="ดูบัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุที่ทำงานอยู่"
+              className={`gui-float-btn inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold whitespace-nowrap transition-all ${
+                teamSynergy.allActive.length > 0
+                  ? 'border-emerald-300/80 bg-emerald-950/80 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
+                  : 'border-white/20 bg-slate-950/65 text-slate-300 hover:border-emerald-400/50'
+              }`}
+            >
+              <Sparkles className="h-3 w-3 text-emerald-300" />
+              <span>บัพทีม</span>
+              <span className="rounded-full bg-black/50 px-1 font-mono text-[9.5px] text-amber-200 tabular-nums">
+                {teamSynergy.allActive.length}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -4017,9 +5200,69 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </span>
           </div>
 
+          {/* Startup Update Log / News Reopen HUD Button */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setUpdateLogOpen(true);
+            }}
+            title="ข่าวสาร / ประกาศอัปเดตเวอร์ชันใหม่ & ตู้ลิมิเต็ด Fenghuang"
+            className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
+              updateLogOpen
+                ? 'scale-105 border-rose-300 bg-rose-500/30 text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.55)]'
+                : 'border-rose-400/55 bg-gradient-to-r from-rose-950/75 to-amber-950/65 text-rose-100 hover:border-amber-300'
+            }`}
+          >
+            <Megaphone className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span className="gui-float-text">ข่าวสาร</span>
+          </button>
+
+          {/* Glowing Offline AFK Chest Button + Live Timer Badge */}
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setAfkNowMs(Date.now());
+              setActiveTab('AFK');
+            }}
+            title={`หีบฟาร์ม AFK (สะสมสูงสุด 12 ชม. · ปัจจุบัน ${afkChestShortLabel})`}
+            className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
+              activeTab === 'AFK'
+                ? 'scale-105 border-amber-300 bg-amber-500/30 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.65)]'
+                : hasAfkChestBadge
+                  ? 'border-amber-300/80 bg-gradient-to-r from-amber-600/35 to-amber-900/45 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
+                  : 'border-white/20 bg-slate-950/65 text-amber-200 hover:border-amber-300/60'
+            }`}
+          >
+            <Gift className={`h-3.5 w-3.5 shrink-0 text-amber-300 ${hasAfkChestBadge ? 'animate-pulse' : ''}`} />
+            <span className="gui-float-text">หีบ AFK</span>
+            {hasAfkChestBadge && (
+              <span className="rounded-full bg-rose-600 px-1.5 py-0.2 font-mono text-[9px] font-black text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                {afkChestShortLabel}
+              </span>
+            )}
+          </button>
+
           {/* Special Events Hub (Frameless Pixel Icon + Pulsing Red ! Dot) */}
           {(() => {
+            const wbCycleId = worldBossSnap?.boss.cycleId ?? null;
+            const wbPlayerDmg = Math.max(
+              worldBossSnap?.playerEntry?.totalDamage ?? 0,
+              wbCycleId && profile.worldBossLocalCycleId === wbCycleId
+                ? (profile.worldBossLocalDamage ?? 0)
+                : 0
+            );
+            const hasWorldBossKillReward = Boolean(
+              worldBossSnap &&
+                worldBossSnap.boss.currentHp <= 0 &&
+                wbPlayerDmg > 0 &&
+                profile.worldBossClaimedCycleId !== wbCycleId &&
+                !worldBossSnap.playerEntry?.claimedKillReward
+            );
             const hasClaimableEvent =
+              canClaimLimitedLoginEvent(profile) ||
+              hasWorldBossKillReward ||
               !profile.eventLelouchClaimed ||
               (Boolean(profile.ownedHeroes.GokuGod) && !profile.eventGokuAwakeClaimed);
             return (
@@ -4029,7 +5272,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   soundFX.playModalOpen();
                   setActiveTab('Events');
                 }}
-                title="อีเวนท์พิเศษ: อีเวนท์ GOKU (Awake Stone) & จักรพรรดิกบฏ (ลูลูช)"
+                title="ศูนย์กิจกรรม: ล็อกอิน 7 วันแจกตั๋วลิมิเต็ด, บอสโลก, อีเวนท์ GOKU และลูลูช"
                 className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
                   activeTab === 'Events' ? 'scale-105 text-rose-200' : 'text-white'
                 }`}
@@ -4229,6 +5472,49 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             <Bot className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             <span className="gui-float-text">Auto</span>
           </button>
+
+          {/* Auto-Next Stage Toggle (Top HUD Compact) */}
+          <button
+            type="button"
+            onClick={handleToggleAutoNextStage}
+            title="ด่านถัดไปอัตโนมัติ (ข้ามไปด่านถัดไปหลังผ่านด่าน 1.5 วิ)"
+            className={`gui-float-btn hidden shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[10.5px] font-bold whitespace-nowrap shadow-none md:flex ${
+              profile.settings.autoNextStage ? 'text-emerald-300' : 'text-slate-400 opacity-75'
+            }`}
+          >
+            <SkipForward className="h-3.5 w-3.5 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+            <span className="gui-float-text">ถัดไป</span>
+          </button>
+
+          {/* Auto-Repeat Stage Toggle (Top HUD Compact) */}
+          <button
+            type="button"
+            onClick={handleToggleAutoRepeatStage}
+            title="เล่นซ้ำด่านนี้อัตโนมัติ (หยุดอัตโนมัติเมื่อกุญแจหมดหรือแพ้)"
+            className={`gui-float-btn hidden shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[10.5px] font-bold whitespace-nowrap shadow-none md:flex ${
+              profile.settings.autoRepeatStage ? 'text-cyan-300' : 'text-slate-400 opacity-75'
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+            <span className="gui-float-text">ซ้ำด่าน</span>
+          </button>
+
+          {/* Compact OLED Battery-Saver Dimmer Quick Button when Active AFK is ON */}
+          {activeAfkMode && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playUiClick();
+                setOledSlidePct(0);
+                setOledDimmerOpen(true);
+              }}
+              title="เปิดโหมดประหยัดจอ OLED (พักหน้าจอดำขณะฟาร์ม AFK)"
+              className="gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[10.5px] font-bold text-indigo-200 whitespace-nowrap shadow-none hover:text-amber-200"
+            >
+              <Moon className="h-3.5 w-3.5 text-indigo-300 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
+              <span className="gui-float-text hidden sm:inline">OLED</span>
+            </button>
+          )}
 
           {/* Fullscreen Landscape Lock Button (Frameless) */}
           <button
@@ -4998,7 +6284,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     ? `คลังแสง ระดับ ${gearDungeonTier} (${wave}/${GEAR_DUNGEON_WAVES})`
                     : mode === 'ElementalRaid'
                       ? `เรดบอส W${wave}`
-                      : `คลื่น ${wave}`;
+                      : mode === 'WorldBoss'
+                        ? 'บอสโลก (60 วิ)'
+                        : `คลื่น ${wave}`;
 
             return (
               <aside
@@ -5213,12 +6501,267 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           {/* 60 FPS Pixel-Art Combat & Collision-Synced VFX Canvas */}
           <BattlefieldCanvas worldRef={worldRef as React.MutableRefObject<CombatWorldState>} />
 
-          {/* Bottom-Center Interactive Hero Ultimate Portrait Bar + Auto Skill Switch */}
+          {/* Bottom-Center Collapsible Hero Ultimate Portrait Bar + Auto Skill & Cut-In Dock */}
           {activeTab === 'Play' && profile.equippedSquad.length > 0 && (
-            <div className="pointer-events-none absolute right-14 bottom-2 left-14 z-25 flex justify-center sm:right-16 sm:left-16">
-              <div className="pointer-events-auto flex flex-col items-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/78 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.72)] backdrop-blur-md">
-                {/* Auto Skill Toggle Switch + Hotkey Hint */}
-                <div className="flex w-full items-center justify-between gap-2 border-b border-white/10 pb-1">
+            <div className="pointer-events-none absolute right-14 bottom-2 left-14 z-25 flex flex-col items-center sm:right-16 sm:left-16">
+              {bottomSkillDockOpen ? (
+                <div className="pointer-events-auto flex flex-col items-center">
+                  {/* Top Shortcut Collapse Tab */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setBottomSkillDockOpen(false);
+                    }}
+                    title="ซ่อนแถบสกิลด้านล่างเพื่อดูสนามรบเต็มจอ"
+                    className="mb-0.5 inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-3 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur-md transition-colors hover:border-[#E6C786]/50 hover:text-[#FFF2CC]"
+                  >
+                    <ChevronDown className="h-3 w-3" />
+                    <span>▼ ซ่อนสกิล</span>
+                  </button>
+
+                  <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/82 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.72)] backdrop-blur-md">
+                    {/* Auto Skill + Cut-In + Auto-Next + Auto-Repeat + AFK Toggle Bar */}
+                    <div className="flex w-full flex-wrap items-center justify-between gap-1.5 border-b border-white/10 pb-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setProfile((prev) => ({
+                              ...prev,
+                              settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
+                            }));
+                          }}
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                            profile.settings.autoBattle
+                              ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.28)]'
+                              : 'border-amber-400/65 bg-amber-500/15 text-amber-200'
+                          }`}
+                        >
+                          <Bot className="h-3 w-3 shrink-0" />
+                          <span>
+                            สกิลอัตโนมัติ: {profile.settings.autoBattle ? 'เปิด' : 'ปิด'}
+                          </span>
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              profile.settings.autoBattle ? 'bg-emerald-400' : 'bg-amber-300'
+                            }`}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setProfile((prev) => ({
+                              ...prev,
+                              settings: {
+                                ...prev.settings,
+                                ultimateCutIn: !prev.settings.ultimateCutIn,
+                              },
+                            }));
+                          }}
+                          title="เปิด/ปิด คัตอินแถบข้างขนาดกะทัดรัด (0.85 วิ) เมื่อฮีโร่ใช้ท่าไม้ตายในสนามรบ"
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                            profile.settings.ultimateCutIn
+                              ? 'border-fuchsia-400/75 bg-fuchsia-500/20 text-fuchsia-100 shadow-[0_0_10px_rgba(217,70,239,0.3)]'
+                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Clapperboard className="h-3 w-3 shrink-0" />
+                          <span>
+                            คัตอินท่าไม้ตาย: {profile.settings.ultimateCutIn ? 'เปิด' : 'ปิด'}
+                          </span>
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              profile.settings.ultimateCutIn ? 'bg-fuchsia-400' : 'bg-slate-600'
+                            }`}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleAutoNextStage}
+                          title="เมื่อผ่านด่านเนื้อเรื่องหรือเรด จะไปด่านถัดไปอัตโนมัติใน 1.5 วินาที (หยุดเมื่อพ่ายแพ้)"
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                            profile.settings.autoNextStage
+                              ? 'border-emerald-400/75 bg-emerald-500/25 text-emerald-100 shadow-[0_0_10px_rgba(16,185,129,0.3)]'
+                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <SkipForward className="h-3 w-3 shrink-0" />
+                          <span>ด่านถัดไปอัตโนมัติ</span>
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              profile.settings.autoNextStage ? 'bg-emerald-400' : 'bg-slate-600'
+                            }`}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleAutoRepeatStage}
+                          title="เล่นซ้ำด่านปัจจุบันอัตโนมัติ (หยุดอัตโนมัติเมื่อกุญแจหมดหรือพ่ายแพ้)"
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                            profile.settings.autoRepeatStage
+                              ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.32)]'
+                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Repeat className="h-3 w-3 shrink-0" />
+                          <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              profile.settings.autoRepeatStage ? 'bg-cyan-400' : 'bg-slate-600'
+                            }`}
+                          />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleActiveAfkMode}
+                          title="เปิด/ปิด โหมดฟาร์มสดเปิดจอค้าง (Screen Wake Lock + Auto Skill & Stage)"
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                            activeAfkMode
+                              ? 'border-amber-300/85 bg-amber-500/25 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          <Clock className="h-3 w-3 shrink-0" />
+                          <span>โหมด AFK จอค้าง: {activeAfkMode ? 'เปิด' : 'ปิด'}</span>
+                          <span
+                            className={`inline-block h-1.5 w-1.5 rounded-full ${
+                              activeAfkMode
+                                ? wakeLockStatus === 'active'
+                                  ? 'animate-pulse bg-emerald-400'
+                                  : 'bg-amber-300'
+                                : 'bg-slate-600'
+                            }`}
+                          />
+                        </button>
+
+                        {activeAfkMode && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFX.playUiClick();
+                              setOledSlidePct(0);
+                              setOledDimmerOpen(true);
+                            }}
+                            title="เปิดจอดำประหยัดแบตเตอรี่ OLED ขณะฟาร์มต่อเนื่อง"
+                            className="flex items-center gap-1 rounded-full border border-indigo-400/75 bg-indigo-950/75 px-2 py-0.5 text-[10px] font-bold text-indigo-100 shadow-[0_0_10px_rgba(99,102,241,0.35)] hover:bg-indigo-900/80"
+                          >
+                            <Moon className="h-3 w-3 shrink-0" />
+                            <span>ประหยัดจอ OLED</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <span className="hidden font-mono text-[9.5px] font-semibold text-slate-400 xl:inline">
+                        {profile.settings.autoBattle
+                          ? 'กดปุ่มฮีโร่หรือ 1–4 เพื่อชิงกดก่อนได้'
+                          : 'โหมดกดเอง · แตะฮีโร่หรือกด 1–4 เมื่อเกจเต็ม 100%'}
+                      </span>
+                    </div>
+
+                    {/* Interactive Hero Ultimate Portrait Buttons */}
+                    <div className="flex items-center justify-center gap-1.5 sm:gap-2">
+                      {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
+                        const def = HEROES[heroId];
+                        const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
+                        if (!def || !liveUnit) return null;
+                        const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
+                        const isDead = liveUnit.hp <= 0;
+                        const isReady = energyPct >= 100 && !isDead;
+                        const elHex = ELEMENT_INFO[def.element].colorHex;
+
+                        return (
+                          <button
+                            key={`${heroId}-${slotIdx}`}
+                            type="button"
+                            disabled={!isReady}
+                            onClick={() => castUltimate(slotIdx)}
+                            title={`${def.nameThai} · ท่าไม้ตาย: ${def.ultimateNameThai} (${energyPct}%) [ปุ่ม ${slotIdx + 1}]`}
+                            className={`ui-spring-btn group relative flex w-[56px] flex-col items-center gap-0.5 rounded-xl border p-1 transition-all sm:w-[66px] ${
+                              isDead
+                                ? 'cursor-not-allowed border-slate-700/60 bg-slate-950/75 opacity-45 grayscale'
+                                : isReady
+                                  ? 'cursor-pointer border-amber-300 bg-gradient-to-b from-amber-500/30 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
+                                  : 'cursor-default border-white/15 bg-slate-900/85 hover:border-white/25'
+                            }`}
+                          >
+                            {/* Hotkey Badge */}
+                            <span className="pointer-events-none absolute top-0.5 left-1 z-20 rounded bg-slate-950/90 px-1 font-mono text-[8.5px] font-black text-slate-300">
+                              {slotIdx + 1}
+                            </span>
+
+                            {/* Element Orb */}
+                            <span className="pointer-events-none absolute top-0.5 right-0.5 z-20">
+                              <GlowingElementOrb element={def.element} size={13} />
+                            </span>
+
+                            {/* Pixel Sprite Preview */}
+                            <div className="relative flex h-9 w-10 items-center justify-center sm:h-10 sm:w-11">
+                              {isReady && (
+                                <span
+                                  className="pointer-events-none absolute inset-0 animate-pulse rounded-lg opacity-50"
+                                  style={{ boxShadow: `inset 0 0 12px ${elHex}` }}
+                                />
+                              )}
+                              <PixelHeroSprite
+                                heroId={def.id}
+                                size={isShortLandscape ? 32 : 36}
+                                frameCol={SPRITE_COL.IDLE}
+                                facing="right"
+                              />
+                            </div>
+
+                            {/* Linear Energy Gauge + Percentage / Ready Label */}
+                            <div className="w-full space-y-0.5">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                                <div
+                                  className={`h-full transition-all duration-150 ${
+                                    isReady
+                                      ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
+                                      : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+                                  }`}
+                                  style={{ width: `${energyPct}%` }}
+                                />
+                              </div>
+                              <div
+                                className={`text-center font-mono text-[8.5px] font-extrabold leading-none tabular-nums ${
+                                  isDead
+                                    ? 'text-slate-500'
+                                    : isReady
+                                      ? 'animate-pulse text-amber-200'
+                                      : 'text-sky-200'
+                                }`}
+                              >
+                                {isDead ? 'ล้ม' : isReady ? 'ULT พร้อม!' : `${energyPct}%`}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Collapsed Sleek Bottom Pill keeping Auto-Skill & Cut-In accessible while freeing ~100% battlefield view */
+                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/20 bg-slate-950/88 px-2.5 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.75)] backdrop-blur-md">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setBottomSkillDockOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#E6C786]/50 bg-[#1B223C] px-2.5 py-0.5 text-[10px] font-extrabold text-[#FFF2CC] hover:border-[#E6C786]"
+                  >
+                    <ChevronUp className="h-3 w-3" />
+                    <span>▲ สกิล</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => {
@@ -5228,110 +6771,39 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
                       }));
                     }}
-                    className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
                       profile.settings.autoBattle
-                        ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.28)]'
+                        ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
                         : 'border-amber-400/65 bg-amber-500/15 text-amber-200'
                     }`}
                   >
                     <Bot className="h-3 w-3 shrink-0" />
-                    <span>
-                      สกิลอัตโนมัติ: {profile.settings.autoBattle ? 'เปิด' : 'ปิด'}
-                    </span>
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full ${
-                        profile.settings.autoBattle ? 'bg-emerald-400' : 'bg-amber-300'
-                      }`}
-                    />
+                    <span>สกิลอัตโนมัติ: {profile.settings.autoBattle ? 'เปิด' : 'ปิด'}</span>
                   </button>
-                  <span className="hidden font-mono text-[9.5px] font-semibold text-slate-400 sm:inline">
-                    {profile.settings.autoBattle
-                      ? 'กดปุ่มฮีโร่หรือ 1–4 เพื่อชิงกดก่อนได้'
-                      : 'โหมดกดเอง · แตะฮีโร่หรือกด 1–4 เมื่อเกจเต็ม 100%'}
-                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setProfile((prev) => ({
+                        ...prev,
+                        settings: {
+                          ...prev.settings,
+                          ultimateCutIn: !prev.settings.ultimateCutIn,
+                        },
+                      }));
+                    }}
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
+                      profile.settings.ultimateCutIn
+                        ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100'
+                        : 'border-white/15 bg-slate-900/80 text-slate-400'
+                    }`}
+                  >
+                    <Clapperboard className="h-3 w-3 shrink-0" />
+                    <span>คัตอิน: {profile.settings.ultimateCutIn ? 'เปิด' : 'ปิด'}</span>
+                  </button>
                 </div>
-
-                {/* Interactive Hero Ultimate Portrait Buttons */}
-                <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-                  {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
-                    const def = HEROES[heroId];
-                    const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
-                    if (!def || !liveUnit) return null;
-                    const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
-                    const isDead = liveUnit.hp <= 0;
-                    const isReady = energyPct >= 100 && !isDead;
-                    const elHex = ELEMENT_INFO[def.element].colorHex;
-
-                    return (
-                      <button
-                        key={`${heroId}-${slotIdx}`}
-                        type="button"
-                        disabled={!isReady}
-                        onClick={() => castUltimate(slotIdx)}
-                        title={`${def.nameThai} · ท่าไม้ตาย: ${def.ultimateNameThai} (${energyPct}%) [ปุ่ม ${slotIdx + 1}]`}
-                        className={`ui-spring-btn group relative flex w-[56px] flex-col items-center gap-0.5 rounded-xl border p-1 transition-all sm:w-[66px] ${
-                          isDead
-                            ? 'cursor-not-allowed border-slate-700/60 bg-slate-950/75 opacity-45 grayscale'
-                            : isReady
-                              ? 'cursor-pointer border-amber-300 bg-gradient-to-b from-amber-500/30 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
-                              : 'cursor-default border-white/15 bg-slate-900/85 hover:border-white/25'
-                        }`}
-                      >
-                        {/* Hotkey Badge */}
-                        <span className="pointer-events-none absolute top-0.5 left-1 z-20 rounded bg-slate-950/90 px-1 font-mono text-[8.5px] font-black text-slate-300">
-                          {slotIdx + 1}
-                        </span>
-
-                        {/* Element Orb */}
-                        <span className="pointer-events-none absolute top-0.5 right-0.5 z-20">
-                          <GlowingElementOrb element={def.element} size={13} />
-                        </span>
-
-                        {/* Pixel Sprite Preview */}
-                        <div className="relative flex h-9 w-10 items-center justify-center sm:h-10 sm:w-11">
-                          {isReady && (
-                            <span
-                              className="pointer-events-none absolute inset-0 animate-pulse rounded-lg opacity-50"
-                              style={{ boxShadow: `inset 0 0 12px ${elHex}` }}
-                            />
-                          )}
-                          <PixelHeroSprite
-                            heroId={def.id}
-                            size={isShortLandscape ? 32 : 36}
-                            frameCol={SPRITE_COL.IDLE}
-                            facing="right"
-                          />
-                        </div>
-
-                        {/* Linear Energy Gauge + Percentage / Ready Label */}
-                        <div className="w-full space-y-0.5">
-                          <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
-                            <div
-                              className={`h-full transition-all duration-150 ${
-                                isReady
-                                  ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
-                                  : 'bg-gradient-to-r from-sky-500 to-cyan-300'
-                              }`}
-                              style={{ width: `${energyPct}%` }}
-                            />
-                          </div>
-                          <div
-                            className={`text-center font-mono text-[8.5px] font-extrabold leading-none tabular-nums ${
-                              isDead
-                                ? 'text-slate-500'
-                                : isReady
-                                  ? 'animate-pulse text-amber-200'
-                                  : 'text-sky-200'
-                            }`}
-                          >
-                            {isDead ? 'ล้ม' : isReady ? 'ULT พร้อม!' : `${energyPct}%`}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -5424,6 +6896,241 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               </div>
             </div>
           )}
+
+          {/* Top-Center Global World Boss 60-Second Raid HUD */}
+          {mode === 'WorldBoss' && worldBossHud && activeTab === 'Play' && (
+            <div className="pointer-events-none absolute top-11 left-1/2 z-25 w-[min(92%,600px)] -translate-x-1/2 sm:top-13">
+              <div className="pointer-events-auto relative overflow-hidden rounded-xl border-2 border-fuchsia-400/75 bg-gradient-to-b from-[#1A0826]/95 via-[#0E071B]/95 to-[#160722]/95 px-3.5 py-2.5 shadow-[0_12px_36px_rgba(147,51,234,0.45)] backdrop-blur-md">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="rounded border border-rose-400/70 bg-rose-600/30 px-1.5 py-0.5 font-mono text-[9.5px] font-black tracking-wider text-rose-200 uppercase">
+                      WORLD BOSS
+                    </span>
+                    <span className="truncate font-display text-xs font-extrabold text-fuchsia-100 sm:text-sm">
+                      {WORLD_BOSS_CONFIG.nameThai}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {worldBossHud.enrageStacks > 0 && (
+                      <span className="inline-flex animate-pulse items-center gap-1 rounded-md border border-rose-400/80 bg-rose-600/35 px-1.5 py-0.5 font-mono text-[10px] font-black text-rose-100">
+                        <span>คลั่ง ×{worldBossHud.enrageStacks}</span>
+                        <span className="text-amber-200">+{worldBossHud.enrageStacks * 25}% ATK</span>
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs font-black tabular-nums ${
+                        worldBossHud.timeLeft <= 10
+                          ? 'animate-pulse border-rose-400 bg-rose-600/35 text-rose-100'
+                          : 'border-amber-400/70 bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      <span>
+                        00:{String(Math.ceil(worldBossHud.timeLeft)).padStart(2, '0')}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        handleSwitchMode('Campaign');
+                        setActiveTab('Events');
+                      }}
+                      className="rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-200 transition hover:border-rose-400/60 hover:bg-rose-500/25 hover:text-white"
+                    >
+                      ถอยทัพ
+                    </button>
+                  </div>
+                </div>
+
+                {/* Global Shared HP Bar */}
+                <div className="mt-1.5 h-3.5 w-full overflow-hidden rounded-sm border border-fuchsia-400/60 bg-[#090311] shadow-inner">
+                  <div
+                    className="h-full bg-gradient-to-r from-purple-700 via-fuchsia-600 to-rose-500 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (worldBossHud.hp / Math.max(1, worldBossHud.maxHp)) * 100))}%`,
+                    }}
+                  />
+                </div>
+
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] font-bold tabular-nums">
+                  <span className="text-fuchsia-200">
+                    HP รวม: {worldBossHud.hp.toLocaleString()} / {worldBossHud.maxHp.toLocaleString()} (
+                    {((worldBossHud.hp / Math.max(1, worldBossHud.maxHp)) * 100).toFixed(2)}%)
+                  </span>
+                  <span className="text-amber-300">
+                    ดาเมจรอบนี้: {worldBossHud.damageDealt.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* World Boss Raid Result Modal */}
+          {worldBossResultModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/82 p-3 backdrop-blur-sm">
+              <div className="relative w-full max-w-md overflow-hidden rounded-2xl border-2 border-fuchsia-400/75 bg-gradient-to-b from-[#1D0A2E] via-[#100A1F] to-[#0B0917] p-5 text-white shadow-[0_20px_60px_rgba(168,85,247,0.45)]">
+                <div className="text-center">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/50 bg-fuchsia-500/20 px-3 py-0.5 font-mono text-[10px] font-black tracking-widest text-fuchsia-200 uppercase">
+                    {worldBossResultModal.bossDefeated
+                      ? 'WORLD BOSS DEFEATED!'
+                      : worldBossResultModal.squadWiped
+                        ? 'SQUAD FALLEN'
+                        : 'RAID TIME UP'}
+                  </div>
+                  <h3 className="mt-2 font-display text-xl font-black text-amber-200">
+                    {worldBossResultModal.bossDefeated
+                      ? 'ปราบบอสโลกสำเร็จทั้งเซิร์ฟเวอร์!'
+                      : 'สรุปผลการท้าทายบอสโลก'}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-300">
+                    บันทึกดาเมจเข้าสู่กระดานจัดอันดับบอสโลกเรียบร้อยแล้ว
+                  </p>
+                </div>
+
+                <div className="mt-4 space-y-2.5 rounded-xl border border-white/10 bg-slate-950/65 p-3.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">ดาเมจที่ทำได้รอบนี้</span>
+                    <span className="font-mono text-base font-black text-amber-300 tabular-nums">
+                      {worldBossResultModal.damageDealt.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">ดาเมจสะสมรวมรอบบอสนี้</span>
+                    <span className="font-mono text-sm font-bold text-fuchsia-200 tabular-nums">
+                      {worldBossResultModal.totalAccumulatedDamage.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-white/10 pt-2 text-xs">
+                    <span className="text-slate-300">รางวัลเข้าร่วม (รับทันที)</span>
+                    <span className="inline-flex items-center gap-1 font-mono text-sm font-black text-cyan-300 tabular-nums">
+                      <CurrencyKitIcon kind="gem" size={16} />+
+                      {worldBossResultModal.gemsEarned.toLocaleString()} เพชร
+                    </span>
+                  </div>
+                  <div className="border-t border-white/10 pt-2">
+                    <div className="mb-1 flex items-center justify-between font-mono text-[10.5px] text-slate-300 tabular-nums">
+                      <span>HP บอสโลกคงเหลือ</span>
+                      <span className="font-bold text-rose-300">
+                        {worldBossResultModal.updatedCurrentHp.toLocaleString()} /{' '}
+                        {worldBossResultModal.maxHp.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900">
+                      <div
+                        className="h-full bg-gradient-to-r from-purple-600 via-fuchsia-500 to-rose-500"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (worldBossResultModal.updatedCurrentHp / Math.max(1, worldBossResultModal.maxHp)) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  {worldBossResultModal.updatedCurrentHp > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        void handleStartWorldBoss();
+                      }}
+                      className="rounded-xl border border-fuchsia-300/80 bg-gradient-to-r from-fuchsia-600 to-rose-600 px-3 py-2.5 text-xs font-extrabold text-white shadow-lg transition hover:brightness-110"
+                    >
+                      ท้าทายอีกครั้ง (60 วิ)
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setWorldBossResultModal(null);
+                        handleSwitchMode('Campaign');
+                        setActiveTab('Events');
+                      }}
+                      className="rounded-xl border border-amber-300/80 bg-gradient-to-r from-amber-500 to-orange-500 px-3 py-2.5 text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110"
+                    >
+                      ไปรับรางวัลปราบบอส!
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setWorldBossResultModal(null);
+                      handleSwitchMode('Campaign');
+                      setActiveTab('Events');
+                    }}
+                    className="rounded-xl border border-white/20 bg-slate-800/90 px-3 py-2.5 text-xs font-bold text-slate-100 transition hover:bg-slate-700"
+                  >
+                    กลับหน้าบอสโลก
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* World Boss Kill Chest Reward Celebration Modal */}
+          {worldBossKillChestModal && HEROES[worldBossKillChestModal.heroId] && (() => {
+            const rewardHero = HEROES[worldBossKillChestModal.heroId];
+            const rarityMeta = RARITY_INFO[rewardHero.rarity];
+            return (
+              <div className="fixed inset-0 z-55 flex items-center justify-center bg-slate-950/88 p-3 backdrop-blur-md">
+                <div className="relative w-full max-w-md overflow-hidden rounded-2xl border-2 border-amber-300/85 bg-gradient-to-b from-[#2A1038] via-[#130C24] to-[#0B0A18] p-5 text-center text-white shadow-[0_24px_70px_rgba(251,191,36,0.4)]">
+                  <div className="font-mono text-[10px] font-black tracking-[0.2em] text-amber-300 uppercase">
+                    WORLD BOSS KILL CHEST
+                  </div>
+                  <h3 className="mt-1 font-display text-xl font-black text-amber-100">
+                    รางวัลปราบบอสโลกสำเร็จ!
+                  </h3>
+
+                  <div className="mt-4 flex items-center justify-center gap-4">
+                    <div className="rounded-xl border border-cyan-400/50 bg-cyan-950/50 px-4 py-3">
+                      <div className="flex items-center justify-center gap-1.5 font-mono text-lg font-black text-cyan-200 tabular-nums">
+                        <CurrencyKitIcon kind="gem" size={22} />+
+                        {worldBossKillChestModal.gemsEarned.toLocaleString()}
+                      </div>
+                      <div className="mt-0.5 text-[11px] font-bold text-cyan-300">เพชรโบนัสปราบบอส</div>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 rounded-xl border border-amber-400/55 bg-slate-950/75 p-4">
+                    <div className="mb-2 text-[11px] font-bold text-amber-200">
+                      กล่องสุ่มฮีโร่ระดับ SSR – UR Limited
+                    </div>
+                    <div className="flex flex-col items-center">
+                      <div className="flex h-24 w-24 items-center justify-center rounded-xl border-2 border-amber-300/70 bg-gradient-to-b from-purple-950/80 to-slate-950 shadow-inner">
+                        <PixelHeroSprite heroId={rewardHero.id} size={78} />
+                      </div>
+                      <div className="mt-2.5 flex items-center gap-1.5">
+                        <RarityBadge rarity={rewardHero.rarity} />
+                        <span className="font-display text-base font-black text-white">
+                          {rewardHero.nameThai}
+                        </span>
+                      </div>
+                      <div className={`mt-1 text-xs font-bold ${rarityMeta.textClass}`}>
+                        {worldBossKillChestModal.isNew
+                          ? 'ปลดล็อกฮีโร่ใหม่เข้าร่วมทีมแล้ว!'
+                          : `ได้รับชิ้นส่วนฮีโร่ +${worldBossKillChestModal.shardsGained} ชิ้น!`}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setWorldBossKillChestModal(null);
+                    }}
+                    className="mt-5 w-full rounded-xl border border-amber-300/80 bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 py-2.5 text-sm font-black text-slate-950 shadow-lg transition hover:brightness-110"
+                  >
+                    ยอดเยี่ยม! เก็บรางวัล
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Crimson Boss Calamity Ultimate Warning Banner */}
           {bossWarning && (
@@ -5540,8 +7247,45 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   </div>
                 </div>
 
+                {/* Mutually Exclusive Auto-Stage Toggles + Countdown Indicator */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoNextStage}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        profile.settings.autoNextStage
+                          ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-100'
+                          : 'border-white/15 bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      <SkipForward className="h-3 w-3" />
+                      <span>ด่านถัดไปอัตโนมัติ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoRepeatStage}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        profile.settings.autoRepeatStage
+                          ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100'
+                          : 'border-white/15 bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      <Repeat className="h-3 w-3" />
+                      <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                    </button>
+                  </div>
+                  {(profile.settings.autoNextStage || profile.settings.autoRepeatStage) && (
+                    <span className="animate-pulse font-mono text-[10px] font-bold text-amber-200">
+                      {profile.settings.autoRepeatStage
+                        ? `เล่นซ้ำ W.${raidVictoryLoot.wave} ใน 1.5s...`
+                        : `ไป W.${raidVictoryLoot.wave + 1} ใน 1.5s...`}
+                    </span>
+                  )}
+                </div>
+
                 {/* Compact Action Buttons */}
-                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                   <ChamferButton
                     variant="confirm"
                     shimmer
@@ -5578,6 +7322,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     className="w-full"
                     innerClassName="w-full py-1.5 px-2 text-[11px]"
                     onClick={() => {
+                      clearAutoStageTimer();
                       soundFX.playModalOpen();
                       setRaidVictoryLoot(null);
                       setActiveTab('Modes');
@@ -5657,7 +7402,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoRepeatStage}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                      profile.settings.autoRepeatStage
+                        ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100'
+                        : 'border-white/15 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <Repeat className="h-3 w-3" />
+                    <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                  </button>
+                  {profile.settings.autoRepeatStage && evoDungeonVictory.keysLeft > 0 && (
+                    <span className="animate-pulse font-mono text-[10px] font-bold text-cyan-200">
+                      เริ่มรอบใหม่อัตโนมัติใน 1.5s...
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                   <ChamferButton
                     variant="confirm"
                     shimmer
@@ -5682,6 +7447,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     className="w-full"
                     innerClassName="w-full py-1.5 px-2 text-[11px] text-amber-200"
                     onClick={() => {
+                      clearAutoStageTimer();
                       soundFX.playModalOpen();
                       setEvoDungeonVictory(null);
                       setActiveTab('Heroes');
@@ -5694,6 +7460,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     className="w-full"
                     innerClassName="w-full py-1.5 px-2 text-[11px]"
                     onClick={() => {
+                      clearAutoStageTimer();
                       soundFX.playModalOpen();
                       setEvoDungeonVictory(null);
                       setActiveTab('Modes');
@@ -5783,7 +7550,27 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoRepeatStage}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                      profile.settings.autoRepeatStage
+                        ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100'
+                        : 'border-white/15 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <Repeat className="h-3 w-3" />
+                    <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                  </button>
+                  {profile.settings.autoRepeatStage && gearDungeonVictory.keysLeft > 0 && (
+                    <span className="animate-pulse font-mono text-[10px] font-bold text-cyan-200">
+                      เริ่มรอบใหม่อัตโนมัติใน 1.5s...
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5">
                   <ChamferButton
                     variant="confirm"
                     shimmer
@@ -5808,6 +7595,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     className="w-full"
                     innerClassName="w-full py-1.5 px-2 text-[11px] text-sky-200"
                     onClick={() => {
+                      clearAutoStageTimer();
                       soundFX.playConfirmChime();
                       const tier = gearDungeonVictory.tier;
                       setGearDungeonVictory(null);
@@ -5821,6 +7609,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     className="w-full"
                     innerClassName="w-full py-1.5 px-2 text-[11px]"
                     onClick={() => {
+                      clearAutoStageTimer();
                       soundFX.playModalOpen();
                       setGearDungeonVictory(null);
                       setActiveTab('Modes');
@@ -5832,6 +7621,370 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 </div>
               </ChamferedModalFrame>
             </div>
+          )}
+
+          {/* Story Mode Victory / Defeat Summary + 1.5s Auto Banner */}
+          {storyOutcomeModal && activeTab === 'Play' && (
+            storyOutcomeModal.kind === 'victory' && storyOutcomeModal.autoCountdownKind ? (
+              <div className="pointer-events-none absolute top-14 left-1/2 z-40 w-[min(92%,460px)] -translate-x-1/2">
+                <div className="pointer-events-auto rounded-2xl border border-amber-300/80 bg-[#0B1022]/92 px-4 py-3 text-center shadow-[0_0_32px_rgba(251,191,36,0.35)] backdrop-blur-md">
+                  <WingedVictoryBanner
+                    subtitle={`ผ่านด่าน ${storyOutcomeModal.stageId} · ${storyOutcomeModal.chapterTitleThai}`}
+                  />
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] font-bold">
+                    <span className="rounded-full border border-amber-400/35 bg-amber-950/55 px-2 py-0.5 text-amber-200">
+                      +{storyOutcomeModal.gold.toLocaleString()} ทอง
+                    </span>
+                    {storyOutcomeModal.gems > 0 && (
+                      <span className="rounded-full border border-sky-400/40 bg-sky-950/60 px-2 py-0.5 text-sky-200">
+                        +{storyOutcomeModal.gems.toLocaleString()} เพชร
+                      </span>
+                    )}
+                    <span className="rounded-full border border-emerald-400/35 bg-emerald-950/55 px-2 py-0.5 text-emerald-200">
+                      +{storyOutcomeModal.exp.toLocaleString()} EXP
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center justify-center gap-2">
+                    <span className="animate-pulse font-display text-xs font-extrabold text-emerald-300">
+                      {storyOutcomeModal.autoCountdownKind === 'repeat'
+                        ? `กำลังเล่นซ้ำด่าน ${storyOutcomeModal.stageId} ใน 1.5 วิ...`
+                        : `กำลังไปด่าน ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage} ใน 1.5 วิ...`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (storyOutcomeModal.autoCountdownKind === 'repeat') {
+                          handleToggleAutoRepeatStage();
+                        } else {
+                          handleToggleAutoNextStage();
+                        }
+                      }}
+                      className="rounded-full border border-white/20 bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:border-amber-300"
+                    >
+                      หยุดอัตโนมัติ
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060D]/82 p-3 backdrop-blur-xs">
+                <ChamferedModalFrame className="w-full max-w-md p-4">
+                  {storyOutcomeModal.kind === 'victory' ? (
+                    <>
+                      <WingedVictoryBanner
+                        subtitle={`ด่าน ${storyOutcomeModal.stageId} · ${storyOutcomeModal.chapterTitleThai}`}
+                      />
+                      <div className="mt-3 grid grid-cols-3 gap-1.5">
+                        <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
+                          <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                            <CurrencyKitIcon kind="gold" size={14} />
+                            <span>ทอง</span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-[#E6C786] tabular-nums">
+                            +{storyOutcomeModal.gold.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
+                          <div className="flex items-center gap-1 text-[10px] text-slate-300">
+                            <CurrencyKitIcon kind="gem" size={14} />
+                            <span>เพชร</span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-sky-200 tabular-nums">
+                            +{storyOutcomeModal.gems.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
+                          <div className="text-[10px] text-slate-300">EXP ทีม</div>
+                          <div className="mt-0.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                            +{storyOutcomeModal.exp.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="text-center">
+                      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/60 bg-rose-950/70">
+                        <AlertTriangle className="h-6 w-6 text-rose-300" />
+                      </div>
+                      <h3 className="mt-2 font-display text-lg font-black text-rose-200">
+                        พ่ายแพ้ · ด่าน {storyOutcomeModal.stageId}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-300">
+                        {storyOutcomeModal.chapterTitleThai} — อัปเกรดฮีโร่ จัดทีมชนะทางธาตุ หรือลองใหม่อีกครั้ง
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Mutually Exclusive Auto-Next & Auto-Repeat Toggles */}
+                  <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoNextStage}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                        profile.settings.autoNextStage
+                          ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-100'
+                          : 'border-white/15 bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      <SkipForward className="h-3 w-3" />
+                      <span>ด่านถัดไปอัตโนมัติ</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoRepeatStage}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                        profile.settings.autoRepeatStage
+                          ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100'
+                          : 'border-white/15 bg-slate-900 text-slate-400'
+                      }`}
+                    >
+                      <Repeat className="h-3 w-3" />
+                      <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                    </button>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-3 gap-1.5">
+                    {storyOutcomeModal.kind === 'victory' ? (
+                      <ChamferButton
+                        variant="confirm"
+                        shimmer
+                        className="w-full"
+                        innerClassName="w-full py-1.5 px-2 text-[11px]"
+                        onClick={() => {
+                          soundFX.playConfirmChime();
+                          handleStartStoryStage(
+                            storyOutcomeModal.nextChapter,
+                            storyOutcomeModal.nextStage
+                          );
+                        }}
+                      >
+                        <span className="truncate">
+                          {storyOutcomeModal.isFinalCleared
+                            ? 'จบ 10-6!'
+                            : `ด่านถัดไป ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage}`}
+                        </span>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FFF2CC]" />
+                      </ChamferButton>
+                    ) : (
+                      <ChamferButton
+                        variant="confirm"
+                        shimmer
+                        className="w-full"
+                        innerClassName="w-full py-1.5 px-2 text-[11px]"
+                        onClick={() => {
+                          soundFX.playConfirmChime();
+                          setStoryOutcomeModal(null);
+                          setActiveTab('Heroes');
+                        }}
+                      >
+                        <span className="truncate">อัปเกรดทีม</span>
+                      </ChamferButton>
+                    )}
+
+                    <ChamferButton
+                      variant="cancel"
+                      className="w-full"
+                      innerClassName="w-full py-1.5 px-2 text-[11px] text-sky-200"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        handleStartStoryStage(
+                          storyOutcomeModal.chapter,
+                          storyOutcomeModal.stage
+                        );
+                      }}
+                    >
+                      <RefreshCw className="h-3 w-3 shrink-0 text-sky-300" />
+                      <span className="truncate">เล่นซ้ำ</span>
+                    </ChamferButton>
+
+                    <ChamferButton
+                      variant="cancel"
+                      className="w-full"
+                      innerClassName="w-full py-1.5 px-2 text-[11px]"
+                      onClick={() => {
+                        clearAutoStageTimer();
+                        soundFX.playModalOpen();
+                        setStoryOutcomeModal(null);
+                        setActiveTab('Modes');
+                      }}
+                    >
+                      <Flag className="h-3 w-3 shrink-0 text-[#E6C786]" />
+                      <span className="truncate">เลือกด่าน</span>
+                    </ChamferButton>
+                  </div>
+                </ChamferedModalFrame>
+              </div>
+            )
+          )}
+
+          {/* Raid / Dungeon Defeat Summary Modal */}
+          {defeatSummaryModal && activeTab === 'Play' && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060D]/82 p-3 backdrop-blur-xs">
+              <ChamferedModalFrame className="w-full max-w-md p-4">
+                <div className="text-center">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/60 bg-rose-950/70">
+                    <AlertTriangle className="h-6 w-6 text-rose-300" />
+                  </div>
+                  <h3 className="mt-2 font-display text-lg font-black text-rose-200">
+                    {defeatSummaryModal.titleThai}
+                  </h3>
+                  <div className="mt-0.5 font-mono text-xs font-bold text-amber-200">
+                    {defeatSummaryModal.subtitleThai}
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                    {defeatSummaryModal.noteThai}
+                  </p>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoNextStage}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                      profile.settings.autoNextStage
+                        ? 'border-emerald-400/80 bg-emerald-500/25 text-emerald-100'
+                        : 'border-white/15 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <SkipForward className="h-3 w-3" />
+                    <span>ด่านถัดไปอัตโนมัติ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoRepeatStage}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                      profile.settings.autoRepeatStage
+                        ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100'
+                        : 'border-white/15 bg-slate-900 text-slate-400'
+                    }`}
+                  >
+                    <Repeat className="h-3 w-3" />
+                    <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                  </button>
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      if (defeatSummaryModal.mode === 'ElementalRaid' && defeatSummaryModal.raidElement) {
+                        handleStartElementalRaid(
+                          defeatSummaryModal.raidElement,
+                          defeatSummaryModal.wave
+                        );
+                      } else if (defeatSummaryModal.mode === 'LightEvoDungeon') {
+                        const ok = handleStartLightEvoDungeon();
+                        if (!ok) {
+                          setDefeatSummaryModal(null);
+                          setActiveTab('Modes');
+                        }
+                      } else if (defeatSummaryModal.mode === 'GearDungeon') {
+                        const ok = handleStartGearDungeon(defeatSummaryModal.gearTier ?? 1);
+                        if (!ok) {
+                          setDefeatSummaryModal(null);
+                          setActiveTab('Modes');
+                        }
+                      }
+                    }}
+                  >
+                    <RefreshCw className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{defeatSummaryModal.retryLabelThai}</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px] text-amber-200"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setDefeatSummaryModal(null);
+                      setActiveTab('Heroes');
+                    }}
+                  >
+                    <span className="truncate">อัปเกรดทีม</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full py-1.5 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setDefeatSummaryModal(null);
+                      setActiveTab('Modes');
+                    }}
+                  >
+                    <Flag className="h-3 w-3 shrink-0 text-[#E6C786]" />
+                    <span className="truncate">เลือกโหมด</span>
+                  </ChamferButton>
+                </div>
+              </ChamferedModalFrame>
+            </div>
+          )}
+
+          {/* Active Team Synergy HUD Popover */}
+          {synergyPopoverOpen && activeTab === 'Play' && (
+            <aside
+              aria-label="บัพสายสัมพันธ์ทีมที่กำลังทำงาน"
+              className="pointer-events-auto absolute top-11 left-1/2 z-35 w-[min(92vw,340px)] -translate-x-1/2 overflow-hidden rounded-2xl border border-emerald-400/55 bg-slate-950/92 text-white shadow-[0_14px_36px_rgba(0,0,0,0.82)] backdrop-blur-md sm:top-13"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 bg-slate-900/80 px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="h-4 w-4 text-emerald-300" />
+                  <span className="font-display text-xs font-extrabold text-[#FFF2CC]">
+                    บัพทีม &amp; เรโซแนนซ์ธาตุ ({teamSynergy.allActive.length})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSynergyPopoverOpen(false)}
+                  className="rounded border border-white/10 bg-white/5 p-0.5 text-slate-300 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="max-h-60 space-y-1.5 overflow-y-auto p-2.5">
+                {teamSynergy.allActive.length > 0 ? (
+                  teamSynergy.allActive.map((syn) => (
+                    <div
+                      key={syn.id}
+                      className="rounded-xl border border-emerald-400/40 bg-emerald-950/30 px-2.5 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                        <span className="font-display font-extrabold" style={{ color: syn.accentHex }}>
+                          {syn.nameThai}
+                        </span>
+                        <span className="inline-flex items-center gap-0.5 font-mono text-[9.5px] font-bold text-emerald-300">
+                          <CheckCircle2 className="h-3 w-3" /> ACTIVE
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10px] text-slate-300">{syn.subtitleThai}</div>
+                      <div className="mt-1 font-mono text-[10px] font-bold text-amber-200">
+                        {syn.bonusLabelThai}
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="rounded-xl border border-dashed border-white/15 bg-slate-900/60 p-3 text-center text-[11px] text-slate-300">
+                    ยังไม่มีบัพทีม — ลองจัดฮีโร่ธาตุเดียวกัน 3+ ตัว หรือจัดคู่สายสัมพันธ์ (เช่น โกคู + คู่ปรับ, นินจา, นักล่าปีศาจ)
+                  </div>
+                )}
+              </div>
+              <div className="border-t border-white/10 bg-slate-900/75 px-3 py-1.5 text-right">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSynergyPopoverOpen(false);
+                    setActiveTab('Heroes');
+                  }}
+                  className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 font-display text-[10.5px] font-bold text-emerald-100 hover:bg-emerald-500/35"
+                >
+                  จัดการทีม &amp; ดูสายสัมพันธ์ทั้งหมด →
+                </button>
+              </div>
+            </aside>
           )}
 
           {/* Clean Sweep Reward Summary Popup (Story / Light Evo / Gear Dungeon) */}
@@ -6003,15 +8156,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       : `คลื่น ${waveBanner.wave} · ${
                           mode === 'ElementalRaid'
                             ? ELEMENTAL_RAID_BOSSES[raidElement].raidNameThai
-                            : GAME_MODES[mode].nameThai
+                            : mode === 'WorldBoss'
+                              ? WORLD_BOSS_CONFIG.nameThai
+                              : GAME_MODES[mode].nameThai
                         }`)}
                 </div>
               </div>
             </div>
           )}
 
-          {/* Crisp Top Anime Cut-In Banner */}
-          <UltimateVfxOverlay scene={ultScene} />
+          {/* Compact Left-Edge Slanted Ultimate Skill Cut-In (w-36 h-56, 0.85s, never blocks battlefield) */}
+          <UltimateVfxOverlay
+            scene={ultScene}
+            enabled={profile.settings.ultimateCutIn}
+          />
 
           {/* Exclusive Infinite Tower Equipment Drop Popup with Pixel Art Icon */}
           {towerGearDrop && GEAR_TEMPLATES[towerGearDrop.templateId] && (() => {
@@ -6074,6 +8232,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onEnhanceGear={handleEnhanceGear}
             onLimitBreakGear={handleLimitBreakGear}
             onSummon={handleSummon}
+            requestedSummonBanner={requestedSummonBanner}
             onSwitchMode={handleSwitchMode}
             onRestartInfiniteWave1={handleRestartInfiniteFromWave1}
             onStartStoryStage={handleStartStoryStage}
@@ -6090,8 +8249,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onClaimAllQuests={handleClaimAllQuests}
             onRedeemCode={handleRedeemCode}
             onClaimLoginDay={handleClaimLoginDay}
+            onClaimLimitedLoginDay={handleClaimLimitedLoginDay}
             onClaimEventLelouch={handleClaimEventLelouch}
             onClaimEventGokuAwake={handleClaimEventGokuAwake}
+            worldBossSnap={worldBossSnap}
+            worldBossLoading={worldBossLoading}
+            onRefreshWorldBoss={() => {
+              void refreshWorldBoss(false);
+            }}
+            onStartWorldBoss={() => {
+              void handleStartWorldBoss();
+            }}
+            onClaimWorldBossKillReward={handleClaimWorldBossKillReward}
+            onJumpToLimitedBanner={() => {
+              setRequestedSummonBanner('limited');
+              setActiveTab('Summon');
+            }}
             authSession={authSession}
             leaderboardEntries={leaderboardEntries}
             leaderboardLoading={leaderboardLoading}
@@ -6111,16 +8284,42 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onGoogleLogin={() => {
               void handleTriggerGoogleLogin();
             }}
+            onClaimAfkRewards={handleClaimAfkRewards}
+            onQuickAfkFarm={handleQuickAfkFarm}
           />
         </main>
 
-        {/* Right Compact Sidebar (Landscape Mode ONLY): 4 Active Hero Cards + Frameless Pixel Summon CTA */}
-        {isLandscape && (
+        {/* Collapsible Floating Right Squad Drawer (Landscape Mode ONLY): Slides cleanly off-screen to free 100% battlefield width */}
+        {isLandscape && activeTab === 'Play' && (
           <aside
-            style={{ paddingRight: 'max(0.625rem, env(safe-area-inset-right))' }}
-            className="z-20 flex h-full w-56 shrink-0 flex-col justify-between gap-1.5 overflow-hidden border-none bg-gradient-to-l from-slate-950/80 via-slate-950/55 to-transparent py-1.5 pl-1.5 sm:w-60"
+            className={`fixed top-14 right-2 bottom-2 z-30 flex w-72 flex-col justify-between gap-1.5 rounded-xl border border-white/15 bg-slate-950/90 p-2 shadow-2xl backdrop-blur-md transition-transform duration-300 ease-out ${
+              rightSquadOpen ? 'translate-x-0' : 'translate-x-[calc(100%+0.5rem)]'
+            }`}
           >
-            <div className="grid min-h-0 flex-1 grid-rows-4 gap-1.5">
+            {/* Docked Right-Edge Pull-Tab Button */}
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playUiClick();
+                setRightSquadOpen((prev) => !prev);
+              }}
+              aria-label={rightSquadOpen ? 'ซ่อนแถบทีม' : 'แสดงแถบทีม'}
+              className="absolute top-1/2 right-full flex -translate-y-1/2 items-center gap-1 rounded-l-xl border border-r-0 border-white/20 bg-slate-950/92 px-2 py-3 text-[11px] font-extrabold text-[#FFF2CC] shadow-[-6px_0_18px_rgba(0,0,0,0.65)] backdrop-blur-md transition-colors hover:border-[#E6C786]/70 hover:bg-slate-900"
+            >
+              {rightSquadOpen ? (
+                <>
+                  <ChevronRight className="h-3.5 w-3.5 text-amber-300" />
+                  <span className="whitespace-nowrap">▶ ซ่อน</span>
+                </>
+              ) : (
+                <>
+                  <ChevronLeft className="h-3.5 w-3.5 text-amber-300" />
+                  <span className="whitespace-nowrap">◀ ทีม</span>
+                </>
+              )}
+            </button>
+
+            <div className="grid min-h-0 flex-1 grid-rows-4 gap-1.5 overflow-hidden">
               {[0, 1, 2, 3].map((slot) => renderSquadCard(slot, true))}
             </div>
 
@@ -6131,7 +8330,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 soundFX.playConfirmChime();
                 setActiveTab('Summon');
               }}
-              className={`gui-float-btn relative flex w-full shrink-0 items-center justify-between gap-1.5 border-none bg-transparent px-1.5 shadow-none ${
+              className={`gui-float-btn relative flex w-full shrink-0 items-center justify-between gap-1.5 rounded-lg border border-[#E6C786]/35 bg-[#12182E]/90 px-2 shadow-none hover:border-[#E6C786]/75 ${
                 isShortLandscape ? 'h-9' : 'h-11'
               }`}
             >
@@ -6140,7 +8339,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   <PixelUiIcon
                     src={UI_ICON_URLS.summon}
                     alt="อัญเชิญฮีโร่"
-                    size={isShortLandscape ? 28 : 34}
+                    size={isShortLandscape ? 26 : 32}
                     className="drop-shadow-[0_0_10px_rgba(192,132,252,0.85)]"
                   />
                   {summonBadge > 0 && (
@@ -6178,6 +8377,183 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           />
         </div>
       )}
+
+      {/* ==================== 4. BATTERY-SAVER OLED AFK DIMMER OVERLAY ==================== */}
+      {oledDimmerOpen && (
+        <div
+          className="fixed inset-0 z-[95] flex touch-none flex-col items-center justify-between bg-black/96 px-6 py-8 text-slate-400 select-none"
+          role="dialog"
+          aria-modal="true"
+          aria-label="โหมดประหยัดจอ OLED ฟาร์ม AFK"
+        >
+          {/* Minimal Dim Header */}
+          <div className="flex flex-col items-center gap-1 text-center opacity-70">
+            <div className="flex items-center gap-1.5 font-display text-xs font-bold tracking-wide text-slate-400">
+              <Moon className="h-3.5 w-3.5 text-amber-400/75" />
+              <span>โหมดประหยัดจอ OLED · กำลังฟาร์มอัตโนมัติ</span>
+            </div>
+            <div className="font-mono text-[10px] text-slate-500">
+              {wakeLockStatus === 'active'
+                ? 'หน้าจอเปิดค้างอัตโนมัติ (Wake Lock Active)'
+                : wakeLockStatus === 'unsupported'
+                  ? 'เบราว์เซอร์ไม่รองรับ Wake Lock · ฟาร์มอัตโนมัติกำลังทำงาน'
+                  : 'กำลังเชื่อมต่อ Wake Lock...'}
+            </div>
+          </div>
+
+          {/* Ultra-Dim Session Readout */}
+          <div className="flex w-full max-w-sm flex-col items-center gap-4 text-center opacity-75">
+            <div>
+              <div className="font-mono text-[10px] uppercase tracking-widest text-slate-500">
+                ด่านปัจจุบัน
+              </div>
+              <div className="mt-0.5 font-display text-xl font-bold text-slate-200">
+                {isStoryMode
+                  ? `เนื้อเรื่อง ด่าน ${storyChapter}-${storyStage}`
+                  : isRaidMode
+                    ? `เรดบอส ${ELEMENT_INFO[raidElement].nameThai} W.${wave}`
+                    : isEvoDungeonMode
+                      ? `ดันอีโวธาตุแสง (${wave}/${EVO_DUNGEON_WAVES})`
+                      : isGearDungeonMode
+                        ? `คลังแสงโบราณ Lv.${gearDungeonTier} (${wave}/${GEAR_DUNGEON_WAVES})`
+                        : mode === 'InfiniteTower'
+                          ? `หอคอยไร้สิ้นสุด ชั้น ${wave}`
+                          : `โหมดอินฟินิต Wave ${wave}`}
+              </div>
+            </div>
+
+            <div>
+              <div className="font-mono text-[10px] uppercase tracking-widest text-slate-500">
+                เวลาที่ฟาร์มรอบนี้
+              </div>
+              <div className="mt-0.5 font-mono text-3xl font-black tracking-wider text-amber-200/80 tabular-nums">
+                {formatHmsClock(afkSessionSeconds)}
+              </div>
+            </div>
+
+            <div className="grid w-full grid-cols-2 gap-3 rounded-2xl border border-white/8 bg-white/[0.02] p-3">
+              <div>
+                <div className="text-[10px] text-slate-500">ทองที่ฟาร์มได้</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-amber-300/80 tabular-nums">
+                  +{afkSessionGold.toLocaleString()}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">เพชรที่ฟาร์มได้</div>
+                <div className="mt-0.5 font-mono text-sm font-bold text-sky-300/80 tabular-nums">
+                  +{afkSessionGems.toLocaleString()}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Slide-to-Unlock Bar (Supports Touch & Mouse Pointer Drag) */}
+          <div className="w-full max-w-xs space-y-2">
+            <div
+              ref={oledTrackRef}
+              onPointerDown={(e) => {
+                oledSlideActiveRef.current = true;
+                setOledDragging(true);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore capture errors
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pct = Math.max(
+                  0,
+                  Math.min(100, ((e.clientX - rect.left - 24) / Math.max(1, rect.width - 48)) * 100)
+                );
+                setOledSlidePct(pct);
+              }}
+              onPointerMove={(e) => {
+                if (!oledSlideActiveRef.current || !oledTrackRef.current) return;
+                const rect = oledTrackRef.current.getBoundingClientRect();
+                const pct = Math.max(
+                  0,
+                  Math.min(100, ((e.clientX - rect.left - 24) / Math.max(1, rect.width - 48)) * 100)
+                );
+                setOledSlidePct(pct);
+                if (pct >= 78) {
+                  oledSlideActiveRef.current = false;
+                  setOledDragging(false);
+                  setOledSlidePct(0);
+                  setOledDimmerOpen(false);
+                  soundFX.playUiClick();
+                }
+              }}
+              onPointerUp={() => {
+                if (!oledSlideActiveRef.current) return;
+                oledSlideActiveRef.current = false;
+                setOledDragging(false);
+                if (oledSlidePct >= 78) {
+                  setOledSlidePct(0);
+                  setOledDimmerOpen(false);
+                  soundFX.playUiClick();
+                } else {
+                  setOledSlidePct(0);
+                }
+              }}
+              onPointerCancel={() => {
+                oledSlideActiveRef.current = false;
+                setOledDragging(false);
+                setOledSlidePct(0);
+              }}
+              className="relative flex h-12 w-full cursor-pointer items-center rounded-full border border-white/15 bg-white/[0.04] p-1"
+            >
+              <div
+                className="pointer-events-none absolute inset-y-1 left-1 rounded-full bg-amber-400/15"
+                style={{ width: `calc(${oledSlidePct}% * 0.82 + 40px)` }}
+              />
+              <div className="pointer-events-none flex w-full items-center justify-center gap-1 font-display text-xs font-bold tracking-wide text-slate-400/80">
+                <span>ปัดเพื่อปลดล็อกหน้าจอ</span>
+                <ChevronsRight className="h-4 w-4 text-slate-400/75" />
+              </div>
+              <div
+                className={`pointer-events-none absolute top-1 left-1 flex h-10 w-10 items-center justify-center rounded-full border border-amber-300/50 bg-slate-900 text-amber-200 shadow-lg ${
+                  oledDragging ? '' : 'transition-[left] duration-200'
+                }`}
+                style={{
+                  left: `calc(4px + ${(oledSlidePct / 100).toFixed(3)} * (100% - 48px))`,
+                }}
+              >
+                <Unlock className="h-4 w-4" />
+              </div>
+            </div>
+            <div className="text-center font-mono text-[9.5px] text-slate-600">
+              ลากแถบไปทางขวาเพื่อออกจากหน้าจอประหยัดพลังงาน (โหมด AFK ยังทำงานต่อ)
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Startup Update Log & Limited UR Fenghuang Promotion Popup */}
+      <UpdateLogModal
+        open={updateLogOpen}
+        limitedBannerEndTimestamp={profile.limitedBannerEndTimestamp}
+        onClose={(dontShowToday) => {
+          if (dontShowToday) {
+            try {
+              localStorage.setItem(UPDATE_LOG_HIDE_TODAY_KEY, getLocalDateKey());
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
+          setUpdateLogOpen(false);
+        }}
+        onGoToLimitedBanner={(dontShowToday) => {
+          if (dontShowToday) {
+            try {
+              localStorage.setItem(UPDATE_LOG_HIDE_TODAY_KEY, getLocalDateKey());
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
+          setUpdateLogOpen(false);
+          setRequestedSummonBanner('limited');
+          setActiveTab('Summon');
+        }}
+      />
     </div>
   );
 };

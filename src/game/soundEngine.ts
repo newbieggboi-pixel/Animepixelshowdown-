@@ -476,10 +476,164 @@ class WebAudioSoundEngine {
     this.playMeleeSlash(isCrit);
   }
 
+  private playFilteredNoise(
+    filterType: BiquadFilterType,
+    startHz: number,
+    endHz: number,
+    duration: number,
+    volume: number,
+    delay = 0,
+    qValue = 2.0
+  ) {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    const now = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.Q.setValueAtTime(qValue, now);
+    filter.frequency.setValueAtTime(Math.max(40, startHz), now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, endHz), now + duration);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.035, duration * 0.25));
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
   public playUltimate() {
     this.playTone(190, 620, 0.18, 'sawtooth', 0.06);
     this.playTone(440, 110, 0.34, 'triangle', 0.07, 0.14);
     this.playTone(880, 1380, 0.24, 'square', 0.045, 0.22);
+  }
+
+  public playHeroSkillSfx(hero: {
+    heroId?: string;
+    rarity: RarityType;
+    element: string;
+    ultimateVfx?: string;
+    attackType?: string;
+  }) {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const id = hero.heroId ?? '';
+    const vfx = hero.ultimateVfx ?? '';
+    const isStrong = hero.rarity === 'UR' || hero.rarity === 'SECRET';
+    const scale = isStrong ? 1.0 : hero.rarity === 'SSR' ? 0.85 : 0.72;
+
+    // 1. Kamehameha / Energy Beam (Goku forms & beam casters)
+    if (
+      id === 'GoldenWarrior' ||
+      id === 'GokuGod' ||
+      id === 'GokuUI' ||
+      vfx === 'GoldenKamehamehaBeam' ||
+      vfx === 'GodKamehamehaUltimate' ||
+      vfx === 'AutonomousKamehameha'
+    ) {
+      // Rising high-frequency ki charge whine (300Hz -> 1400Hz)
+      this.playTone(300, 1400, 0.26, 'sine', 0.055 * scale, 0);
+      this.playTone(420, 1680, 0.24, 'sawtooth', 0.026 * scale, 0.02);
+      // Deep sub-bass explosion (130Hz -> 55Hz) + crackling white-noise beam roar
+      this.playTone(135, 52, 0.44, 'sine', 0.095 * scale, 0.2);
+      this.playTone(220, 75, 0.36, 'triangle', 0.06 * scale, 0.2);
+      this.playFilteredNoise('bandpass', 950, 2400, 0.22, 0.072 * scale, 0.2, 1.4);
+      this.playFilteredNoise('lowpass', 1800, 480, 0.34, 0.062 * scale, 0.32, 1.1);
+      return;
+    }
+
+    // 2. Rasengan / Wind & Lightning (Sasuke, Killua, Falcon, GaleShinobi, Wind/Lightning)
+    if (
+      id === 'ShadowAvenger' ||
+      id === 'GodspeedAssassin' ||
+      id === 'FalconSky' ||
+      id === 'GaleShinobi' ||
+      vfx === 'ChidoriLightningBeam' ||
+      vfx === 'GodspeedLightningBeam' ||
+      vfx === 'EmeraldDragonTornado' ||
+      hero.element === 'Wind'
+    ) {
+      // Swirling wind-tunnel bandpass noise + spiraling chakra/lightning hum
+      this.playFilteredNoise('bandpass', 360, 1950, 0.28, 0.065 * scale, 0, 4.2);
+      this.playTone(540, 1280, 0.24, 'triangle', 0.048 * scale, 0.02);
+      this.playTone(880, 1760, 0.16, 'sawtooth', 0.028 * scale, 0.06);
+      // Heavy impact thud + electrical crackle burst
+      this.playTone(145, 45, 0.28, 'sine', 0.088 * scale, 0.18);
+      this.playFilteredNoise('highpass', 2200, 900, 0.16, 0.045 * scale, 0.19, 1.6);
+      return;
+    }
+
+    // 3. Fox / Katana Slash (Lin Yuexin, Jinwoo, Chainsaw, GaleGlacier, Swordsmen/Assassins)
+    if (
+      id === 'LinYuexin' ||
+      id === 'ShadowMonarch' ||
+      id === 'ChainsawDevil' ||
+      id === 'GaleGlacier' ||
+      id === 'BlackSwordsman' ||
+      id === 'ThreeBladeSwordsman' ||
+      id === 'TempestSamurai' ||
+      id === 'VesperMoon' ||
+      vfx === 'CrescentLotusSwordDance' ||
+      vfx === 'ShadowMonarchSlash' ||
+      vfx === 'StarburstSlashWave'
+    ) {
+      // Sharp metallic blade unsheathe ring (2800Hz resonance)
+      this.playTone(2800, 2650, 0.14, 'triangle', 0.045 * scale, 0);
+      this.playTone(4180, 3920, 0.12, 'sine', 0.028 * scale, 0.01);
+      // Crisp sonic slash whoosh + sub slice punch
+      this.playFilteredNoise('bandpass', 2400, 520, 0.2, 0.07 * scale, 0.06, 2.2);
+      this.playTone(130, 48, 0.24, 'sine', 0.075 * scale, 0.12);
+      if (isStrong) {
+        this.playFilteredNoise('bandpass', 3100, 720, 0.18, 0.055, 0.2, 2.5);
+      }
+      return;
+    }
+
+    // 4. Divine / Celestial Light / Geass (Astraea, Lelouch, Aurelia, Elena, Gojo, Rimuru)
+    if (
+      id === 'AstraeaGoddess' ||
+      id === 'LelouchViBritannia' ||
+      id === 'AureliaEmpress' ||
+      id === 'ElenaSaintess' ||
+      id === 'BlindfoldedSorcerer' ||
+      id === 'SlimeMonarch' ||
+      id === 'TidalSorceress' ||
+      id === 'RadiantValkyrie' ||
+      vfx === 'CelestialScalesOfJudgment' ||
+      vfx === 'AbsoluteGeassSigil' ||
+      vfx === 'SolarEclipseCataclysm' ||
+      hero.element === 'Light'
+    ) {
+      // Shimmering angelic major-chord bell chimes + radiant resonant pulse
+      this.playTone(523.25, 523.25, 0.34, 'sine', 0.048 * scale, 0);
+      this.playTone(659.25, 659.25, 0.36, 'triangle', 0.04 * scale, 0.03);
+      this.playTone(783.99, 783.99, 0.38, 'sine', 0.044 * scale, 0.06);
+      this.playTone(1046.5, 1318.5, 0.42, 'sine', 0.048 * scale, 0.09);
+      this.playTone(1567.98, 2093.0, 0.36, 'triangle', 0.026 * scale, 0.13);
+      // Warm resonant pulse
+      this.playTone(165, 62, 0.34, 'sine', 0.07 * scale, 0.12);
+      this.playFilteredNoise('bandpass', 1400, 3200, 0.22, 0.032 * scale, 0.08, 3.0);
+      return;
+    }
+
+    // 5. Heavy Smash / Beast Claws (Wolf, Ignis, Sukuna, Luffy, Rengoku, CrimsonBlader, SR Fighters)
+    this.playTone(175, 42, 0.3, 'sine', 0.095 * scale, 0.04);
+    this.playTone(125, 54, 0.26, 'sawtooth', 0.052 * scale, 0.02);
+    this.playFilteredNoise('lowpass', 720, 180, 0.26, 0.078 * scale, 0.04, 1.2);
+    if (isStrong) {
+      this.playTone(260, 720, 0.16, 'sawtooth', 0.045, 0);
+      this.playTone(140, 40, 0.34, 'sine', 0.085, 0.2);
+    }
   }
 
   public playWaveBanner(isBoss: boolean) {
@@ -595,6 +749,100 @@ class WebAudioSoundEngine {
     this.playTone(392, 523.25, 0.14, 'sawtooth', 0.055, 0);
     this.playTone(523.25, 783.99, 0.18, 'triangle', 0.06, 0.11);
     this.playTone(1046.5, 1567.98, 0.36, 'sine', 0.072, 0.24);
+  }
+
+  /**
+   * Dramatic Anime Diagonal Split-Screen Cut-In SFX:
+   * High-frequency rising energy charge sweep -> Deep sub-bass impact gong + metallic shimmer.
+   */
+  public playAnimeCutInImpact(rarity: RarityType = 'UR') {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxGain) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    const isSecret = rarity === 'SECRET';
+
+    // 1. High-frequency energy charge rising sweep (0.00s -> 0.21s)
+    const sweepOsc = ctx.createOscillator();
+    const sweepFilter = ctx.createBiquadFilter();
+    const sweepGain = ctx.createGain();
+    sweepOsc.type = 'sawtooth';
+    sweepOsc.frequency.setValueAtTime(340, now);
+    sweepOsc.frequency.exponentialRampToValueAtTime(isSecret ? 2680 : 2150, now + 0.19);
+    sweepFilter.type = 'bandpass';
+    sweepFilter.frequency.setValueAtTime(750, now);
+    sweepFilter.frequency.exponentialRampToValueAtTime(4200, now + 0.19);
+    sweepFilter.Q.setValueAtTime(2.6, now);
+    sweepGain.gain.setValueAtTime(0.001, now);
+    sweepGain.gain.linearRampToValueAtTime(0.085, now + 0.15);
+    sweepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    sweepOsc.connect(sweepFilter);
+    sweepFilter.connect(sweepGain);
+    sweepGain.connect(this.sfxGain);
+    sweepOsc.start(now);
+    sweepOsc.stop(now + 0.23);
+
+    // High crystalline harmonic whine during charge
+    this.playTone(980, isSecret ? 3136 : 2637, 0.19, 'sine', 0.042, 0.01);
+
+    // 2. Deep Sub-Bass Impact Gong + Metallic Ring at t + 0.18s
+    const hitAt = now + 0.18;
+
+    // Sub-bass slam (118Hz -> 30Hz)
+    const subOsc = ctx.createOscillator();
+    const subGain = ctx.createGain();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(isSecret ? 128 : 112, hitAt);
+    subOsc.frequency.exponentialRampToValueAtTime(30, hitAt + 0.56);
+    subGain.gain.setValueAtTime(0.001, hitAt);
+    subGain.gain.linearRampToValueAtTime(0.16, hitAt + 0.015);
+    subGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.62);
+    subOsc.connect(subGain);
+    subGain.connect(this.sfxGain);
+    subOsc.start(hitAt);
+    subOsc.stop(hitAt + 0.65);
+
+    // Resonant metallic gong partials
+    const gongFreqs = isSecret ? [196, 293.66, 466.16, 698.46] : [220, 329.63, 523.25, 783.99];
+    gongFreqs.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, hitAt);
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.985, hitAt + 0.68);
+      g.gain.setValueAtTime(0.001, hitAt);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.065 : 0.042 / (idx * 0.55 + 1), hitAt + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.68);
+      osc.connect(g);
+      g.connect(this.sfxGain!);
+      osc.start(hitAt);
+      osc.stop(hitAt + 0.72);
+    });
+
+    // Crisp filtered noise slash transient at impact
+    const sampleCount = Math.floor(ctx.sampleRate * 0.18);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const ch = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / sampleCount, 1.8);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const nFilter = ctx.createBiquadFilter();
+    nFilter.type = 'highpass';
+    nFilter.frequency.setValueAtTime(900, hitAt);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.09, hitAt);
+    nGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.17);
+    noise.connect(nFilter);
+    nFilter.connect(nGain);
+    nGain.connect(this.sfxGain);
+    noise.start(hitAt);
+    noise.stop(hitAt + 0.18);
   }
 }
 

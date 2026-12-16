@@ -813,6 +813,61 @@ function buildLinYuexin(c: PixelCanvas32, pose: SpritePose): void {
   });
 }
 
+// Fenghuang (Limited UR Fire Swordswoman — Phoenix Empress fallback blueprint while 4x4 sheet loads)
+function buildFenghuang(c: PixelCanvas32, pose: SpritePose): void {
+  const { ox, oy, isAttack } = getPoseOffsets(pose);
+  c.drawGroundShadow(15 + ox, 29, 8);
+
+  // Blazing golden-crimson phoenix wings unfurling during attack/ultimate
+  if (isAttack) {
+    c.line(10 + ox, 13 + oy, 2, 5 + oy, '#F97316', 'glow');
+    c.line(9 + ox, 15 + oy, 3, 9 + oy, '#FDE047', 'glow');
+    c.line(18 + ox, 12 + oy, 26, 4 + oy, '#F43F5E', 'glow');
+    c.line(18 + ox, 14 + oy, 25, 8 + oy, '#FDE047', 'glow');
+  } else {
+    c.auraRect(4, 11 + oy, 2, 13, '#F43F5E');
+    c.auraPx(5, 8 + oy, '#FEF08A');
+  }
+
+  // Flowing crimson-and-white celestial imperial gown with golden trim
+  drawSweptCapeLeft(c, '#BE123C', '#881337', '#FBBF24', ox, pose, oy);
+  drawStaggeredLegs(c, '#FFF1F2', '#FDA4AF', '#BE123C', '#FBBF24', ox, pose);
+  drawSideProfileTorso(c, '#FFF1F2', '#BE123C', '#FBBF24', '#E11D48', '#FB7185', ox, oy);
+  c.rect(11 + ox, 15 + oy, 7, 2, '#BE123C');
+  c.px(14 + ox, 15 + oy, '#FDE047');
+
+  drawRearArmLeft(c, '#FFF1F2', '#E11D48', '#FBBF24', ox, pose, oy);
+  drawLeadArmRight(c, '#FFF1F2', '#BE123C', ANIME_SKIN.base, ox, pose, oy);
+
+  // Flaming Phoenix Blade
+  if (isAttack) {
+    c.line(18 + ox, 17 + oy, 31, 9 + oy, '#F43F5E', 'glow');
+    c.line(19 + ox, 18 + oy, 31, 12 + oy, '#FEF08A', 'glow');
+    c.line(17 + ox, 16 + oy, 29, 14 + oy, '#F97316', 'glow');
+  } else {
+    c.line(17 + ox, 19 + oy, 29, 13 + oy, '#E11D48', 'glow');
+    c.line(18 + ox, 19 + oy, 28, 14 + oy, '#FDE047', 'glow');
+  }
+
+  drawSideProfileHead(c, ox, oy);
+  drawSideProfileEyes(c, '#F43F5E', ox, oy, { fierce: true, glowing: true });
+
+  const hair = [
+    '...rg.........',
+    '..rhhhbb......',
+    '.hbbbbbbbh....',
+    'rbbbbbbbbbbh..',
+    'rbb..bb..gbb..',
+    'rr...r....rr..',
+  ];
+  c.stamp(6 + ox, 2 + oy, hair, {
+    g: '#FDE047', // golden phoenix hairpin
+    r: '#E11D48', // crimson camellia ornament
+    h: '#3B1822',
+    b: '#180A0F',
+  });
+}
+
 const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void> = {
   ssr_blindfold_mage: buildBlindfoldMage,
   ssr_one_punch_hero: buildOnePunchHero,
@@ -877,6 +932,8 @@ const HERO_BUILDERS: Record<string, (c: PixelCanvas32, pose: SpritePose) => void
   AstraeaGoddess: buildSunCaptain,
   // 2nd-Stage Evolution Exclusive SECRET Hero: GOKU (UI)
   GokuUI: buildGoldenWarrior,
+  // Original AI-Created UR Hero: Fenghuang (Phoenix Empress Fire Swordswoman)
+  Fenghuang: buildFenghuang,
 };
 
 export function getCompiledHeroSprite(

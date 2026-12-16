@@ -20,6 +20,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { DiagonalCutInOverlay } from './DiagonalCutInOverlay';
 import {
   ELEMENT_INFO,
   EVOLUTION_RECIPES,
@@ -41,11 +42,14 @@ import {
   MAX_HERO_STARS,
   RARITY_INFO,
   RARITY_ORDER,
+  TEAM_BOND_CATALOG,
   TRAITS,
   TRAIT_LIST,
   TRAIT_RARITY_INFO,
   UI_ICON_URLS,
   calculateHeroStats,
+  calculateSquadCombatPower,
+  computeTeamSynergies,
   countGearDuplicates,
   formatCountdownHHMMSS,
   getBreakthroughRequirement,
@@ -163,9 +167,14 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   const [pickerSlotType, setPickerSlotType] = useState<GearSlotType | null>(null);
   const [upgradeModalGearUid, setUpgradeModalGearUid] = useState<string | null>(null);
   const [showTraitRates, setShowTraitRates] = useState(false);
+  const [showSynergyCatalog, setShowSynergyCatalog] = useState(false);
   const [showEvoModal, setShowEvoModal] = useState(false);
   const [evoFlashActive, setEvoFlashActive] = useState(false);
   const [evoCelebration, setEvoCelebration] = useState<{
+    heroId: string;
+    isDuplicate: boolean;
+  } | null>(null);
+  const [evoCutInPending, setEvoCutInPending] = useState<{
     heroId: string;
     isDuplicate: boolean;
   } | null>(null);
@@ -227,12 +236,13 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   );
 
   const totalSquadCP = useMemo(
-    () =>
-      profile.equippedSquad.reduce((sum, id) => {
-        const h = profile.ownedHeroes[id];
-        return h ? sum + calculateHeroStats(h, profile.gearInventory).combatPower : sum;
-      }, 0),
-    [profile.equippedSquad, profile.ownedHeroes, profile.gearInventory]
+    () => calculateSquadCombatPower(profile),
+    [profile]
+  );
+
+  const teamSynergy = useMemo(
+    () => computeTeamSynergies(profile.equippedSquad),
+    [profile.equippedSquad]
   );
 
   const ownedRoster = useMemo(() => {
@@ -487,6 +497,26 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             ทีม CP {totalSquadCP.toLocaleString()}
           </span>
 
+          <button
+            type="button"
+            onClick={() => {
+              soundFX.playModalOpen();
+              setShowSynergyCatalog(true);
+            }}
+            className={`ui-spring-btn inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-display text-[11px] font-extrabold whitespace-nowrap shrink-0 transition-all ${
+              teamSynergy.allActive.length > 0
+                ? 'border-emerald-300/80 bg-gradient-to-r from-emerald-900/80 via-teal-800/75 to-cyan-900/80 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
+                : 'border-white/15 bg-slate-900/85 text-slate-300 hover:border-emerald-400/55 hover:text-emerald-100'
+            }`}
+            title="ดูบัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุ"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
+            <span>บัพทีม</span>
+            <span className="rounded-full bg-black/40 px-1.5 py-[1px] font-mono text-[10px] text-amber-200 tabular-nums">
+              {teamSynergy.allActive.length}
+            </span>
+          </button>
+
           <span
             title="ชนะทางธาตุ: ไฟ > ลม > น้ำ > ไฟ (+30% / -20%) · แสง ↔ มืด (+25%)"
             className="hidden items-center gap-1 rounded-full border border-white/15 bg-slate-900/85 px-2.5 py-0.5 text-[10px] font-bold text-slate-200 xl:inline-flex"
@@ -579,9 +609,10 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
       </header>
 
       {/* ==================== 2. MAIN 3-COLUMN LANDSCAPE BODY ==================== */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 overflow-y-auto px-3 py-2 md:grid-cols-12 md:overflow-hidden sm:px-5 sm:py-2.5">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3 pt-2 pb-40 sm:px-5 sm:pt-2.5">
+        <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-12">
         {/* ---------- LEFT COLUMN: GEAR (3 SEPARATED SLOTS IN TRIANGLE) ---------- */}
-        <section className="unit-details-panel flex min-h-0 flex-col justify-between rounded-2xl p-2.5 md:col-span-4 lg:col-span-3">
+        <section className="unit-details-panel flex flex-col justify-between gap-2 rounded-2xl p-2.5 pb-6 md:col-span-4 lg:col-span-3">
           <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
             <div className="flex items-center gap-1.5">
               <Sword className="h-3.5 w-3.5 text-amber-300" />
@@ -669,7 +700,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
         </section>
 
         {/* ---------- CENTER COLUMN: HERO SHOWCASE, 6-STAR AWAKENING & LEVEL ---------- */}
-        <section className="relative flex min-h-0 flex-col items-center justify-between rounded-2xl border border-white/10 bg-gradient-to-b from-[#0E152A]/70 via-[#080D1D]/75 to-[#060915]/90 p-2.5 md:col-span-4 lg:col-span-5">
+        <section className="relative flex flex-col items-center justify-between gap-2 rounded-2xl border border-white/10 bg-gradient-to-b from-[#0E152A]/70 via-[#080D1D]/75 to-[#060915]/90 p-2.5 pb-6 md:col-span-4 lg:col-span-5">
           {/* Top Hero Title + Name + Role / Element Row */}
           <div className="flex w-full flex-col items-center text-center">
             <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -705,7 +736,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
           </div>
 
           {/* Center Animated Hero Sprite + Glowing Golden Oval Pedestal + Deployment Pill */}
-          <div className="relative my-auto flex w-full flex-1 flex-col items-center justify-center py-2">
+          <div className="relative flex min-h-[168px] w-full flex-col items-center justify-center py-2">
             {/* Deployment Status Badge */}
             <div className="mb-1 flex items-center gap-1.5">
               {isInSquad ? (
@@ -938,7 +969,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
         </section>
 
         {/* ---------- RIGHT COLUMN: STATUS, PASSIVE, TRAIT & SKILL ---------- */}
-        <section className="flex min-h-0 flex-col gap-2 overflow-y-auto no-scrollbar md:col-span-4 lg:col-span-4">
+        <section className="flex flex-col gap-2 pb-6 md:col-span-4 lg:col-span-4">
           {/* 1. STATUS */}
           <div className="unit-details-panel rounded-2xl p-2.5">
             <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/10 pb-1">
@@ -1118,7 +1149,72 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
               {heroDef.ultimateDescThai}
             </p>
           </div>
+
+          {/* 5. TEAM SYNERGY & ELEMENTAL RESONANCE */}
+          <div className="unit-details-panel rounded-2xl p-2.5">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1 font-display text-xs font-extrabold tracking-wide text-emerald-300">
+                <Users className="h-3.5 w-3.5" />
+                TEAM SYNERGY{' '}
+                <span className="text-[10px] font-normal text-slate-400">(บัพทีม)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playModalOpen();
+                  setShowSynergyCatalog(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-950/75 px-2 py-0.5 font-display text-[10px] font-bold text-emerald-200 hover:border-emerald-400/60 whitespace-nowrap"
+              >
+                <Info className="h-3 w-3 text-emerald-300" />
+                <span>ดูบัพทั้งหมด</span>
+              </button>
+            </div>
+
+            {teamSynergy.allActive.length > 0 ? (
+              <div className="space-y-1.5">
+                {teamSynergy.allActive.map((syn) => {
+                  const affectsCurrent = syn.affectedHeroIds.includes(heroDef.id);
+                  return (
+                    <div
+                      key={syn.id}
+                      className={`rounded-xl border px-2 py-1.5 text-[10.5px] ${
+                        affectsCurrent
+                          ? 'border-emerald-400/55 bg-emerald-950/35'
+                          : 'border-white/10 bg-slate-950/65'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className="font-display font-extrabold"
+                          style={{ color: syn.accentHex }}
+                        >
+                          {syn.nameThai}
+                        </span>
+                        <span className="rounded bg-black/50 px-1.5 py-[1px] font-mono text-[9.5px] font-bold text-amber-200">
+                          {syn.bonusLabelThai}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-1 text-[9.5px] text-slate-300">
+                        <span className="truncate">{syn.subtitleThai}</span>
+                        {affectsCurrent && (
+                          <span className="shrink-0 font-bold text-emerald-300">
+                            ✓ มีผลกับตัวนี้
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-dashed border-white/15 bg-slate-950/55 px-2.5 py-2 text-[10.5px] text-slate-400">
+                ยังไม่มีบัพทีม — จัดฮีโร่ธาตุเดียวกัน 3/4/5 ตัว หรือจัดคู่สายสัมพันธ์ (เช่น โกคู + คู่ปรับ, นินจา, นักล่าปีศาจ) เพื่อปลดล็อกโบนัส!
+              </div>
+            )}
+          </div>
         </section>
+        </div>
       </div>
 
       {/* ==================== 3. BOTTOM ROSTER STRIP (SELECT UNIT) ==================== */}
@@ -1227,7 +1323,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
           {/* Horizontal Scrollable Roster Cards */}
           <div
             ref={carouselRef}
-            className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto py-0.5"
+            className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto touch-pan-x py-0.5"
           >
             {ownedRoster.length === 0 ? (
               <div className="px-4 font-display text-xs text-slate-400">
@@ -1675,8 +1771,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             const res = onEvolveHero(activeRecipe.id);
             setEvoFlashActive(false);
             if (res.ok && res.heroId) {
-              soundFX.playSummonShatter(isUiStage ? 'SECRET' : 'UR');
-              setEvoCelebration({
+              setEvoCutInPending({
                 heroId: res.heroId,
                 isDuplicate: Boolean(res.isDuplicate),
               });
@@ -2177,6 +2272,19 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
         );
       })()}
 
+      {/* ==================== EVOLUTION DIAGONAL SPLIT-SCREEN ANIME CUT-IN ==================== */}
+      {evoCutInPending && HEROES[evoCutInPending.heroId] && (
+        <DiagonalCutInOverlay
+          heroId={evoCutInPending.heroId}
+          mode="evolution"
+          onComplete={() => {
+            const done = evoCutInPending;
+            setEvoCutInPending(null);
+            setEvoCelebration(done);
+          }}
+        />
+      )}
+
       {/* ==================== EVOLUTION CELEBRATION OVERLAY ==================== */}
       {evoCelebration && HEROES[evoCelebration.heroId] && (() => {
         const evolved = HEROES[evoCelebration.heroId];
@@ -2275,6 +2383,157 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
           </div>
         );
       })()}
+
+      {/* ==================== TEAM SYNERGY CATALOG MODAL ==================== */}
+      {showSynergyCatalog && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="บัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุ"
+        >
+          <div className="flex max-h-[86dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-emerald-400/50 bg-[#080E1E] shadow-[0_0_40px_rgba(16,185,129,0.28)]">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-slate-950/90 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-emerald-300" />
+                <div>
+                  <h3 className="font-display text-sm font-extrabold text-[#FFF2CC]">
+                    บัพทีม &amp; เรโซแนนซ์ธาตุ (Team Synergy)
+                  </h3>
+                  <p className="text-[11px] text-slate-400">
+                    บัพจะทำงานอัตโนมัติในสนามรบตามฮีโร่ที่ติดตั้งในทีม 5 ช่องของคุณ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playModalClose();
+                  setShowSynergyCatalog(false);
+                }}
+                className="rounded-lg border border-white/15 bg-slate-900 p-1 text-slate-300 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              {/* Bond Synergies */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-display text-xs font-extrabold text-amber-200">
+                    1. สายสัมพันธ์คู่หู (Bond Synergies)
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    เปิดใช้งาน {teamSynergy.activeBonds.length}/{TEAM_BOND_CATALOG.length}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {TEAM_BOND_CATALOG.map((bond) => {
+                    const isActive = teamSynergy.activeBonds.some((b) => b.id === bond.id);
+                    return (
+                      <div
+                        key={bond.id}
+                        className={`rounded-xl border p-2.5 transition-all ${
+                          isActive
+                            ? 'border-emerald-400/75 bg-emerald-950/35 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+                            : 'border-white/10 bg-slate-950/65 opacity-80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="font-display text-xs font-extrabold"
+                            style={{ color: bond.accentHex }}
+                          >
+                            {bond.nameThai}
+                          </span>
+                          {isActive ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-full border border-emerald-400/60 bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                              <CheckCircle2 className="h-2.5 w-2.5" /> ACTIVE
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-white/10 bg-slate-900 px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
+                              ยังไม่ครบ
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-[10.5px] text-slate-300">{bond.subtitleThai}</div>
+                        <div className="mt-1.5 inline-block rounded-lg border border-amber-400/30 bg-black/45 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                          {bond.bonusLabelThai}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Elemental Resonance */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="font-display text-xs font-extrabold text-sky-200">
+                    2. เรโซแนนซ์ธาตุเดียวกัน (Elemental Resonance · มีผลทั้งทีม)
+                  </span>
+                  {teamSynergy.dominantElement && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-slate-300">
+                      <ElementCrest element={teamSynergy.dominantElement} size={13} />
+                      ธาตุหลักในทีม: {ELEMENT_INFO[teamSynergy.dominantElement].nameThai} (
+                      {teamSynergy.dominantElementCount}/5)
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  {[
+                    {
+                      tier: 3,
+                      title: '3 ตัวธาตุเดียวกัน',
+                      bonus: '+15% ATK · +15% HP',
+                    },
+                    {
+                      tier: 4,
+                      title: '4 ตัวธาตุเดียวกัน',
+                      bonus: '+22% ATK · +22% HP',
+                    },
+                    {
+                      tier: 5,
+                      title: '5 ตัวธาตุล้วน (Mono)',
+                      bonus: '+30% ATK · +30% HP · +15% CRIT',
+                    },
+                  ].map((item) => {
+                    const active =
+                      (item.tier === 3 && teamSynergy.dominantElementCount === 3) ||
+                      (item.tier === 4 && teamSynergy.dominantElementCount === 4) ||
+                      (item.tier === 5 && teamSynergy.dominantElementCount >= 5);
+                    return (
+                      <div
+                        key={item.tier}
+                        className={`rounded-xl border p-2.5 ${
+                          active
+                            ? 'border-sky-400/80 bg-sky-950/45 shadow-[0_0_16px_rgba(56,189,248,0.25)]'
+                            : 'border-white/10 bg-slate-950/65 opacity-80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-display text-xs font-extrabold text-white">
+                            {item.title}
+                          </span>
+                          {active && (
+                            <span className="rounded-full bg-sky-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-sky-200">
+                              ACTIVE
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 font-mono text-[10px] font-bold text-amber-200">
+                          {item.bonus}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

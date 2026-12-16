@@ -1,9 +1,23 @@
 import React, { useEffect, useRef } from 'react';
-import { ELEMENT_ICON_URLS, ELEMENT_INFO, type ElementType } from '../game/data';
-import { spriteSheetManager, type SpriteFacing } from '../game/spriteSheet';
+import {
+  ELEMENT_ICON_URLS,
+  ELEMENT_INFO,
+  WORLD_BOSS_CONFIG,
+  type ElementType,
+} from '../game/data';
+import {
+  SPRITE_COL,
+  spriteSheetManager,
+  vfxSpriteSheetManager,
+  VFX_SHEET_URLS,
+  type SpriteFacing,
+} from '../game/spriteSheet';
 import { bossSpriteSheetManager } from '../game/bossSpriteSheet';
 
 const ELEMENT_ICON_IMAGES: Partial<Record<ElementType, HTMLImageElement>> = {};
+let worldBossColossusImg: HTMLImageElement | null = null;
+let worldBossColossusWhiteCanvas: HTMLCanvasElement | null = null;
+
 if (typeof window !== 'undefined') {
   (Object.keys(ELEMENT_ICON_URLS) as ElementType[]).forEach((el) => {
     const img = new Image();
@@ -11,6 +25,35 @@ if (typeof window !== 'undefined') {
     img.src = ELEMENT_ICON_URLS[el];
     ELEMENT_ICON_IMAGES[el] = img;
   });
+  // Preload 2.4x World Boss Colossus pixel-art sprite & solid white hit-flash buffer
+  const wbImg = new Image();
+  wbImg.crossOrigin = 'anonymous';
+  wbImg.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = wbImg.naturalWidth || 512;
+      c.height = wbImg.naturalHeight || 512;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(wbImg, 0, 0);
+        ctx.globalCompositeOperation = 'source-in';
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, c.width, c.height);
+        worldBossColossusWhiteCanvas = c;
+      }
+    } catch {
+      worldBossColossusWhiteCanvas = null;
+    }
+  };
+  wbImg.src = WORLD_BOSS_CONFIG.spriteUrl;
+  worldBossColossusImg = wbImg;
+
+  // Ensure all 20-frame VFX sprite sheets are pre-processed into transparent alpha offscreen canvases
+  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.fenghuang);
+  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.geass);
+  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.kamehameha);
+  vfxSpriteSheetManager.preload(VFX_SHEET_URLS.worldBoss);
 }
 import {
   WORLD_W,
@@ -783,13 +826,15 @@ function drawMassiveUltimateVfx(
     ctx.lineTo(enemyCenterX + 80 * scale, enemyCenterY - 44 * scale);
     ctx.stroke();
   } else if (ult.vfxType === 'AbsoluteGeassSigil') {
-    // ==================== 6. LELOUCH (SECRET): ABSOLUTE GEASS CRIMSON BIRD SIGIL & IMPERIAL COMMAND ====================
-    const sigilScale = Math.min(1.18, 0.42 + extendT * 0.78);
-    const pulse = 1 + Math.sin(ult.age * 36) * 0.08;
+    // ==================== 6. LELOUCH (SECRET): HYBRID 20F GEASS VFX SHEET + BRANCHING DARK-PURPLE LIGHTNING & EYE FLARE ====================
+    const lifeFrac = Math.min(0.999, Math.max(0, ult.age / Math.max(0.12, ult.maxLife)));
+    const frameIndex = Math.min(19, Math.floor(lifeFrac * 20));
+    const sigilScale = Math.min(1.18, 0.48 + extendT * 0.72);
+    const pulse = 1 + Math.sin(ult.age * 38) * 0.08;
     const sigilR = 68 * scale * sigilScale * pulse;
 
-    // Imperial Dark Crimson-Purple Psychic Field covering the enemy formation
-    const fieldR = (108 + extendT * 28) * scale;
+    // 1. Imperial Dark Crimson-Violet Psychic Field covering enemy formation
+    const fieldR = (114 + extendT * 30) * scale;
     const fieldGrad = ctx.createRadialGradient(
       enemyCenterX,
       enemyCenterY,
@@ -798,107 +843,206 @@ function drawMassiveUltimateVfx(
       enemyCenterY,
       fieldR
     );
-    fieldGrad.addColorStop(0, `rgba(244, 63, 94, ${(0.52 * fadeAlpha).toFixed(3)})`);
-    fieldGrad.addColorStop(0.45, `rgba(126, 34, 206, ${(0.42 * fadeAlpha).toFixed(3)})`);
-    fieldGrad.addColorStop(0.8, `rgba(76, 5, 25, ${(0.32 * fadeAlpha).toFixed(3)})`);
+    fieldGrad.addColorStop(0, `rgba(244, 63, 94, ${(0.56 * fadeAlpha).toFixed(3)})`);
+    fieldGrad.addColorStop(0.45, `rgba(126, 34, 206, ${(0.44 * fadeAlpha).toFixed(3)})`);
+    fieldGrad.addColorStop(0.82, `rgba(76, 5, 25, ${(0.28 * fadeAlpha).toFixed(3)})`);
     fieldGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = fieldGrad;
     ctx.beginPath();
     ctx.arc(enemyCenterX, enemyCenterY, fieldR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Expanding Crimson-Gold Command Shockwave Rings
-    for (let rIdx = 0; rIdx < 3; rIdx++) {
-      const waveT = (ult.age * 2.1 + rIdx * 0.33) % 1;
-      const ringR = (26 + waveT * 96) * scale;
+    // 2. 20-Frame Alpha-Keyed Crimson-Violet Geass Sigil & Shattering Glass Sprite Sheet (strict lighter blending)
+    const sheetW = 248 * scale;
+    const sheetH = sheetW * (896 / 1200);
+    const drewGeassSheet = vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.geass,
+      frameIndex,
+      5,
+      4,
+      enemyCenterX - sheetW * 0.5,
+      enemyCenterY - sheetH * 0.52,
+      sheetW,
+      sheetH,
+      { alpha: Math.min(1, fadeAlpha * 1.18), smoothing: true }
+    );
+
+    // 3. Floating Crimson Geass Eye Flare directly above Lelouch
+    const eyeX = ox;
+    const eyeY = oy - 24 * scale;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const eyeGlowR = (22 + Math.sin(ult.age * 42) * 4) * scale * fadeAlpha;
+    const eyeGlow = ctx.createRadialGradient(eyeX, eyeY, 1, eyeX, eyeY, eyeGlowR);
+    eyeGlow.addColorStop(0, `rgba(255, 241, 242, ${(0.98 * fadeAlpha).toFixed(3)})`);
+    eyeGlow.addColorStop(0.32, `rgba(244, 63, 94, ${(0.92 * fadeAlpha).toFixed(3)})`);
+    eyeGlow.addColorStop(0.7, `rgba(147, 51, 234, ${(0.48 * fadeAlpha).toFixed(3)})`);
+    eyeGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = eyeGlow;
+    ctx.beginPath();
+    ctx.arc(eyeX, eyeY, eyeGlowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp floating mini crimson Geass avian crest & eye flare streaks above Lelouch
+    ctx.translate(eyeX, eyeY);
+    ctx.strokeStyle = `rgba(251, 113, 133, ${(0.95 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#F43F5E';
+    ctx.shadowBlur = 12 * scale;
+    ctx.lineWidth = Math.max(1.8, 2.6 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -4 * scale);
+    ctx.bezierCurveTo(-5 * scale, -12 * scale, -15 * scale, -10 * scale, -18 * scale, -3 * scale);
+    ctx.bezierCurveTo(-12 * scale, -5 * scale, -8 * scale, -1 * scale, -5 * scale, 4 * scale);
+    ctx.lineTo(0, 10 * scale);
+    ctx.lineTo(5 * scale, 4 * scale);
+    ctx.bezierCurveTo(8 * scale, -1 * scale, 12 * scale, -5 * scale, 18 * scale, -3 * scale);
+    ctx.bezierCurveTo(15 * scale, -10 * scale, 5 * scale, -12 * scale, 0, -4 * scale);
+    ctx.stroke();
+
+    // Horizontal anime eye-flare cross streak
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.9 * fadeAlpha).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1.2, 1.8 * scale);
+    ctx.beginPath();
+    ctx.moveTo(-26 * scale, 0);
+    ctx.lineTo(26 * scale, 0);
+    ctx.moveTo(0, -13 * scale);
+    ctx.lineTo(0, 13 * scale);
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Branching Dark-Purple Lightning Arcs from Lelouch & Sigil Center across targets
+    const drawPurpleLightning = (
+      x0: number,
+      y0: number,
+      x1: number,
+      y1: number,
+      seed: number,
+      widthMult: number
+    ) => {
+      const segs = 9;
+      const pts: Array<{ x: number; y: number }> = [];
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const len = Math.max(1, Math.hypot(dx, dy));
+      const nx = -dy / len;
+      const ny = dx / len;
+      for (let s = 0; s <= segs; s++) {
+        const f = s / segs;
+        const jitter =
+          s === 0 || s === segs
+            ? 0
+            : Math.sin(ult.age * 88 + s * 4.1 + seed * 3.7) * 11 * scale +
+              Math.cos(ult.age * 64 + s * 7.3 + seed) * 5 * scale;
+        pts.push({
+          x: x0 + dx * f + nx * jitter,
+          y: y0 + dy * f + ny * jitter,
+        });
+      }
+
+      // Outer dark-purple electric halo
       ctx.save();
-      ctx.strokeStyle =
-        rIdx === 1
-          ? `rgba(250, 204, 21, ${(0.68 * (1 - waveT) * fadeAlpha).toFixed(3)})`
-          : `rgba(244, 63, 94, ${(0.82 * (1 - waveT) * fadeAlpha).toFixed(3)})`;
-      ctx.shadowColor = rIdx === 1 ? '#FACC15' : '#F43F5E';
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(147, 51, 234, ${(0.88 * fadeAlpha).toFixed(3)})`;
+      ctx.shadowColor = '#9333EA';
       ctx.shadowBlur = 14 * scale;
-      ctx.lineWidth = Math.max(2, (4.2 - waveT * 2.4) * scale);
+      ctx.lineWidth = Math.max(2.6, 5.4 * scale * widthMult * fadeAlpha);
+      ctx.beginPath();
+      pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
+
+      // Inner bright crimson-magenta / white core
+      ctx.strokeStyle = `rgba(253, 164, 175, ${(0.94 * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, 2.0 * scale * widthMult * fadeAlpha);
+      ctx.stroke();
+
+      // Forked sub-branches off midpoints
+      for (let b = 2; b < segs - 1; b += 3) {
+        const origin = pts[b];
+        const forkAngle = Math.atan2(dy, dx) + (b % 2 === 0 ? 0.65 : -0.65);
+        const forkLen = (18 + (b % 3) * 8) * scale;
+        const midFx = origin.x + Math.cos(forkAngle) * forkLen * 0.55 + nx * 4 * scale;
+        const midFy = origin.y + Math.sin(forkAngle) * forkLen * 0.55 + ny * 4 * scale;
+        const endFx = origin.x + Math.cos(forkAngle) * forkLen;
+        const endFy = origin.y + Math.sin(forkAngle) * forkLen;
+        ctx.strokeStyle = `rgba(192, 132, 252, ${(0.82 * fadeAlpha).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.1, 1.8 * scale * fadeAlpha);
+        ctx.beginPath();
+        ctx.moveTo(origin.x, origin.y);
+        ctx.lineTo(midFx, midFy);
+        ctx.lineTo(endFx, endFy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    // Main psychic command lightning linking Lelouch's Geass eye flare to the target epicenter
+    drawPurpleLightning(eyeX, eyeY, enemyCenterX, enemyCenterY, 1.1, 1.15);
+    drawPurpleLightning(ox, oy, enemyCenterX, enemyCenterY - 8 * scale, 2.7, 0.85);
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      drawPurpleLightning(enemyCenterX, enemyCenterY, tgt.x, tgt.y, i * 2.3 + 4.1, 0.9);
+    }
+
+    // 5. Expanding Crimson-Violet & Gold Radial Shockwave Rings
+    for (let rIdx = 0; rIdx < 4; rIdx++) {
+      const waveT = (ult.age * 2.4 + rIdx * 0.25) % 1;
+      const ringR = (22 + waveT * 108) * scale;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle =
+        rIdx % 3 === 1
+          ? `rgba(250, 204, 21, ${(0.72 * (1 - waveT) * fadeAlpha).toFixed(3)})`
+          : rIdx % 3 === 2
+            ? `rgba(192, 132, 252, ${(0.82 * (1 - waveT) * fadeAlpha).toFixed(3)})`
+            : `rgba(244, 63, 94, ${(0.88 * (1 - waveT) * fadeAlpha).toFixed(3)})`;
+      ctx.shadowColor = rIdx % 3 === 2 ? '#A855F7' : '#F43F5E';
+      ctx.shadowBlur = 14 * scale;
+      ctx.lineWidth = Math.max(2, (4.4 - waveT * 2.6) * scale);
       ctx.beginPath();
       ctx.arc(enemyCenterX, enemyCenterY, ringR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Psychic crimson command beam linking Lelouch to the Geass Sigil center
-    const beamGrad = ctx.createLinearGradient(ox, oy, enemyCenterX, enemyCenterY);
-    beamGrad.addColorStop(0, `rgba(244, 63, 94, ${(0.92 * fadeAlpha).toFixed(3)})`);
-    beamGrad.addColorStop(0.5, `rgba(192, 132, 252, ${(0.78 * fadeAlpha).toFixed(3)})`);
-    beamGrad.addColorStop(1, `rgba(254, 240, 138, ${(0.88 * fadeAlpha).toFixed(3)})`);
-    ctx.save();
-    ctx.strokeStyle = beamGrad;
-    ctx.shadowColor = '#F43F5E';
-    ctx.shadowBlur = 16 * scale;
-    ctx.lineWidth = Math.max(3, 7 * scale * fadeAlpha);
-    ctx.beginPath();
-    ctx.moveTo(ox, oy);
-    ctx.lineTo(enemyCenterX, enemyCenterY);
-    ctx.stroke();
-    ctx.restore();
-
-    // Giant Glowing Crimson-Gold Geass Bird Sigil centered over the battlefield
-    ctx.save();
-    ctx.translate(enemyCenterX, enemyCenterY - 4 * scale);
-    ctx.scale(sigilScale * pulse, sigilScale * pulse);
-
-    const drawGeassBird = (strokeColor: string, width: number, blur: number) => {
-      ctx.strokeStyle = strokeColor;
-      ctx.shadowColor = strokeColor;
-      ctx.shadowBlur = blur;
-      ctx.lineWidth = width;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+    // Procedural fallback Geass Bird Sigil ONLY if the 20F sheet hasn't finished pre-processing yet
+    if (!drewGeassSheet) {
+      ctx.save();
+      ctx.translate(enemyCenterX, enemyCenterY - 4 * scale);
+      ctx.scale(sigilScale * pulse, sigilScale * pulse);
+      ctx.strokeStyle = `rgba(225, 29, 72, ${(0.95 * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = Math.max(4, 6 * scale);
       ctx.beginPath();
-      // Left sweeping wing
       ctx.moveTo(0, -18 * scale);
       ctx.bezierCurveTo(-18 * scale, -44 * scale, -56 * scale, -38 * scale, -66 * scale, -14 * scale);
       ctx.bezierCurveTo(-46 * scale, -20 * scale, -32 * scale, -8 * scale, -22 * scale, 10 * scale);
-      // Center downward V-crest / beak
       ctx.lineTo(0, 32 * scale);
       ctx.lineTo(22 * scale, 10 * scale);
-      // Right sweeping wing
       ctx.bezierCurveTo(32 * scale, -8 * scale, 46 * scale, -20 * scale, 66 * scale, -14 * scale);
       ctx.bezierCurveTo(56 * scale, -38 * scale, 18 * scale, -44 * scale, 0, -18 * scale);
-      // Inner imperial crest arcs
-      ctx.moveTo(-42 * scale, -18 * scale);
-      ctx.quadraticCurveTo(-18 * scale, -2 * scale, 0, 16 * scale);
-      ctx.quadraticCurveTo(18 * scale, -2 * scale, 42 * scale, -18 * scale);
       ctx.stroke();
-    };
+      ctx.restore();
+    }
 
-    drawGeassBird(`rgba(225, 29, 72, ${(0.95 * fadeAlpha).toFixed(3)})`, Math.max(4, 6.8 * scale), 20 * scale);
-    drawGeassBird(`rgba(251, 191, 36, ${(0.85 * fadeAlpha).toFixed(3)})`, Math.max(2, 3.2 * scale), 10 * scale);
-    drawGeassBird(`rgba(255, 241, 242, ${(0.92 * fadeAlpha).toFixed(3)})`, Math.max(1.2, 1.5 * scale), 4 * scale);
-
-    // Central crimson eye-diamond flare
-    ctx.fillStyle = `rgba(254, 240, 138, ${(0.9 * fadeAlpha).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(0, -6 * scale, 5.5 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Crimson mind-control sigil locks around each hit enemy
+    // Crimson mind-control sigil locks around each hit enemy + golden ally buff aura
     for (let i = 0; i < targets.length; i++) {
       const tgt = targets[i];
-      const lockR = (16 + Math.sin(ult.age * 24 + i) * 3) * scale;
+      const lockR = (15 + Math.sin(ult.age * 24 + i) * 3) * scale;
       ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = `rgba(244, 63, 94, ${(0.9 * fadeAlpha).toFixed(3)})`;
       ctx.shadowColor = '#F43F5E';
       ctx.shadowBlur = 12 * scale;
-      ctx.lineWidth = Math.max(2, 3 * scale);
+      ctx.lineWidth = Math.max(2, 2.8 * scale);
       ctx.beginPath();
       ctx.arc(tgt.x, tgt.y, lockR, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Golden-crimson imperial buff rings radiating on the ally side
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 * fadeAlpha).toFixed(3)})`;
     ctx.shadowColor = '#F59E0B';
     ctx.shadowBlur = 14 * scale;
@@ -1418,93 +1562,223 @@ function drawMassiveUltimateVfx(
     }
     ctx.restore();
   } else if (ult.vfxType === 'AutonomousKamehameha') {
-    // ==================== 11. GOKU (UI) SECRET: AUTONOMOUS KAMEHAMEHA + SILVER SHOCKWAVE DASHES ====================
+    // ==================== 11. GOKU (UI) SECRET: HYBRID 20F PLASMA BEAM SHEET + 4 SILVER AFTERIMAGE CLONES + SHOCKWAVE RINGS & GROUND SPARKS ====================
+    const lifeFrac = Math.min(0.999, Math.max(0, ult.age / Math.max(0.12, ult.maxLife)));
+    const frameIndex = Math.min(19, Math.floor(lifeFrac * 20));
     const beamEndX = ox + (rightEdgeX - ox) * extendT;
+    const beamLen = Math.max(24 * scale, beamEndX - ox);
     const pulse = 1 + Math.sin(ult.age * 62) * 0.14;
-    const outerH = 54 * scale * pulse * (isFollowThrough ? fadeAlpha : 1);
-    const midH = outerH * 0.62;
-    const coreH = outerH * 0.30;
+    const outerH = 50 * scale * pulse * (isFollowThrough ? fadeAlpha : 1);
+    const midH = outerH * 0.56;
+    const coreH = outerH * 0.24;
+
+    // 1. 4 Silver-White Translucent Afterimage Clones (ร่างเงาติดตา) dashing into Goku's firing stance
+    const dashSettle = Math.min(1, ult.age / 0.22);
+    const cloneSpecs = [
+      { dx: -64, dy: -10, alpha: 0.18 },
+      { dx: -46, dy: 6, alpha: 0.28 },
+      { dx: -29, dy: -5, alpha: 0.42 },
+      { dx: -13, dy: 3, alpha: 0.58 },
+    ];
+    for (let cIdx = 0; cIdx < cloneSpecs.length; cIdx++) {
+      const spec = cloneSpecs[cIdx];
+      const slideX = spec.dx * (1 - dashSettle * 0.35) * scale;
+      const slideY = spec.dy * (1 - dashSettle * 0.25) * scale;
+      const cloneX = ox - 12 * scale + slideX;
+      const cloneY = oy + 4 * scale + slideY;
+      const cloneH = 36 * scale;
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = spec.alpha * fadeAlpha;
+      ctx.shadowColor = '#BAE6FD';
+      ctx.shadowBlur = 14 * scale;
+      spriteSheetManager.drawFrame(
+        ctx,
+        53,
+        SPRITE_COL.DASH,
+        cloneX,
+        cloneY,
+        cloneH,
+        'right',
+        {
+          whiteFlash: true,
+          animTimeSec: ult.age * 4 + cIdx * 0.2,
+          isUltimate: true,
+        }
+      );
+      ctx.restore();
+    }
+
+    // 2. 20-Frame Alpha-Keyed High-Energy Kamehameha Plasma Beam Sprite Sheet (strict lighter blending)
+    const sheetBeamW = Math.max(210 * scale, rightEdgeX - ox + 16 * scale);
+    const sheetBeamH = 146 * scale;
+    const drewKameSheet = vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.kamehameha,
+      frameIndex,
+      5,
+      4,
+      ox - 16 * scale,
+      oy - sheetBeamH * 0.5,
+      sheetBeamW,
+      sheetBeamH,
+      { alpha: Math.min(1, fadeAlpha * 1.15), smoothing: true }
+    );
 
     ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
 
-    // 1. Blinding Ultra Instinct Silver-White Shockwave Dash Trails striking every enemy across screen
-    ctx.strokeStyle = `rgba(241, 245, 249, ${(0.92 * fadeAlpha).toFixed(3)})`;
-    ctx.shadowColor = '#38BDF8';
-    ctx.shadowBlur = 14 * scale;
+    // 3. Silver-Cyan Ultra Instinct Aura Wash & Blinding Core Laser Flare
+    const outerGrad = ctx.createLinearGradient(0, oy - outerH, 0, oy + outerH);
+    outerGrad.addColorStop(0, 'rgba(99, 102, 241, 0)');
+    outerGrad.addColorStop(0.22, `rgba(129, 140, 248, ${(drewKameSheet ? 0.34 : 0.72) * fadeAlpha})`);
+    outerGrad.addColorStop(0.42, `rgba(56, 189, 248, ${(drewKameSheet ? 0.48 : 0.92) * fadeAlpha})`);
+    outerGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.95 * fadeAlpha).toFixed(3)})`);
+    outerGrad.addColorStop(0.58, `rgba(56, 189, 248, ${(drewKameSheet ? 0.48 : 0.92) * fadeAlpha})`);
+    outerGrad.addColorStop(0.78, `rgba(129, 140, 248, ${(drewKameSheet ? 0.34 : 0.72) * fadeAlpha})`);
+    outerGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
+    ctx.fillStyle = outerGrad;
+    ctx.fillRect(ox, oy - outerH, beamLen, outerH * 2);
+
+    ctx.fillStyle = `rgba(224, 242, 254, ${(0.88 * fadeAlpha).toFixed(3)})`;
+    ctx.shadowColor = '#7DD3FC';
+    ctx.shadowBlur = 22 * scale;
+    ctx.fillRect(ox, oy - midH * 0.5, beamLen, midH);
+
+    ctx.fillStyle = `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`;
+    ctx.fillRect(ox, oy - coreH * 0.5, beamLen, coreH);
+
+    // Blazing Ultra Instinct Origin Core Laser Flare at Goku's palms
+    const chargeR = (30 + Math.sin(ult.age * 52) * 4.5) * scale * fadeAlpha;
+    const sphereGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, chargeR * 1.55);
+    sphereGrad.addColorStop(0, `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`);
+    sphereGrad.addColorStop(0.42, `rgba(186, 230, 253, ${(0.92 * fadeAlpha).toFixed(3)})`);
+    sphereGrad.addColorStop(0.78, `rgba(129, 140, 248, ${(0.45 * fadeAlpha).toFixed(3)})`);
+    sphereGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
+    ctx.fillStyle = sphereGrad;
+    ctx.beginPath();
+    ctx.arc(ox, oy, chargeR * 1.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 4. Expanding Silver-Cyan Shockwave Rings traveling down the beam
+    for (let r = 0; r < 5; r++) {
+      const rt = (ult.age * 4.2 + r * 0.2) % 1;
+      const rx = ox + beamLen * rt;
+      const ringRy = outerH * (0.55 + rt * 0.55);
+      const ringRx = (7 + rt * 6) * scale;
+      ctx.strokeStyle = `rgba(240, 249, 255, ${(0.9 * (1 - rt * 0.65) * fadeAlpha).toFixed(3)})`;
+      ctx.shadowColor = '#38BDF8';
+      ctx.shadowBlur = 12 * scale;
+      ctx.lineWidth = Math.max(1.8, (3.6 - rt * 1.6) * scale);
+      ctx.beginPath();
+      ctx.ellipse(rx, oy, ringRx, ringRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 5. Ultra Instinct Impact Shockwaves on each struck target
     for (let i = 0; i < targets.length; i++) {
       const tgt = targets[i];
-      const phase = (ult.age * 7 + i * 0.35) % 1;
-      const slashLen = (32 + phase * 24) * scale;
-      ctx.lineWidth = Math.max(2, (3.6 - phase * 1.8) * scale);
-      ctx.beginPath();
-      ctx.moveTo(tgt.x - slashLen, tgt.y - slashLen * 0.45);
-      ctx.lineTo(tgt.x + slashLen, tgt.y + slashLen * 0.45);
-      ctx.moveTo(tgt.x - slashLen * 0.85, tgt.y + slashLen * 0.42);
-      ctx.lineTo(tgt.x + slashLen * 0.85, tgt.y - slashLen * 0.42);
-      ctx.stroke();
-
-      // Silver-cyan concentric shockwave ring on each struck enemy
-      const shockR = (14 + phase * 30) * scale;
-      ctx.strokeStyle = `rgba(186, 230, 253, ${(0.82 * (1 - phase) * fadeAlpha).toFixed(3)})`;
+      const phase = (ult.age * 6.5 + i * 0.35) % 1;
+      const shockR = (14 + phase * 32) * scale;
+      ctx.strokeStyle = `rgba(224, 242, 253, ${(0.85 * (1 - phase) * fadeAlpha).toFixed(3)})`;
       ctx.lineWidth = Math.max(1.6, 2.8 * scale * (1 - phase));
       ctx.beginPath();
       ctx.arc(tgt.x, tgt.y, shockR, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 2. Colossal Cosmic Violet-Cyan-Silver Outer Autonomous Kamehameha Beam
-    const outerGrad = ctx.createLinearGradient(0, oy - outerH, 0, oy + outerH);
-    outerGrad.addColorStop(0, 'rgba(99, 102, 241, 0)');
-    outerGrad.addColorStop(0.18, `rgba(129, 140, 248, ${(0.72 * fadeAlpha).toFixed(3)})`);
-    outerGrad.addColorStop(0.38, `rgba(56, 189, 248, ${(0.92 * fadeAlpha).toFixed(3)})`);
-    outerGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.98 * fadeAlpha).toFixed(3)})`);
-    outerGrad.addColorStop(0.62, `rgba(56, 189, 248, ${(0.92 * fadeAlpha).toFixed(3)})`);
-    outerGrad.addColorStop(0.82, `rgba(129, 140, 248, ${(0.72 * fadeAlpha).toFixed(3)})`);
-    outerGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
-    ctx.fillStyle = outerGrad;
-    ctx.fillRect(ox, oy - outerH, Math.max(0, beamEndX - ox), outerH * 2);
-
-    // 3. Incandescent Ice-Cyan Mid Core & Pure Silver-White Heart
-    ctx.fillStyle = `rgba(186, 230, 253, ${(0.95 * fadeAlpha).toFixed(3)})`;
-    ctx.shadowColor = '#7DD3FC';
-    ctx.shadowBlur = 24 * scale;
-    ctx.fillRect(ox, oy - midH * 0.5, Math.max(0, beamEndX - ox), midH);
-
-    ctx.fillStyle = `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`;
-    ctx.fillRect(ox, oy - coreH * 0.5, Math.max(0, beamEndX - ox), coreH);
-
-    // 4. Blazing Ultra Instinct Origin Sphere & Energy Rings along beam
-    const chargeR = (28 + Math.sin(ult.age * 48) * 4) * scale * fadeAlpha;
-    const sphereGrad = ctx.createRadialGradient(ox, oy, 2, ox, oy, chargeR * 1.45);
-    sphereGrad.addColorStop(0, `rgba(255, 255, 255, ${fadeAlpha.toFixed(3)})`);
-    sphereGrad.addColorStop(0.45, `rgba(186, 230, 253, ${(0.9 * fadeAlpha).toFixed(3)})`);
-    sphereGrad.addColorStop(0.8, `rgba(129, 140, 248, ${(0.45 * fadeAlpha).toFixed(3)})`);
-    sphereGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
-    ctx.fillStyle = sphereGrad;
-    ctx.beginPath();
-    ctx.arc(ox, oy, chargeR * 1.45, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Sweeping silver-white plasma rings traveling down the beam
-    for (let r = 0; r < 4; r++) {
-      const rt = (ult.age * 3.8 + r * 0.25) % 1;
-      const rx = ox + Math.max(0, beamEndX - ox) * rt;
-      ctx.strokeStyle = `rgba(255, 255, 255, ${(0.88 * (1 - rt * 0.6) * fadeAlpha).toFixed(3)})`;
-      ctx.lineWidth = Math.max(2, 3.2 * scale);
+    // 6. Ground Spark Particles erupting along battlefield floor beneath the beam
+    for (let sp = 0; sp < 26; sp++) {
+      const sparkPhase = (ult.age * 3.4 + sp * 0.137) % 1;
+      const baseX = ox + ((sp * 31) % Math.max(60, Math.floor(beamLen / Math.max(0.5, scale)))) * scale;
+      const sx = baseX + sparkPhase * 28 * scale;
+      const sy = floorY - Math.sin(sparkPhase * Math.PI) * (18 + (sp % 5) * 6) * scale;
+      const sparkLen = (5 + (sp % 3) * 3) * scale * (1 - sparkPhase * 0.5);
+      ctx.strokeStyle = sp % 3 === 0 ? '#FFFFFF' : sp % 3 === 1 ? '#7DD3FC' : '#C4B5FD';
+      ctx.lineWidth = Math.max(1.4, (2.4 - sparkPhase * 1.2) * scale);
       ctx.beginPath();
-      ctx.ellipse(rx, oy, 9 * scale, outerH * 0.85, 0, 0, Math.PI * 2);
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx - sparkLen, sy + sparkLen * 0.42);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (ult.vfxType === 'PhoenixAscension20F') {
+    // ==================== 12. FENGHUANG (LIMITED UR): ALPHA-KEYED 20-FRAME PHOENIX ASCENSION VFX SHEET (5x4 ADDITIVE BLENDING) ====================
+    const lifeFrac = Math.min(0.999, Math.max(0, ult.age / Math.max(0.12, ult.maxLife)));
+    const frameIndex = Math.min(19, Math.floor(lifeFrac * 20));
+
+    // Crimson-gold phoenix atmospheric glow across the enemy formation
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const auraGrad = ctx.createRadialGradient(
+      enemyCenterX,
+      enemyCenterY - 8 * scale,
+      12 * scale,
+      enemyCenterX,
+      enemyCenterY - 8 * scale,
+      138 * scale
+    );
+    auraGrad.addColorStop(0, `rgba(254, 240, 138, ${(0.55 * fadeAlpha).toFixed(3)})`);
+    auraGrad.addColorStop(0.4, `rgba(244, 63, 94, ${(0.42 * fadeAlpha).toFixed(3)})`);
+    auraGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(enemyCenterX, enemyCenterY - 8 * scale, 138 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    const drawW = 248 * scale;
+    const drawH = drawW * (896 / 1200);
+    const sweepT = Math.min(1, lifeFrac / 0.45);
+    const vfxCenterX = ox + (enemyCenterX - ox) * (0.35 + 0.65 * sweepT);
+    const vfxCenterY = enemyCenterY - (10 + Math.sin(lifeFrac * Math.PI) * 14) * scale;
+
+    // Pre-processed transparent offscreen canvas strictly wrapped in save -> lighter -> drawImage -> restore
+    const drewPhoenixSheet = vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.fenghuang,
+      frameIndex,
+      5,
+      4,
+      vfxCenterX - drawW * 0.5,
+      vfxCenterY - drawH * 0.52,
+      drawW,
+      drawH,
+      { alpha: Math.min(1, fadeAlpha * 1.15), smoothing: true }
+    );
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    if (!drewPhoenixSheet) {
+      // Procedural golden-crimson phoenix flare fallback while image loads
+      const r = (24 + lifeFrac * 96) * scale;
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(0.9 * fadeAlpha).toFixed(3)})`;
+      ctx.lineWidth = 4 * scale;
+      ctx.beginPath();
+      ctx.arc(enemyCenterX, enemyCenterY, r, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 5. Shimmering Silver-White & Cosmic Violet UI Heat Aura Motes
-    for (let m = 0; m < 18; m++) {
-      const mx = toScreenX(((m * 23 + ult.age * 42) % 340) + 10);
-      const my = toScreenY(((m * 19 - ult.age * 28 + 360) % 150) + 12);
-      const mr = (1.8 + (m % 3) * 0.9) * scale * fadeAlpha;
-      ctx.fillStyle = m % 3 === 0 ? '#FFFFFF' : m % 3 === 1 ? '#BAE6FD' : '#C4B5FD';
-      ctx.beginPath();
-      ctx.arc(mx, my, mr, 0, Math.PI * 2);
-      ctx.fill();
+    // Floating glowing ember feathers around targets
+    for (let i = 0; i < targets.length; i++) {
+      const tgt = targets[i];
+      for (let f = 0; f < 4; f++) {
+        const ang = (f * Math.PI * 2) / 4 + ult.age * 7.2 + i * 1.3;
+        const rad = (10 + ((ult.age * 50 + f * 8) % 28)) * scale;
+        ctx.fillStyle = f % 2 === 0 ? '#FEF08A' : '#F43F5E';
+        ctx.beginPath();
+        ctx.ellipse(
+          tgt.x + Math.cos(ang) * rad,
+          tgt.y - Math.abs(Math.sin(ang)) * rad,
+          3.2 * scale * fadeAlpha,
+          1.4 * scale * fadeAlpha,
+          ang,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
     }
     ctx.restore();
   } else {
@@ -1620,6 +1894,172 @@ function drawBossSkillVfx(
   ctx.save();
   ctx.globalAlpha = fadeAlpha;
   ctx.globalCompositeOperation = 'lighter';
+
+  // -------------------- HYBRID WORLD BOSS ULTIMATE: 20-FRAME COSMIC METEOR + GROUND FISSURES + EMBERS --------------------
+  if (vfx.isWorldBossUlt) {
+    const avgX =
+      targets.reduce((sum, pt) => sum + pt.x, 0) / Math.max(1, targets.length);
+    const avgY =
+      targets.reduce((sum, pt) => sum + pt.y, 0) / Math.max(1, targets.length);
+    const floorY = avgY + 12 * scale;
+    const frameIdx = Math.min(19, Math.floor(t * 20));
+
+    // 1. Canvas-drawn glowing crimson-violet ground fissures cracking beneath hero squad
+    if (t >= 0.28) {
+      const crackT = Math.min(1, (t - 0.28) / 0.25);
+      const crackAlpha = fadeAlpha * (0.45 + 0.55 * Math.sin(crackT * Math.PI * 0.5));
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = crackAlpha;
+
+      // Dark-void crater glow under feet
+      const craterGrad = ctx.createRadialGradient(
+        avgX,
+        floorY,
+        4 * scale,
+        avgX,
+        floorY,
+        92 * scale * crackT
+      );
+      craterGrad.addColorStop(0, 'rgba(255, 235, 245, 0.72)');
+      craterGrad.addColorStop(0.32, 'rgba(244, 63, 94, 0.55)');
+      craterGrad.addColorStop(0.68, 'rgba(147, 51, 234, 0.34)');
+      craterGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = craterGrad;
+      ctx.beginPath();
+      ctx.ellipse(avgX, floorY, 92 * scale * crackT, 28 * scale * crackT, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 7 Jagged radiating magma-void ground fissures
+      for (let f = 0; f < 7; f++) {
+        const angle = (f / 7) * Math.PI * 2 + 0.35;
+        const maxLen = (48 + (f % 3) * 18) * scale * crackT;
+        const x1 = avgX + Math.cos(angle) * maxLen * 0.42;
+        const y1 = floorY + Math.sin(angle) * maxLen * 0.14 + ((f % 2 === 0 ? 1 : -1) * 4 * scale);
+        const x2 = avgX + Math.cos(angle) * maxLen * 0.76;
+        const y2 = floorY + Math.sin(angle) * maxLen * 0.23 + ((f % 2 === 0 ? -1 : 1) * 3 * scale);
+        const x3 = avgX + Math.cos(angle) * maxLen;
+        const y3 = floorY + Math.sin(angle) * maxLen * 0.3;
+
+        // Outer crimson-violet fissure glow
+        ctx.strokeStyle = f % 2 === 0 ? '#E11D48' : '#A855F7';
+        ctx.lineWidth = 4.2 * scale;
+        ctx.beginPath();
+        ctx.moveTo(avgX, floorY);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x3, y3);
+        ctx.stroke();
+
+        // Inner incandescent fissure core
+        ctx.strokeStyle = '#FEF08A';
+        ctx.lineWidth = 1.5 * scale;
+        ctx.beginPath();
+        ctx.moveTo(avgX, floorY);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 2. Primary 20-Frame Additive Cosmic Meteor / Void Explosion Sprite Sheet (5x4 grid, black-keyed alpha)
+    const sheetW = 196 * scale;
+    const sheetH = 148 * scale;
+    const spriteY =
+      frameIdx < 5
+        ? avgY - 46 * scale
+        : frameIdx < 10
+          ? avgY - 22 * scale
+          : avgY - 10 * scale;
+    const drawnPrimary = vfxSpriteSheetManager.drawFrame(
+      ctx,
+      VFX_SHEET_URLS.worldBoss,
+      frameIdx,
+      5,
+      4,
+      Math.round(avgX - sheetW * 0.5),
+      Math.round(spriteY - sheetH * 0.5),
+      Math.round(sheetW),
+      Math.round(sheetH),
+      { alpha: Math.min(1, fadeAlpha * 1.15), smoothing: false }
+    );
+
+    // Secondary staggered impact bursts on hero flanks during detonation frames (10..18)
+    if (drawnPrimary && frameIdx >= 10 && frameIdx <= 18 && targets.length > 1) {
+      const subFrame = Math.min(19, frameIdx + 1);
+      const subW = 92 * scale;
+      const subH = 70 * scale;
+      const leftTgt = targets[0];
+      const rightTgt = targets[targets.length - 1];
+      vfxSpriteSheetManager.drawFrame(
+        ctx,
+        VFX_SHEET_URLS.worldBoss,
+        subFrame,
+        5,
+        4,
+        Math.round(leftTgt.x - subW * 0.5),
+        Math.round(leftTgt.y - subH * 0.54),
+        Math.round(subW),
+        Math.round(subH),
+        { alpha: fadeAlpha * 0.72, smoothing: false }
+      );
+      if (rightTgt !== leftTgt) {
+        vfxSpriteSheetManager.drawFrame(
+          ctx,
+          VFX_SHEET_URLS.worldBoss,
+          subFrame,
+          5,
+          4,
+          Math.round(rightTgt.x - subW * 0.5),
+          Math.round(rightTgt.y - subH * 0.54),
+          Math.round(subW),
+          Math.round(subH),
+          { alpha: fadeAlpha * 0.72, smoothing: false }
+        );
+      }
+    }
+
+    // 3. Expanding Shockwave Rings & 28 Dark-Ember / Crimson-Violet Spark Particles
+    if (t >= 0.34) {
+      const boomT = Math.min(1, (t - 0.34) / 0.66);
+      const shockR = (18 + boomT * 112) * scale;
+
+      ctx.strokeStyle = `rgba(244, 63, 94, ${(fadeAlpha * (1 - boomT * 0.8)).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.5, (5.5 - boomT * 3.8) * scale);
+      ctx.beginPath();
+      ctx.ellipse(avgX, floorY, shockR, shockR * 0.32, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(192, 38, 211, ${(fadeAlpha * (1 - boomT * 0.7)).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1.2, (3.2 - boomT * 2.2) * scale);
+      ctx.beginPath();
+      ctx.ellipse(avgX, floorY, shockR * 0.78, shockR * 0.24, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let p = 0; p < 28; p++) {
+        const seed = (p * 37.7 + vfx.id * 11.3) % 100;
+        const dirAngle = -Math.PI * 0.08 - ((seed / 100) * Math.PI * 0.84);
+        const speed = (58 + (p % 5) * 26) * scale;
+        const px = avgX + Math.cos(dirAngle) * speed * boomT + Math.sin(p * 2.1 + boomT * 8) * 6 * scale;
+        const py = floorY + Math.sin(dirAngle) * speed * boomT * 0.92 + boomT * boomT * 26 * scale;
+        const pAlpha = fadeAlpha * Math.max(0, 1 - boomT * 0.88);
+        const pSize = Math.max(2, (4.4 - boomT * 2.4) * scale);
+        ctx.fillStyle =
+          p % 4 === 0
+            ? `rgba(255, 240, 245, ${pAlpha.toFixed(3)})`
+            : p % 4 === 1
+              ? `rgba(244, 63, 94, ${pAlpha.toFixed(3)})`
+              : p % 4 === 2
+                ? `rgba(168, 85, 247, ${pAlpha.toFixed(3)})`
+                : `rgba(251, 146, 60, ${pAlpha.toFixed(3)})`;
+        ctx.fillRect(Math.round(px - pSize * 0.5), Math.round(py - pSize * 0.5), Math.round(pSize), Math.round(pSize));
+      }
+    }
+
+    ctx.restore();
+    return;
+  }
 
   // -------------------- SKILL 2: SIGNATURE ELEMENTAL SKILLS --------------------
   if (vfx.skillTier === 2) {
@@ -2233,6 +2673,80 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               dCtx.restore();
             }
 
+            // Dark-Cosmic Flame Aura & Roar Shockwaves behind the 2.4x Global World Boss Colossus
+            if (!isDead && unit.isWorldBoss) {
+              const t = unit.idlePhase;
+              const auraR = (54 + Math.sin(t * 4.5) * 6) * scale * ultScale;
+              const centerY = footY - unitPixelH * 0.48;
+              dCtx.save();
+              // Deep obsidian-violet cosmic eclipse halo
+              const cosmicGlow = dCtx.createRadialGradient(
+                sx,
+                centerY,
+                8 * scale,
+                sx,
+                centerY,
+                auraR
+              );
+              cosmicGlow.addColorStop(0, 'rgba(244, 63, 94, 0.36)');
+              cosmicGlow.addColorStop(0.42, 'rgba(147, 51, 234, 0.32)');
+              cosmicGlow.addColorStop(0.78, 'rgba(30, 10, 45, 0.24)');
+              cosmicGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+              dCtx.fillStyle = cosmicGlow;
+              dCtx.beginPath();
+              dCtx.arc(sx, centerY, auraR, 0, Math.PI * 2);
+              dCtx.fill();
+
+              // Swirling cosmic rune ring at feet
+              dCtx.strokeStyle = `rgba(217, 70, 239, ${(0.55 + Math.sin(t * 5) * 0.2).toFixed(3)})`;
+              dCtx.lineWidth = Math.max(2, 2.4 * scale);
+              dCtx.beginPath();
+              dCtx.ellipse(
+                sx,
+                footY,
+                (56 + Math.sin(t * 3.5) * 4) * scale,
+                12 * scale,
+                0,
+                0,
+                Math.PI * 2
+              );
+              dCtx.stroke();
+
+              // Roar Shockwave rings when casting Skill 2 / Calamity Roar
+              if (unit.state === 'STRIKE' || unit.state === 'WINDUP') {
+                const roarProg =
+                  unit.stateDuration > 0
+                    ? Math.max(0, Math.min(1, 1 - unit.stateTimer / unit.stateDuration))
+                    : 0.5;
+                const waveR = (28 + roarProg * 78) * scale;
+                dCtx.strokeStyle =
+                  unit.isUltimateStrike
+                    ? `rgba(244, 63, 94, ${(1 - roarProg * 0.85).toFixed(3)})`
+                    : `rgba(192, 38, 211, ${(0.85 - roarProg * 0.7).toFixed(3)})`;
+                dCtx.lineWidth = Math.max(2, (5 - roarProg * 3) * scale);
+                dCtx.beginPath();
+                dCtx.arc(sx, centerY, waveR, 0, Math.PI * 2);
+                dCtx.stroke();
+              }
+
+              // 14 rising dark-cosmic magenta/crimson/gold flame embers
+              for (let p = 0; p < 14; p++) {
+                const cycle = (t * 0.85 + p * 0.071) % 1;
+                const px = sx + Math.sin(t * 3.1 + p * 1.4) * 42 * scale;
+                const py = footY - cycle * unitPixelH * 1.05;
+                const alpha = Math.sin(cycle * Math.PI) * 0.9;
+                dCtx.fillStyle =
+                  p % 3 === 0
+                    ? `rgba(244, 63, 94, ${alpha.toFixed(3)})`
+                    : p % 3 === 1
+                      ? `rgba(192, 38, 211, ${alpha.toFixed(3)})`
+                      : `rgba(251, 191, 36, ${alpha.toFixed(3)})`;
+                const pSize = Math.max(2, (3.6 - cycle * 1.6) * scale);
+                dCtx.fillRect(Math.round(px), Math.round(py), pSize, pSize);
+              }
+              dCtx.restore();
+            }
+
             // Anchor idle breathing scaleY cleanly at feet so unit stays grounded
             if (breathScaleY !== 1) {
               dCtx.translate(sx, footY);
@@ -2246,7 +2760,85 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({ worldRef }
               ? footY - unitPixelH * 0.48
               : sy - (ultScale - 1) * unit.spriteDrawSize * 0.32 * scale;
 
-            if (unit.isElementalRaidBoss && unit.bossElement) {
+            if (unit.isWorldBoss && worldBossColossusImg && worldBossColossusImg.complete && worldBossColossusImg.naturalWidth > 0) {
+              dCtx.save();
+              dCtx.imageSmoothingEnabled = false;
+              const cols = 4;
+              const rows = 4;
+              const cellW = worldBossColossusImg.naturalWidth / cols;
+              const cellH = worldBossColossusImg.naturalHeight / rows;
+
+              // State-driven 4x4 row selection (Row 0 = Idle, Row 1 = Claw Smash, Row 2 = Cosmic Roar/Ult, Row 3 = Hit-Recoil) at 14-18 FPS
+              const isCastingUlt =
+                unit.isUltimateStrike ||
+                ((unit.state === 'WINDUP' || unit.state === 'STRIKE') && unit.castKind === 'ULTIMATE');
+              const isClawAttack =
+                unit.state === 'STRIKE' ||
+                unit.state === 'DASH_IN' ||
+                unit.state === 'FOLLOW_THROUGH' ||
+                (unit.state === 'WINDUP' && unit.castKind !== 'ULTIMATE');
+              const isHitRecoil = unit.hitJitterTimer > 0 && !isCastingUlt && !isClawAttack;
+
+              let rowIdx = 0;
+              let frameCol = 0;
+              if (isCastingUlt) {
+                rowIdx = 2; // Cosmic Roar / Ultimate Charge (frames 8..11)
+                const animProg =
+                  unit.stateDuration > 0
+                    ? Math.max(0, Math.min(0.999, 1 - unit.stateTimer / unit.stateDuration))
+                    : 0;
+                frameCol =
+                  unit.state === 'WINDUP'
+                    ? Math.min(3, Math.floor(animProg * 4))
+                    : Math.floor(unit.idlePhase * 16) % 4;
+              } else if (isClawAttack) {
+                rowIdx = 1; // Claw Smash (frames 4..7) at 17 FPS
+                const animProg =
+                  unit.stateDuration > 0
+                    ? Math.max(0, Math.min(0.999, 1 - unit.stateTimer / unit.stateDuration))
+                    : 0;
+                frameCol =
+                  unit.state === 'STRIKE'
+                    ? Math.min(3, Math.floor(animProg * 4))
+                    : Math.floor(unit.idlePhase * 17) % 4;
+              } else if (isHitRecoil) {
+                rowIdx = 3; // Hit-Recoil (frames 12..15) at 16 FPS
+                frameCol = Math.floor(unit.idlePhase * 16) % 4;
+              } else {
+                rowIdx = 0; // Idle (frames 0..3) at 14 FPS
+                frameCol = Math.floor(unit.idlePhase * 14) % 4;
+              }
+
+              const hoverY = Math.sin(unit.idlePhase * 2.6) * 2.4 * scale;
+              const strikeLungeX =
+                isClawAttack && unit.state === 'STRIKE'
+                  ? -10 * scale
+                  : isCastingUlt
+                    ? -4 * scale
+                    : unit.state === 'WINDUP'
+                      ? 4 * scale
+                      : 0;
+              const drawSize = unitPixelH * 1.15;
+              const dx = Math.round(sx + strikeLungeX - drawSize * 0.5);
+              const dy = Math.round(drawY + hoverY - drawSize * 0.5);
+              const srcImg =
+                unit.hitFlashTimer > 0 && worldBossColossusWhiteCanvas
+                  ? worldBossColossusWhiteCanvas
+                  : worldBossColossusImg;
+
+              dCtx.drawImage(
+                srcImg,
+                frameCol * cellW,
+                rowIdx * cellH,
+                cellW,
+                cellH,
+                dx,
+                dy,
+                Math.round(drawSize),
+                Math.round(drawSize)
+              );
+              dCtx.restore();
+            } else if (unit.isElementalRaidBoss && unit.bossElement) {
               const drawn = bossSpriteSheetManager.drawBossFrame(
                 dCtx,
                 unit.bossElement,

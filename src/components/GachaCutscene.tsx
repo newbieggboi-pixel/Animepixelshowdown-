@@ -11,6 +11,7 @@ import { SPRITE_COL } from '../game/spriteSheet';
 import { soundFX } from '../game/sound';
 import { GlowingElementOrb, StarFlare } from './ModernUiKit';
 import type { SummonPullResult } from './GameModals';
+import { DiagonalCutInOverlay } from './DiagonalCutInOverlay';
 
 interface GachaCutsceneProps {
   pulls: SummonPullResult[];
@@ -763,13 +764,22 @@ export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete 
   }, [pulls]);
 
   const highestSpec = useMemo(() => getRarityVisualSpec(highestRarity), [highestRarity]);
+  const legendaryPullHeroIds = useMemo(
+    () =>
+      pulls
+        .filter((p) => p.rarity === 'UR' || p.rarity === 'SECRET')
+        .map((p) => p.heroId),
+    [pulls]
+  );
 
   const [stage, setStage] = useState<SequenceStage>('charge');
   const [showFlare, setShowFlare] = useState(false);
   const [flippedCount, setFlippedCount] = useState(0);
+  const [cutInQueueIdx, setCutInQueueIdx] = useState<number | null>(null);
 
   const timersRef = useRef<number[]>([]);
   const skippedRef = useRef(false);
+  const cutInTriggeredRef = useRef(false);
   const burstSignalRef = useRef<CanvasBurstSignal>({ shatterAt: 0, triggered: false });
 
   const clearAllTimers = useCallback(() => {
@@ -778,6 +788,24 @@ export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete 
     }
     timersRef.current = [];
   }, []);
+
+  const triggerLegendaryCutInIfNeeded = useCallback(() => {
+    if (cutInTriggeredRef.current || legendaryPullHeroIds.length === 0) return false;
+    cutInTriggeredRef.current = true;
+    setCutInQueueIdx(0);
+    return true;
+  }, [legendaryPullHeroIds]);
+
+  const handleAdvanceCutIn = useCallback(() => {
+    setCutInQueueIdx((prev) => {
+      if (prev === null) return null;
+      const next = prev + 1;
+      if (next < legendaryPullHeroIds.length) {
+        return next;
+      }
+      return null;
+    });
+  }, [legendaryPullHeroIds.length]);
 
   // Fast-forward/Skip straight to Stage 3 (All cards revealed + Results header + CONFIRM)
   const fastForwardToResults = useCallback(() => {
@@ -792,25 +820,30 @@ export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete 
     setStage('results');
     setFlippedCount(pulls.length);
 
-    if (highestRarity === 'UR') {
-      soundFX.playVictoryFanfare();
-    } else if (highestRarity === 'SSR') {
-      soundFX.playConfirmChime();
-    } else {
-      soundFX.playCardFlipReveal(highestRarity, pulls.length - 1);
+    const startedCutIn = triggerLegendaryCutInIfNeeded();
+    if (!startedCutIn) {
+      if (highestRarity === 'UR' || highestRarity === 'SECRET') {
+        soundFX.playVictoryFanfare();
+      } else if (highestRarity === 'SSR') {
+        soundFX.playConfirmChime();
+      } else {
+        soundFX.playCardFlipReveal(highestRarity, pulls.length - 1);
+      }
     }
-  }, [stage, clearAllTimers, pulls.length, highestRarity]);
+  }, [stage, clearAllTimers, pulls.length, highestRarity, triggerLegendaryCutInIfNeeded]);
 
   // Orchestrate exact 3-stage cinematic timeline:
   // Stage 1 (0.0s – 1.2s): Central Mystic Card Charge -> Horizontal Flare -> Shatter Burst
   // Stage 2 (1.2s – 3.5s): 10 Vertical Card Strips Sequential 3D Flip (120ms stagger L->R)
-  // Stage 3 (3.5s+): Fade in "10x Summon Results" / "Summon Result" + sparkling stars + CONFIRM
+  // Stage 3 (3.5s+): UR/SECRET Diagonal Cut-In Reveal -> Fade in Results + CONFIRM
   useEffect(() => {
     skippedRef.current = false;
+    cutInTriggeredRef.current = false;
     burstSignalRef.current = { shatterAt: 0, triggered: false };
     setStage('charge');
     setShowFlare(false);
     setFlippedCount(0);
+    setCutInQueueIdx(null);
 
     soundFX.playSummonCutscene(highestRarity);
 
@@ -851,19 +884,23 @@ export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete 
     const stage3Delay = isSingle ? 2100 : Math.max(3450, firstFlipMs + pulls.length * staggerMs + 720);
     schedule(stage3Delay, () => {
       setStage('results');
-      if (highestRarity === 'UR') {
-        soundFX.playVictoryFanfare();
-      } else if (highestRarity === 'SSR') {
-        soundFX.playConfirmChime();
+      const startedCutIn = triggerLegendaryCutInIfNeeded();
+      if (!startedCutIn) {
+        if (highestRarity === 'UR' || highestRarity === 'SECRET') {
+          soundFX.playVictoryFanfare();
+        } else if (highestRarity === 'SSR') {
+          soundFX.playConfirmChime();
+        }
       }
     });
 
     return () => {
       clearAllTimers();
     };
-  }, [pulls, isSingle, highestRarity, clearAllTimers]);
+  }, [pulls, isSingle, highestRarity, clearAllTimers, triggerLegendaryCutInIfNeeded]);
 
   const handleBackdropTap = () => {
+    if (cutInQueueIdx !== null) return;
     if (stage !== 'results') {
       fastForwardToResults();
     }
@@ -1175,6 +1212,16 @@ export const GachaCutscene: React.FC<GachaCutsceneProps> = ({ pulls, onComplete 
           </span>
         )}
       </div>
+
+      {/* Diagonal Split-Screen Anime Cut-In Overlay for UR & SECRET Pulls */}
+      {cutInQueueIdx !== null && legendaryPullHeroIds[cutInQueueIdx] && (
+        <DiagonalCutInOverlay
+          key={`gacha-cutin-${cutInQueueIdx}-${legendaryPullHeroIds[cutInQueueIdx]}`}
+          heroId={legendaryPullHeroIds[cutInQueueIdx]}
+          mode="gacha"
+          onComplete={handleAdvanceCutIn}
+        />
+      )}
     </div>
   );
 };

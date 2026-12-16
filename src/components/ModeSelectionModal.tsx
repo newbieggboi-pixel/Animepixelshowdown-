@@ -64,7 +64,7 @@ interface ModeSelectionModalProps {
   currentStoryStage: number;
   currentInfiniteWave: number;
   totalSquadCP: number;
-  onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid'>) => void;
+  onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid' | 'WorldBoss'>) => void;
   onRestartInfiniteWave1: () => void;
   onStartStoryStage: (chapter: number, stage: number) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
@@ -180,7 +180,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   const rewardedInfiniteWave = Math.max(0, profile.highestInfiniteRewardedWave ?? 0);
   const activeChapterDef = getStoryChapter(selectedChapter);
 
-  const handleChooseStandardMode = (target: Exclude<GameMode, 'ElementalRaid'>) => {
+  const handleChooseStandardMode = (target: Exclude<GameMode, 'ElementalRaid' | 'WorldBoss'>) => {
     soundFX.playConfirmChime();
     onSwitchMode(target);
     onClose();
