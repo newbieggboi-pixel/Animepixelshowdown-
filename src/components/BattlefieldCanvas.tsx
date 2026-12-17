@@ -40,6 +40,7 @@ import {
 import {
   STATUS_EFFECT_META,
   StatusEffectManager,
+  type StatusEffectType,
 } from '../game/rpg';
 
 // Guarantee nearest-neighbor pixel-art scaling across WebGL textures
@@ -54,10 +55,321 @@ interface BattlefieldCanvasProps {
 
 const MAX_STATUS_BADGES = 6;
 
+type CanvasStatusKey = StatusEffectType | 'SPD_DOWN';
+
+const STATUS_ICON_TEX_CACHE: Partial<Record<CanvasStatusKey, Texture>> = {};
+
+function getStatusIconTexture(type: CanvasStatusKey): Texture {
+  const existing = STATUS_ICON_TEX_CACHE[type];
+  if (existing) return existing;
+
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(2, 2); // Draw on a 16x16 logical grid for crispness
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    switch (type) {
+      case 'ATK_UP': {
+        // Sword + Green Up Arrow
+        ctx.strokeStyle = '#FEF3C7';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(3, 13);
+        ctx.lineTo(12.2, 3.8);
+        ctx.moveTo(4.2, 9.5);
+        ctx.lineTo(6.6, 11.9);
+        ctx.stroke();
+        ctx.strokeStyle = '#FBBF24';
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(6.2, 9.8);
+        ctx.lineTo(12.4, 3.6);
+        ctx.stroke();
+        ctx.strokeStyle = '#4ADE80';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(12.4, 13.2);
+        ctx.lineTo(12.4, 8.1);
+        ctx.moveTo(10.3, 10.2);
+        ctx.lineTo(12.4, 8.1);
+        ctx.lineTo(14.5, 10.2);
+        ctx.stroke();
+        break;
+      }
+      case 'DEF_UP': {
+        // Shield + Green Up Arrow
+        ctx.fillStyle = 'rgba(14,165,233,0.38)';
+        ctx.strokeStyle = '#7DD3FC';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(3.2, 3.5);
+        ctx.lineTo(7.3, 2.3);
+        ctx.lineTo(11.4, 3.5);
+        ctx.lineTo(11.4, 7.4);
+        ctx.quadraticCurveTo(11.4, 11.1, 7.3, 13.1);
+        ctx.quadraticCurveTo(3.2, 11.1, 3.2, 7.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#4ADE80';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(12.8, 13);
+        ctx.lineTo(12.8, 7.8);
+        ctx.moveTo(11, 9.7);
+        ctx.lineTo(12.8, 7.8);
+        ctx.lineTo(14.6, 9.7);
+        ctx.stroke();
+        break;
+      }
+      case 'SPD_UP': {
+        // Winged Boot + Up Arrow
+        ctx.fillStyle = 'rgba(52,211,153,0.38)';
+        ctx.strokeStyle = '#A7F3D0';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(3.5, 5.2);
+        ctx.lineTo(6.6, 5.2);
+        ctx.lineTo(6.6, 9);
+        ctx.lineTo(11.2, 10.5);
+        ctx.lineTo(11.2, 12.6);
+        ctx.lineTo(3.5, 12.6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#4ADE80';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(12.6, 10.6);
+        ctx.lineTo(12.6, 4.6);
+        ctx.moveTo(10.7, 6.6);
+        ctx.lineTo(12.6, 4.6);
+        ctx.lineTo(14.5, 6.6);
+        ctx.stroke();
+        break;
+      }
+      case 'CRIT_UP': {
+        // Crosshair + Up Arrow
+        ctx.strokeStyle = '#FDE047';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(6.8, 8, 3.6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(6.8, 3);
+        ctx.lineTo(6.8, 5.2);
+        ctx.moveTo(6.8, 10.8);
+        ctx.lineTo(6.8, 13);
+        ctx.moveTo(1.8, 8);
+        ctx.lineTo(4, 8);
+        ctx.moveTo(9.6, 8);
+        ctx.lineTo(11.8, 8);
+        ctx.stroke();
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.arc(6.8, 8, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#4ADE80';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(12.8, 11.5);
+        ctx.lineTo(12.8, 5.5);
+        ctx.moveTo(11, 7.4);
+        ctx.lineTo(12.8, 5.5);
+        ctx.lineTo(14.6, 7.4);
+        ctx.stroke();
+        break;
+      }
+      case 'SHIELD': {
+        // Glowing Barrier Bubble
+        ctx.fillStyle = 'rgba(6,182,212,0.36)';
+        ctx.strokeStyle = '#67E8F9';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(8, 8, 5.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(165,243,252,0.78)';
+        ctx.beginPath();
+        ctx.moveTo(8, 5);
+        ctx.lineTo(10.6, 6.2);
+        ctx.lineTo(10.6, 8.6);
+        ctx.quadraticCurveTo(10.6, 10.7, 8, 11.8);
+        ctx.quadraticCurveTo(5.4, 10.7, 5.4, 8.6);
+        ctx.lineTo(5.4, 6.2);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      case 'ATK_DOWN': {
+        // Sword + Red Down Arrow
+        ctx.strokeStyle = '#FCA5A5';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(3.2, 12.6);
+        ctx.lineTo(5.4, 10.4);
+        ctx.moveTo(4.3, 9.3);
+        ctx.lineTo(6.5, 11.5);
+        ctx.stroke();
+        ctx.strokeStyle = '#F87171';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(5.6, 10.2);
+        ctx.lineTo(11.2, 4.6);
+        ctx.stroke();
+        ctx.strokeStyle = '#FB7185';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        ctx.moveTo(12.5, 5.2);
+        ctx.lineTo(12.5, 11.6);
+        ctx.moveTo(10.5, 9.6);
+        ctx.lineTo(12.5, 11.6);
+        ctx.lineTo(14.5, 9.6);
+        ctx.stroke();
+        break;
+      }
+      case 'DEF_DOWN': {
+        // Cracked Shield + Down Arrow
+        ctx.fillStyle = 'rgba(244,63,94,0.32)';
+        ctx.strokeStyle = '#FDA4AF';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(3, 3.6);
+        ctx.lineTo(7, 2.4);
+        ctx.lineTo(11, 3.6);
+        ctx.lineTo(11, 7.5);
+        ctx.quadraticCurveTo(11, 11, 7, 13);
+        ctx.quadraticCurveTo(3, 11, 3, 7.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#FFE4E6';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(7.6, 3.8);
+        ctx.lineTo(6.1, 6.8);
+        ctx.lineTo(8.1, 8.4);
+        ctx.lineTo(6.3, 11.4);
+        ctx.stroke();
+        ctx.strokeStyle = '#FB7185';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(12.8, 5.2);
+        ctx.lineTo(12.8, 11.8);
+        ctx.moveTo(10.9, 9.8);
+        ctx.lineTo(12.8, 11.8);
+        ctx.lineTo(14.7, 9.8);
+        ctx.stroke();
+        break;
+      }
+      case 'SPD_DOWN': {
+        ctx.fillStyle = 'rgba(192,132,252,0.35)';
+        ctx.strokeStyle = '#F0ABFC';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(3.2, 5.2);
+        ctx.lineTo(6.4, 5.2);
+        ctx.lineTo(6.4, 9);
+        ctx.lineTo(11.2, 10.5);
+        ctx.lineTo(11.2, 12.5);
+        ctx.lineTo(3.2, 12.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = '#FB7185';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(12.6, 5);
+        ctx.lineTo(12.6, 11.6);
+        ctx.moveTo(10.6, 9.6);
+        ctx.lineTo(12.6, 11.6);
+        ctx.lineTo(14.6, 9.6);
+        ctx.stroke();
+        break;
+      }
+      case 'BURN': {
+        // Fire Flame
+        ctx.fillStyle = '#F97316';
+        ctx.strokeStyle = '#FDBA74';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(8.3, 2.2);
+        ctx.bezierCurveTo(9, 4.8, 12, 6.2, 12, 9.4);
+        ctx.bezierCurveTo(12, 11.8, 10.2, 13.7, 8, 13.7);
+        ctx.bezierCurveTo(5.6, 13.7, 4.1, 11.8, 4.1, 9.5);
+        ctx.bezierCurveTo(4.1, 7.6, 5.2, 6.1, 6.3, 5.2);
+        ctx.quadraticCurveTo(6.3, 6.7, 7.3, 7.3);
+        ctx.quadraticCurveTo(6.8, 5.2, 8.3, 2.2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#FEF08A';
+        ctx.beginPath();
+        ctx.arc(8, 10.9, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'SHOCK': {
+        // Electric Bolt
+        ctx.fillStyle = '#A855F7';
+        ctx.strokeStyle = '#E9D5FF';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(9.6, 2);
+        ctx.lineTo(4.1, 8.7);
+        ctx.lineTo(7.8, 8.7);
+        ctx.lineTo(6.4, 14);
+        ctx.lineTo(12.1, 7.1);
+        ctx.lineTo(8.4, 7.1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#38BDF8';
+        ctx.beginPath();
+        ctx.moveTo(9.1, 3.8);
+        ctx.lineTo(5.6, 8.2);
+        ctx.lineTo(8.4, 8.2);
+        ctx.lineTo(7.4, 11.8);
+        ctx.lineTo(10.9, 7.6);
+        ctx.lineTo(8.1, 7.6);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      case 'STUN': {
+        // Dizzy Orbit + Stars
+        ctx.strokeStyle = '#F9A8D4';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.ellipse(8, 8.4, 5.2, 2.4, -0.32, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#FDE047';
+        ctx.beginPath();
+        ctx.arc(5.1, 5.9, 1.7, 0, Math.PI * 2);
+        ctx.arc(11.2, 9.7, 1.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(4.5, 5.3, 1.1, 1.1);
+        ctx.fillRect(10.6, 9.1, 1.1, 1.1);
+        break;
+      }
+    }
+  }
+
+  const tex = Texture.from(canvas);
+  tex.source.scaleMode = 'nearest';
+  STATUS_ICON_TEX_CACHE[type] = tex;
+  return tex;
+}
+
 interface StatusBadgeVisual {
   root: Container;
   bg: Graphics;
-  codeText: Text;
+  iconSprite: Sprite;
   turnText: Text;
   lastKey: string;
 }
@@ -1076,29 +1388,22 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           const bRoot = new Container();
           bRoot.visible = false;
           const bg = new Graphics();
-          const codeText = new Text({
-            text: '',
-            style: {
-              fontFamily: '"Chakra Petch", sans-serif',
-              fontSize: 8,
-              fontWeight: '800',
-              fill: 0xf8fafc,
-            },
-          });
-          codeText.anchor.set(0, 0.5);
+          const iconSprite = new Sprite(Texture.EMPTY);
+          iconSprite.anchor.set(0.5, 0.5);
           const turnText = new Text({
             text: '',
             style: {
               fontFamily: '"Chakra Petch", sans-serif',
               fontSize: 8,
-              fontWeight: '800',
+              fontWeight: '900',
               fill: 0xffffff,
+              stroke: { color: 0x020617, width: 2.5 },
             },
           });
-          turnText.anchor.set(1, 0.5);
-          bRoot.addChild(bg, codeText, turnText);
+          turnText.anchor.set(1, 1);
+          bRoot.addChild(bg, iconSprite, turnText);
           statusBadgesRow.addChild(bRoot);
-          statusBadges.push({ root: bRoot, bg, codeText, turnText, lastKey: '' });
+          statusBadges.push({ root: bRoot, bg, iconSprite, turnText, lastKey: '' });
         }
 
         uiRoot.addChild(hpGfx, statusBadgesRow, elemSprite, nameText, starsText, statusText);
@@ -1604,13 +1909,12 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             uv.sprite.visible = false;
           }
 
-          // Unit overhead HP bar, RPG Status Effect icon badges (with turn numbers), element icon, Thai nameplate & stars
+          // Unit overhead HP bar, crisp graphical Status Icons (with compact corner turn count), element icon, Thai nameplate & stars
           const activeStatuses = StatusEffectManager.getActiveStatuses(unit);
           const visibleBadgeCount = Math.min(MAX_STATUS_BADGES, activeStatuses.length);
-          const badgeW = Math.max(22, Math.round((unit.isElementalRaidBoss ? 8.6 : 7.4) * scale));
-          const badgeH = Math.max(12, Math.round((unit.isElementalRaidBoss ? 5.2 : 4.5) * scale));
-          const badgeGap = Math.max(2, Math.round(0.8 * scale));
-          const badgeFontSize = Math.max(8, Math.round(badgeH * 0.68));
+          const badgeSize = Math.max(16, Math.round((unit.isElementalRaidBoss ? 6.8 : 6.0) * scale));
+          const badgeGap = Math.max(2, Math.round(0.9 * scale));
+          const turnFontSize = Math.max(8, Math.round(badgeSize * 0.46));
 
           const updateStatusBadges = (rowBottomY: number) => {
             if (visibleBadgeCount === 0) {
@@ -1618,9 +1922,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               return 0;
             }
             uv!.statusBadgesRow.visible = true;
-            const totalRowW = visibleBadgeCount * badgeW + (visibleBadgeCount - 1) * badgeGap;
+            const totalRowW = visibleBadgeCount * badgeSize + (visibleBadgeCount - 1) * badgeGap;
             const startX = -Math.round(totalRowW * 0.5);
-            const rowTopY = Math.round(rowBottomY - badgeH);
+            const rowTopY = Math.round(rowBottomY - badgeSize);
             uv!.statusBadgesRow.position.set(0, rowTopY);
 
             for (let bi = 0; bi < MAX_STATUS_BADGES; bi++) {
@@ -1632,39 +1936,39 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               const st = activeStatuses[bi];
               const meta = STATUS_EFFECT_META[st.type];
               badge.root.visible = true;
-              badge.root.position.set(startX + bi * (badgeW + badgeGap), 0);
+              badge.root.position.set(startX + bi * (badgeSize + badgeGap), 0);
 
-              const turnLabel = st.stacks > 1 ? `${st.duration}` : `${st.duration}`;
-              const codeLabel = st.stacks > 1 ? `${meta.badgeCode}${st.stacks}` : meta.badgeCode;
-              const badgeKey = `${st.type}|${st.duration}|${st.stacks}|${badgeW}|${badgeH}`;
+              const turnLabel = `${st.duration}`;
+              const badgeKey = `${st.type}|${st.duration}|${st.stacks}|${badgeSize}`;
               if (badge.lastKey !== badgeKey) {
                 badge.lastKey = badgeKey;
                 badge.bg.clear();
                 badge.bg.beginPath();
                 badge.bg
-                  .roundRect(0, 0, badgeW, badgeH, 3)
-                  .fill({ color: meta.bgColorNum, alpha: 0.94 })
-                  .stroke({ color: meta.borderColorNum, width: 1.25 });
-                // Small top status kind indicator line (buff = bright top bar, debuff = bottom bar)
+                  .roundRect(0, 0, badgeSize, badgeSize, 4)
+                  .fill({ color: meta.bgColorNum, alpha: 0.95 })
+                  .stroke({ color: meta.borderColorNum, width: 1.35 });
+                // Crisp top/bottom Buff vs Debuff tint strip
                 badge.bg.beginPath();
                 if (meta.kind === 'BUFF') {
-                  badge.bg.rect(2, 1, badgeW - 4, 1.5).fill({ color: meta.colorNum, alpha: 0.9 });
+                  badge.bg.rect(2, 1, badgeSize - 4, 1.5).fill({ color: meta.colorNum, alpha: 0.95 });
                 } else {
-                  badge.bg.rect(2, badgeH - 2.5, badgeW - 4, 1.5).fill({ color: meta.borderColorNum, alpha: 0.9 });
+                  badge.bg.rect(2, badgeSize - 2.5, badgeSize - 4, 1.5).fill({ color: meta.borderColorNum, alpha: 0.95 });
                 }
 
-                badge.codeText.text = codeLabel;
-                badge.codeText.style.fontSize = badgeFontSize;
-                badge.codeText.style.fill = meta.colorNum;
-                badge.codeText.position.set(2.5, Math.round(badgeH * 0.52));
+                badge.iconSprite.texture = getStatusIconTexture(st.type);
+                const iconDim = Math.max(12, Math.round(badgeSize * 0.84));
+                badge.iconSprite.width = iconDim;
+                badge.iconSprite.height = iconDim;
+                badge.iconSprite.position.set(Math.round(badgeSize * 0.5), Math.round(badgeSize * 0.5));
 
                 badge.turnText.text = turnLabel;
-                badge.turnText.style.fontSize = badgeFontSize;
-                badge.turnText.style.fill = 0xffffff;
-                badge.turnText.position.set(badgeW - 2.2, Math.round(badgeH * 0.52));
+                badge.turnText.style.fontSize = turnFontSize;
+                badge.turnText.style.fill = st.stacks > 1 ? 0xfde047 : 0xffffff;
+                badge.turnText.position.set(badgeSize - 0.5, badgeSize + 0.5);
               }
             }
-            return badgeH + 3;
+            return badgeSize + 3;
           };
 
           const usesTopBossBar =

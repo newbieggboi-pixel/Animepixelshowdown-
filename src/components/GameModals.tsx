@@ -132,6 +132,7 @@ import {
   RPG_CLASS_META,
   type BossRaidId,
   type DifficultyTier,
+  type EquipmentSlot,
   type TeamPreset,
 } from '../game/rpg';
 
@@ -298,6 +299,10 @@ interface GameModalsProps {
   onAutoEquipBestTeam: () => void;
   onAutoEquipBestGear: (heroId: string) => void;
   onOpenHeroDetail?: (heroId: string) => void;
+  onEquipRpgEquipment?: (itemId: string, heroId: string) => void;
+  onUnequipRpgEquipment?: (itemId: string) => void;
+  onUpgradeRpgEquipment?: (itemId: string) => void;
+  onForgeRpgEquipment?: (slot: EquipmentSlot) => void;
   onToggleHeroInSquad: (heroId: string) => void;
   onRerollTrait: (heroId: string) => void;
   onUpgradeHeroStar: (heroId: string) => void;
@@ -393,6 +398,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onAutoEquipBestTeam,
   onAutoEquipBestGear,
   onOpenHeroDetail,
+  onEquipRpgEquipment,
+  onUnequipRpgEquipment,
+  onUpgradeRpgEquipment,
+  onForgeRpgEquipment,
   onToggleHeroInSquad,
   onRerollTrait,
   onUpgradeHeroStar,
@@ -650,6 +659,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
           onBuyEvoKey={onBuyEvoKey}
           onOpenEvoDungeon={() => onSwitchTab?.('Modes')}
           onOpenHeroDetail={onOpenHeroDetail}
+          onEquipRpgEquipment={onEquipRpgEquipment}
+          onUnequipRpgEquipment={onUnequipRpgEquipment}
+          onUpgradeRpgEquipment={onUpgradeRpgEquipment}
+          onForgeRpgEquipment={onForgeRpgEquipment}
           teamPresets={teamPresets}
           onSaveTeamPreset={onSaveTeamPreset}
           onApplyTeamPreset={onApplyTeamPreset}

@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowUpCircle,
   Hammer,
+  Lock,
   Shield,
   Sparkles,
   Swords,
   X,
   Zap,
 } from 'lucide-react';
+import { EquipmentSlotIcon, SkillIcon } from './RpgGameIcons';
 import {
   ELEMENT_INFO,
   HEROES,
@@ -20,7 +22,6 @@ import { SPRITE_COL } from '../game/spriteSheet';
 import { soundFX } from '../game/sound';
 import {
   ALL_EQUIPMENT_SET_IDS,
-  ALL_EQUIPMENT_SLOTS,
   EQUIPMENT_SETS,
   EQUIPMENT_SLOT_META,
   EconomyManager,
@@ -387,9 +388,9 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
             </div>
           </section>
 
-          {/* SECTION 2: 6 Interactive Equipment Slots */}
+          {/* SECTION 2: 6 Interactive Equipment Slots Framing Hero Sprite (3 Left + Hero + 3 Right) */}
           <section className="rounded-xl border border-white/10 bg-slate-950/70 p-3">
-            <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-sky-200 uppercase">
                 <Shield className="h-3.5 w-3.5" />
                 <span>อุปกรณ์ 6 ช่อง (6-Slot Equipment)</span>
@@ -397,8 +398,10 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
               <span className="text-[10px] text-slate-400">แตะช่องเพื่อสวมใส่ / ตีบวก / ตีเหล็ก</span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              {ALL_EQUIPMENT_SLOTS.map((slot) => {
+            {(() => {
+              const leftSlots: EquipmentSlot[] = ['Weapon', 'Helmet', 'Armor'];
+              const rightSlots: EquipmentSlot[] = ['Boots', 'Accessory1', 'Accessory2'];
+              const renderSlotTile = (slot: EquipmentSlot) => {
                 const slotMeta = EQUIPMENT_SLOT_META[slot];
                 const item = breakdown.equippedSlots[slot];
                 const isSelected = selectedSlot === slot;
@@ -413,48 +416,142 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                       soundFX.playUiClick();
                       setSelectedSlot(isSelected ? null : slot);
                     }}
-                    className={`flex min-h-[76px] flex-col justify-between rounded-xl border p-2 text-left transition ${
+                    style={
+                      item && setMeta
+                        ? { boxShadow: `0 0 12px ${setMeta.accentHex}28` }
+                        : undefined
+                    }
+                    className={`relative flex min-h-[72px] w-full items-center gap-2 rounded-xl border p-2 text-left transition ${
                       isSelected
-                        ? 'border-amber-300 bg-amber-500/15 ring-1 ring-amber-300/70'
+                        ? 'border-amber-300 bg-amber-500/18 ring-1 ring-amber-300/75'
                         : item
                           ? EQUIP_RARITY_BORDER[item.rarity]
-                          : 'border-dashed border-white/20 bg-slate-900/50 text-slate-400 hover:border-white/40'
+                          : 'border-dashed border-white/20 bg-slate-900/55 text-slate-400 hover:border-white/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-mono text-[9.5px] font-black tracking-wide uppercase opacity-80">
-                        {slotMeta.labelThai}
-                      </span>
+                    {/* Slot Icon / Silhouette Box */}
+                    <div
+                      className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${
+                        item
+                          ? 'border-white/25 bg-slate-950/90'
+                          : 'border-white/10 bg-slate-950/60'
+                      }`}
+                    >
+                      <EquipmentSlotIcon
+                        slot={slot}
+                        rarity={item?.rarity}
+                        setId={item?.setId}
+                        equipped={Boolean(item)}
+                        size={26}
+                      />
                       {item && (
-                        <span className="font-mono text-[10px] font-black text-amber-300 tabular-nums">
-                          +{item.level}
+                        <span
+                          title="สวมใส่อยู่"
+                          className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-emerald-300/70 bg-emerald-950 text-emerald-300"
+                        >
+                          <Lock className="h-2 w-2" />
                         </span>
                       )}
                     </div>
 
-                    {item && scaledMain ? (
-                      <div className="mt-1">
-                        <div className="truncate text-[11px] font-extrabold text-white">
-                          {item.nameThai}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[10px] font-bold text-emerald-300 tabular-nums">
-                          {formatEquipmentStatRoll(scaledMain)}
-                        </div>
-                        <div
-                          className="mt-0.5 truncate text-[9.5px] font-semibold"
-                          style={{ color: setMeta?.accentHex ?? '#94A3B8' }}
-                        >
-                          {setMeta?.nameThai}
-                        </div>
+                    {/* Slot Details */}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate font-mono text-[9px] font-black tracking-wide uppercase opacity-80">
+                          {slotMeta.labelThai}
+                        </span>
+                        {item && (
+                          <span className="shrink-0 font-mono text-[10px] font-black text-amber-300 tabular-nums">
+                            +{item.level}
+                          </span>
+                        )}
                       </div>
-                    ) : (
-                      <div className="mt-2 text-[10.5px] font-semibold text-slate-500">
-                        + เลือกสวมใส่
-                      </div>
-                    )}
+
+                      {item && scaledMain ? (
+                        <>
+                          <div className="truncate text-[10.5px] font-extrabold text-white">
+                            {item.nameThai}
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate font-mono text-[9.5px] font-bold text-emerald-300 tabular-nums">
+                              {formatEquipmentStatRoll(scaledMain)}
+                            </span>
+                            <span
+                              className="shrink-0 text-[8.5px] font-bold"
+                              style={{ color: setMeta?.accentHex ?? '#94A3B8' }}
+                            >
+                              {setMeta?.nameThai}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="mt-1 text-[10px] font-semibold text-slate-500">
+                          + เลือกสวมใส่
+                        </div>
+                      )}
+                    </div>
                   </button>
                 );
-              })}
+              };
+
+              return (
+                <div className="grid grid-cols-2 items-center gap-2 sm:grid-cols-[1fr_118px_1fr]">
+                  {/* Left 3 Slots */}
+                  <div className="space-y-2">{leftSlots.map(renderSlotTile)}</div>
+
+                  {/* Center Hero Showcase Frame */}
+                  <div
+                    className="col-span-2 -order-1 flex flex-col items-center justify-center rounded-xl border border-white/10 bg-gradient-to-b from-slate-900/75 to-slate-950/90 py-3 sm:col-span-1 sm:order-none sm:h-full"
+                    style={{
+                      boxShadow: `inset 0 0 28px ${elInfo.colorHex}1F`,
+                    }}
+                  >
+                    <PixelHeroSprite
+                      heroId={heroDef.id}
+                      size={84}
+                      frameCol={SPRITE_COL.IDLE}
+                      facing="right"
+                      animated
+                    />
+                    <div className="mt-1 font-mono text-[10px] font-bold text-amber-200 tabular-nums">
+                      CP {formatCompactInt(breakdown.final.combatPower)}
+                    </div>
+                    <div className="text-[9.5px] font-semibold text-slate-400">
+                      สวมใส่ {Object.values(breakdown.equippedSlots).filter(Boolean).length}/6 ช่อง
+                    </div>
+                  </div>
+
+                  {/* Right 3 Slots */}
+                  <div className="space-y-2">{rightSlots.map(renderSlotTile)}</div>
+                </div>
+              );
+            })()}
+
+            {/* Active 4-Piece Set Bonus Summary Directly Beneath 6 Slots */}
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900/65 px-2.5 py-1.5 text-[10.5px]">
+              {breakdown.activeSetIds.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  {breakdown.activeSetIds.map((setId) => {
+                    const meta = EQUIPMENT_SETS[setId];
+                    return (
+                      <span
+                        key={setId}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-400/55 bg-emerald-950/40 px-2 py-0.5 font-bold text-emerald-200"
+                      >
+                        <span
+                          className="h-2 w-2 rounded-xs"
+                          style={{ backgroundColor: meta.accentHex }}
+                        />
+                        โบนัสเซ็ต 4/4 {meta.nameThai}: {meta.bonusLabelThai}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <span className="text-slate-400">
+                  โบนัสเซ็ต (4 ชิ้น): สวมเซ็ตเดียวกัน 4 ชิ้นเพื่อปลดล็อกโบนัสพิเศษ
+                </span>
+              )}
             </div>
 
             {/* Inline Equipment Slot Picker & Enhance / Forge Drawer */}
@@ -660,7 +757,15 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                     key={slotKey}
                     className={`rounded-xl border p-2.5 ${accentClass}`}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <SkillIcon
+                        element={heroDef.element}
+                        rpgClass={charData.rpgClass}
+                        slot={slotKey}
+                        skill={skill}
+                        size={42}
+                        className="mt-0.5"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-[9.5px] font-black tracking-wider uppercase opacity-80">
@@ -720,7 +825,15 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
 
               {/* Slot 5: Passive Skill & Hero Trait */}
               <div className="rounded-xl border border-emerald-400/35 bg-emerald-950/20 p-2.5">
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2.5">
+                  <SkillIcon
+                    element={heroDef.element}
+                    rpgClass={charData.rpgClass}
+                    slot="passive"
+                    skill={charData.skills.passive}
+                    size={42}
+                    className="mt-0.5"
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-[9.5px] font-black tracking-wider text-emerald-300 uppercase">

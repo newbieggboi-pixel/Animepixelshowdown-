@@ -8,7 +8,9 @@ import {
   Dices,
   Filter,
   Flame,
+  Hammer,
   Info,
+  Lock,
   LockOpen,
   Plus,
   Shield,
@@ -72,7 +74,21 @@ import {
   type PlayerProfile,
   type TraitRarity,
 } from '../game/data';
-import type { TeamPreset } from '../game/rpg';
+import {
+  ALL_EQUIPMENT_SET_IDS,
+  ALL_EQUIPMENT_SLOTS,
+  EQUIPMENT_SETS,
+  EQUIPMENT_SLOT_META,
+  EconomyManager,
+  EquipmentManager,
+  HERO_CHARACTER_DATA,
+  MAX_EQUIPMENT_LEVEL,
+  StatCalculator,
+  formatEquipmentStatRoll,
+  type EquipmentRarity,
+  type EquipmentSlot,
+  type TeamPreset,
+} from '../game/rpg';
 import {
   ElementCrest,
   HeroPortraitFrame,
@@ -88,6 +104,7 @@ import {
   ItemSheetIcon,
   PixelUiIcon,
 } from './ModernUiKit';
+import { EquipmentSlotIcon, SkillIcon } from './RpgGameIcons';
 
 const ALL_ELEMENTS: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
 const TRAIT_TIER_ORDER: TraitRarity[] = ['Mythic', 'Legendary', 'Epic', 'Rare'];
@@ -136,6 +153,10 @@ interface UnitDetailsModalProps {
   onBuyEvoKey: () => boolean;
   onOpenEvoDungeon: () => void;
   onOpenHeroDetail?: (heroId: string) => void;
+  onEquipRpgEquipment?: (itemId: string, heroId: string) => void;
+  onUnequipRpgEquipment?: (itemId: string) => void;
+  onUpgradeRpgEquipment?: (itemId: string) => void;
+  onForgeRpgEquipment?: (slot: EquipmentSlot) => void;
   teamPresets?: TeamPreset[];
   onSaveTeamPreset?: (slotIdx: number) => void;
   onApplyTeamPreset?: (presetId: string) => void;
@@ -163,6 +184,10 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   onBuyEvoKey,
   onOpenEvoDungeon,
   onOpenHeroDetail,
+  onEquipRpgEquipment,
+  onUnequipRpgEquipment,
+  onUpgradeRpgEquipment,
+  onForgeRpgEquipment,
   teamPresets,
   onSaveTeamPreset,
   onApplyTeamPreset,
@@ -173,6 +198,8 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   const [filterElement, setFilterElement] = useState<ElementType | 'All'>('All');
   const [filterRole, setFilterRole] = useState<HeroRole | 'All'>('All');
   const [showFilterBar, setShowFilterBar] = useState(false);
+  const [gearViewMode, setGearViewMode] = useState<'rpg6' | 'legacy3'>('rpg6');
+  const [selectedRpgSlot, setSelectedRpgSlot] = useState<EquipmentSlot | null>(null);
   const [pickerSlotType, setPickerSlotType] = useState<GearSlotType | null>(null);
   const [upgradeModalGearUid, setUpgradeModalGearUid] = useState<string | null>(null);
   const [showTraitRates, setShowTraitRates] = useState(false);
@@ -226,10 +253,19 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   const owned = profile.ownedHeroes[activeHeroId];
   const heroDef = HEROES[activeHeroId];
 
-  const stats = useMemo(
-    () => (owned ? calculateHeroStats(owned, profile.gearInventory) : null),
-    [owned, profile.gearInventory]
+  const statBreakdown = useMemo(
+    () =>
+      owned
+        ? StatCalculator.calculateHeroStatBreakdown(
+            owned,
+            profile.gearInventory,
+            profile.rpgEquipmentInventory
+          )
+        : null,
+    [owned, profile.gearInventory, profile.rpgEquipmentInventory]
   );
+
+  const stats = statBreakdown?.final ?? null;
 
   const triadGear = useMemo(
     () =>
@@ -624,92 +660,392 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
       {/* ==================== 2. MAIN 3-COLUMN LANDSCAPE BODY ==================== */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain touch-pan-y px-3 pt-2 pb-40 sm:px-5 sm:pt-2.5">
         <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-12">
-        {/* ---------- LEFT COLUMN: GEAR (3 SEPARATED SLOTS IN TRIANGLE) ---------- */}
+        {/* ---------- LEFT COLUMN: 6-SLOT RPG EQUIPMENT (DEFAULT) + LEGACY 3-SLOT TOGGLE ---------- */}
         <section className="unit-details-panel flex flex-col justify-between gap-2 rounded-2xl p-2.5 pb-6 md:col-span-4 lg:col-span-3">
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/10 pb-1.5">
             <div className="flex items-center gap-1.5">
               <Sword className="h-3.5 w-3.5 text-amber-300" />
               <h2 className="font-display text-xs font-extrabold tracking-wide text-[#FFF2CC]">
-                GEAR <span className="text-[10px] font-normal text-slate-400">(อุปกรณ์)</span>
+                GEAR <span className="text-[10px] font-normal text-slate-400">(6 ช่อง)</span>
               </h2>
             </div>
 
-            {setStatus?.activeSet ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/75 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200 whitespace-nowrap">
-                3/3 {setStatus.activeSet.nameThai}
-              </span>
-            ) : bestSetCount > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-300 whitespace-nowrap">
-                {bestSetCount}/3 {bestSetName}
-              </span>
-            ) : (
-              <span className="font-mono text-[10px] text-slate-500">0/3 Set</span>
-            )}
+            <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-slate-950/80 p-0.5 text-[9.5px] font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setGearViewMode('rpg6');
+                }}
+                className={`rounded-md px-1.5 py-0.5 transition ${
+                  gearViewMode === 'rpg6'
+                    ? 'bg-sky-500/25 text-sky-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                6 ช่อง
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  setGearViewMode('legacy3');
+                }}
+                className={`rounded-md px-1.5 py-0.5 transition ${
+                  gearViewMode === 'legacy3'
+                    ? 'bg-amber-500/25 text-amber-200'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                3 ช่อง
+              </button>
+            </div>
           </div>
 
-          {/* Triangle Formation: Top-Center Offense + Bottom-Left Tank + Bottom-Right Accessory */}
-          <div className="my-auto flex flex-col items-center justify-center gap-2 py-1.5">
-            <div className="flex justify-center">
-              {renderGearSlotTile('offense', triadGear.offense)}
-            </div>
-            <div className="flex w-full items-start justify-around gap-2">
-              {renderGearSlotTile('tank', triadGear.tank)}
-              {renderGearSlotTile('accessory', triadGear.accessory)}
-            </div>
-          </div>
+          {gearViewMode === 'rpg6' && statBreakdown ? (
+            <>
+              {/* 6-Slot Grid (Weapon, Helmet, Armor, Boots, Accessory1, Accessory2) */}
+              <div className="grid grid-cols-2 gap-1.5 py-1">
+                {ALL_EQUIPMENT_SLOTS.map((slot) => {
+                  const slotMeta = EQUIPMENT_SLOT_META[slot];
+                  const item = statBreakdown.equippedSlots[slot];
+                  const setMeta = item ? EQUIPMENT_SETS[item.setId] : null;
+                  const scaledMain = item ? EquipmentManager.getScaledMainStat(item) : null;
+                  const isSelected = selectedRpgSlot === slot;
+                  const rarityBorder: Record<EquipmentRarity, string> = {
+                    R: 'border-slate-500/60 bg-slate-900/80',
+                    SR: 'border-sky-400/65 bg-sky-950/45',
+                    SSR: 'border-amber-400/75 bg-amber-950/40',
+                    UR: 'border-fuchsia-400/80 bg-fuchsia-950/45',
+                  };
 
-          {/* Active 3/3 Set Bonus Banner */}
-          <div className="mb-2 rounded-xl border border-white/10 bg-slate-950/70 px-2.5 py-1.5 text-[10px]">
-            {setStatus?.activeSet ? (
-              <div className="space-y-0.5">
-                <div className="flex items-center justify-between font-bold text-amber-200">
-                  <span>โบนัสเซ็ต 3/3: {setStatus.activeSet.nameThai}</span>
-                  <span className="font-mono text-[9px] text-emerald-300">ACTIVE</span>
+                  return (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setSelectedRpgSlot(isSelected ? null : slot);
+                      }}
+                      style={
+                        item && setMeta
+                          ? { boxShadow: `0 0 10px ${setMeta.accentHex}24` }
+                          : undefined
+                      }
+                      className={`relative flex min-h-[64px] items-center gap-1.5 rounded-xl border p-1.5 text-left transition ${
+                        isSelected
+                          ? 'border-amber-300 bg-amber-500/18 ring-1 ring-amber-300/75'
+                          : item
+                            ? rarityBorder[item.rarity]
+                            : 'border-dashed border-white/20 bg-slate-900/50 hover:border-white/40'
+                      }`}
+                    >
+                      <div
+                        className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                          item
+                            ? 'border-white/25 bg-slate-950/90'
+                            : 'border-white/10 bg-slate-950/60'
+                        }`}
+                      >
+                        <EquipmentSlotIcon
+                          slot={slot}
+                          rarity={item?.rarity}
+                          setId={item?.setId}
+                          equipped={Boolean(item)}
+                          size={22}
+                        />
+                        {item && (
+                          <span
+                            title="สวมใส่อยู่"
+                            className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full border border-emerald-300/70 bg-emerald-950 text-emerald-300"
+                          >
+                            <Lock className="h-2 w-2" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-0.5">
+                          <span className="truncate font-mono text-[8.5px] font-black uppercase text-slate-300">
+                            {slotMeta.labelThai}
+                          </span>
+                          {item && (
+                            <span className="shrink-0 font-mono text-[9.5px] font-black text-amber-300 tabular-nums">
+                              +{item.level}
+                            </span>
+                          )}
+                        </div>
+                        {item && scaledMain ? (
+                          <>
+                            <div className="truncate text-[10px] font-extrabold text-white">
+                              {item.nameThai}
+                            </div>
+                            <div className="truncate font-mono text-[9px] font-bold text-emerald-300 tabular-nums">
+                              {formatEquipmentStatRoll(scaledMain)}
+                            </div>
+                          </>
+                        ) : (
+                          <div className="mt-0.5 text-[9.5px] font-semibold text-slate-500">
+                            + ใส่อุปกรณ์
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Active 4-Piece Set Bonus Bar Directly Beneath the 6 Slots */}
+              <div className="rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5 text-[10px]">
+                {statBreakdown.activeSetIds.length > 0 ? (
+                  <div className="space-y-0.5">
+                    {statBreakdown.activeSetIds.map((setId) => {
+                      const meta = EQUIPMENT_SETS[setId];
+                      return (
+                        <div key={setId} className="flex items-center justify-between gap-1 font-bold text-emerald-300">
+                          <span>เซ็ต 4/4 {meta.nameThai}: {meta.bonusLabelThai}</span>
+                          <span className="font-mono text-[9px]">ACTIVE</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-slate-400">
+                    <span>โบนัสเซ็ต 4 ชิ้น:</span>
+                    <span className="font-mono text-[9.5px] text-amber-200">
+                      {ALL_EQUIPMENT_SET_IDS.map((id) => {
+                        const c = statBreakdown.setPieceCounts[id] ?? 0;
+                        return c > 0 ? `${EQUIPMENT_SETS[id].nameThai} ${c}/4` : null;
+                      })
+                        .filter(Boolean)
+                        .join(' · ') || 'สวมเซ็ตเดียวกัน 4 ชิ้น'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Inline Picker / Forge Drawer for Selected 6-Slot Equipment */}
+              {selectedRpgSlot && onEquipRpgEquipment && onUnequipRpgEquipment && onUpgradeRpgEquipment && onForgeRpgEquipment && (() => {
+                const equipMatBal = EconomyManager.getBalance(profile, 'equipmentMaterials');
+                const forgeCost = EconomyManager.getEquipmentForgeCost();
+                const equippedInSlot = statBreakdown.equippedSlots[selectedRpgSlot];
+                const rarityRank: Record<EquipmentRarity, number> = { UR: 4, SSR: 3, SR: 2, R: 1 };
+                const candidates = (profile.rpgEquipmentInventory ?? [])
+                  .filter((it) => it.slot === selectedRpgSlot)
+                  .sort((a, b) => {
+                    const aSelf = a.equippedHeroId === heroDef.id ? 1 : 0;
+                    const bSelf = b.equippedHeroId === heroDef.id ? 1 : 0;
+                    if (aSelf !== bSelf) return bSelf - aSelf;
+                    if (rarityRank[a.rarity] !== rarityRank[b.rarity]) {
+                      return rarityRank[b.rarity] - rarityRank[a.rarity];
+                    }
+                    return b.level - a.level;
+                  });
+
+                return (
+                  <div className="rounded-xl border border-amber-300/40 bg-[#0D1529] p-2">
+                    <div className="mb-1.5 flex items-center justify-between gap-1">
+                      <span className="text-[10.5px] font-black text-amber-200">
+                        {EQUIPMENT_SLOT_META[selectedRpgSlot].labelThai}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={
+                          profile.gold < forgeCost.gold || equipMatBal < forgeCost.equipmentMaterials
+                        }
+                        onClick={() => {
+                          soundFX.playUiClick();
+                          onForgeRpgEquipment(selectedRpgSlot);
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[9.5px] font-extrabold ${
+                          profile.gold >= forgeCost.gold &&
+                          equipMatBal >= forgeCost.equipmentMaterials
+                            ? 'border-amber-300/70 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                            : 'cursor-not-allowed border-white/10 bg-slate-900/60 text-slate-500'
+                        }`}
+                      >
+                        <Hammer className="h-3 w-3" />
+                        <span>ตีเหล็ก ({forgeCost.gold.toLocaleString()}G)</span>
+                      </button>
+                    </div>
+
+                    {equippedInSlot && (
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 rounded-lg border border-emerald-400/40 bg-emerald-950/25 p-1.5 text-[10px]">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-bold text-white">
+                            [{equippedInSlot.rarity}] {equippedInSlot.nameThai} +{equippedInSlot.level}
+                          </div>
+                          <div className="font-mono text-[9px] text-emerald-300">
+                            {formatEquipmentStatRoll(EquipmentManager.getScaledMainStat(equippedInSlot))}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {equippedInSlot.level < MAX_EQUIPMENT_LEVEL && (() => {
+                            const upg = EconomyManager.getEquipmentUpgradeCost(equippedInSlot);
+                            const canUpg =
+                              profile.gold >= upg.gold && equipMatBal >= upg.equipmentMaterials;
+                            return (
+                              <button
+                                type="button"
+                                disabled={!canUpg}
+                                onClick={() => {
+                                  soundFX.playUpgrade();
+                                  onUpgradeRpgEquipment(equippedInSlot.id);
+                                }}
+                                className={`rounded border px-1.5 py-1 font-mono text-[9px] font-black ${
+                                  canUpg
+                                    ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100'
+                                    : 'cursor-not-allowed border-white/10 bg-slate-900 text-slate-500'
+                                }`}
+                              >
+                                +1
+                              </button>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFX.playUiClick();
+                              onUnequipRpgEquipment(equippedInSlot.id);
+                            }}
+                            className="rounded border border-rose-400/50 bg-rose-950/50 px-1.5 py-1 text-[9px] font-extrabold text-rose-200"
+                          >
+                            ถอด
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                      {candidates.length === 0 ? (
+                        <div className="py-2 text-center text-[10px] text-slate-400">
+                          ยังไม่มีชิ้นส่วนในช่องนี้ · กดตีเหล็กได้เลย
+                        </div>
+                      ) : (
+                        candidates.map((it) => {
+                          const isHere = it.equippedHeroId === heroDef.id;
+                          return (
+                            <div
+                              key={it.id}
+                              className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10px] ${
+                                isHere
+                                  ? 'border-emerald-400/50 bg-emerald-950/20'
+                                  : 'border-white/10 bg-slate-950/75'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-bold text-white">
+                                  [{it.rarity}] {it.nameThai} +{it.level}
+                                </div>
+                                <div className="truncate font-mono text-[9px] text-emerald-300">
+                                  {formatEquipmentStatRoll(EquipmentManager.getScaledMainStat(it))} ·{' '}
+                                  <span style={{ color: EQUIPMENT_SETS[it.setId].accentHex }}>
+                                    {EQUIPMENT_SETS[it.setId].nameThai}
+                                  </span>
+                                </div>
+                              </div>
+                              {!isHere && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playConfirmChime();
+                                    onEquipRpgEquipment(it.id, heroDef.id);
+                                  }}
+                                  className="shrink-0 rounded border border-sky-400/65 bg-sky-500/20 px-2 py-1 text-[9.5px] font-extrabold text-sky-100 hover:bg-sky-500/35"
+                                >
+                                  สวมใส่
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between text-[10px]">
+                <span className="text-slate-400">เกียร์ 3 ช่องคลาสสิก</span>
+                {setStatus?.activeSet ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/75 bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                    3/3 {setStatus.activeSet.nameThai}
+                  </span>
+                ) : bestSetCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-900/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-300 whitespace-nowrap">
+                    {bestSetCount}/3 {bestSetName}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[10px] text-slate-500">0/3 Set</span>
+                )}
+              </div>
+
+              {/* Triangle Formation: Top-Center Offense + Bottom-Left Tank + Bottom-Right Accessory */}
+              <div className="my-auto flex flex-col items-center justify-center gap-2 py-1.5">
+                <div className="flex justify-center">
+                  {renderGearSlotTile('offense', triadGear.offense)}
                 </div>
-                <div className="text-slate-200">{setStatus.activeSet.bonusDescThai}</div>
-                <div className="text-purple-200/90">
-                  {setStatus.activeSet.passiveNameThai}: {setStatus.activeSet.passiveDescThai}
+                <div className="flex w-full items-start justify-around gap-2">
+                  {renderGearSlotTile('tank', triadGear.tank)}
+                  {renderGearSlotTile('accessory', triadGear.accessory)}
                 </div>
               </div>
-            ) : (
-              <div className="text-center text-slate-400">
-                สวมอุปกรณ์เซ็ตเดียวกันครบ <strong className="text-amber-200">3 ชิ้น (3/3)</strong> เพื่อเปิดใช้งานโบนัสเซ็ต
+
+              {/* Active 3/3 Set Bonus Banner */}
+              <div className="mb-2 rounded-xl border border-white/10 bg-slate-950/70 px-2.5 py-1.5 text-[10px]">
+                {setStatus?.activeSet ? (
+                  <div className="space-y-0.5">
+                    <div className="flex items-center justify-between font-bold text-amber-200">
+                      <span>โบนัสเซ็ต 3/3: {setStatus.activeSet.nameThai}</span>
+                      <span className="font-mono text-[9px] text-emerald-300">ACTIVE</span>
+                    </div>
+                    <div className="text-slate-200">{setStatus.activeSet.bonusDescThai}</div>
+                    <div className="text-purple-200/90">
+                      {setStatus.activeSet.passiveNameThai}: {setStatus.activeSet.passiveDescThai}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="text-center text-slate-400">
+                    สวมอุปกรณ์เซ็ตเดียวกันครบ <strong className="text-amber-200">3 ชิ้น (3/3)</strong> เพื่อเปิดใช้งานโบนัสเซ็ต
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Left Column Bottom Actions: Auto Equip + Upgrade */}
-          <div className="grid grid-cols-2 gap-2">
-            <ChamferButton
-              variant="confirm"
-              shimmer
-              className="w-full"
-              innerClassName="w-full px-2 py-1.5 text-[11px]"
-              onClick={() => {
-                soundFX.playConfirmChime();
-                onAutoEquipBestGear(heroDef.id);
-              }}
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[#FFF2CC]" />
-              <span>ใส่อัตโนมัติ</span>
-            </ChamferButton>
+              {/* Left Column Bottom Actions: Auto Equip + Upgrade */}
+              <div className="grid grid-cols-2 gap-2">
+                <ChamferButton
+                  variant="confirm"
+                  shimmer
+                  className="w-full"
+                  innerClassName="w-full px-2 py-1.5 text-[11px]"
+                  onClick={() => {
+                    soundFX.playConfirmChime();
+                    onAutoEquipBestGear(heroDef.id);
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-[#FFF2CC]" />
+                  <span>ใส่อัตโนมัติ</span>
+                </ChamferButton>
 
-            <ChamferButton
-              variant="cancel"
-              disabled={equippedList.length === 0}
-              className="w-full"
-              innerClassName="w-full px-2 py-1.5 text-[11px]"
-              onClick={() => {
-                soundFX.playUiClick();
-                if (equippedList[0]) {
-                  setUpgradeModalGearUid(equippedList[0].uid);
-                }
-              }}
-            >
-              <Wrench className="h-3.5 w-3.5 text-amber-300" />
-              <span>อัปเกรดของ</span>
-            </ChamferButton>
-          </div>
+                <ChamferButton
+                  variant="cancel"
+                  disabled={equippedList.length === 0}
+                  className="w-full"
+                  innerClassName="w-full px-2 py-1.5 text-[11px]"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    if (equippedList[0]) {
+                      setUpgradeModalGearUid(equippedList[0].uid);
+                    }
+                  }}
+                >
+                  <Wrench className="h-3.5 w-3.5 text-amber-300" />
+                  <span>อัปเกรดของ</span>
+                </ChamferButton>
+              </div>
+            </>
+          )}
 
           {onOpenHeroDetail && (
             <button
@@ -721,7 +1057,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
               className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300/60 bg-amber-500/15 px-3 py-2 text-[11px] font-black text-amber-100 transition hover:bg-amber-500/25"
             >
               <Zap className="h-3.5 w-3.5 text-amber-300" />
-              <span>รายละเอียด RPG · 5 สกิล &amp; อุปกรณ์ 6 ช่อง</span>
+              <span>อัปเกรด 5 สกิล &amp; หน้าต่าง RPG เต็ม</span>
             </button>
           )}
         </section>
@@ -1098,18 +1434,36 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             </div>
           </div>
 
-          {/* 2. PASSIVE */}
-          <div className="unit-details-panel rounded-2xl p-2.5">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="font-display text-xs font-extrabold tracking-wide text-emerald-300">
-                PASSIVE <span className="text-[10px] font-normal text-slate-400">(สกิลติดตัว)</span>
-              </span>
-              <span className="font-display text-[11px] font-bold text-emerald-100">
-                {heroDef.passiveNameThai}
-              </span>
-            </div>
-            <p className="text-[11px] leading-snug text-slate-300">{heroDef.passiveDescThai}</p>
-          </div>
+          {/* 2. PASSIVE (with Custom Cohesive Skill Icon) */}
+          {(() => {
+            const charData = HERO_CHARACTER_DATA[heroDef.id];
+            return (
+              <div className="unit-details-panel rounded-2xl p-2.5">
+                <div className="flex items-start gap-2.5">
+                  <SkillIcon
+                    element={heroDef.element}
+                    rpgClass={charData?.rpgClass}
+                    slot="passive"
+                    skill={charData?.skills.passive}
+                    size={36}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-0.5 flex items-center justify-between gap-2">
+                      <span className="font-display text-xs font-extrabold tracking-wide text-emerald-300">
+                        PASSIVE <span className="text-[10px] font-normal text-slate-400">(สกิลติดตัว)</span>
+                      </span>
+                      <span className="truncate font-display text-[11px] font-bold text-emerald-100">
+                        {charData?.skills.passive.nameThai ?? heroDef.passiveNameThai}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug text-slate-300">
+                      {charData?.skills.passive.descriptionThai ?? heroDef.passiveDescThai}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 3. TRAIT (นิสัย + REROLL + MYTHIC RAINBOW SHIMMER) */}
           <div
@@ -1208,24 +1562,80 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             </div>
           </div>
 
-          {/* 4. SKILL */}
-          <div className="unit-details-panel rounded-2xl p-2.5">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1 font-display text-xs font-extrabold tracking-wide text-amber-300">
-                <Zap className="h-3.5 w-3.5" />
-                SKILL <span className="text-[10px] font-normal text-slate-400">(ท่าไม้ตาย)</span>
-              </span>
-              <span className="font-mono text-[10.5px] font-bold text-amber-200 tabular-nums">
-                {(heroDef.ultimateMultiplier * stats.ultStarMultiplier).toFixed(2)}x DMG
-              </span>
-            </div>
-            <div className="font-display text-xs font-bold text-white">
-              {heroDef.ultimateNameThai}
-            </div>
-            <p className="mt-0.5 text-[11px] leading-snug text-slate-300">
-              {heroDef.ultimateDescThai}
-            </p>
-          </div>
+          {/* 4. SKILLS: S1, S2 & ULTIMATE WITH CUSTOM SKILL ICONS */}
+          {(() => {
+            const charData = HERO_CHARACTER_DATA[heroDef.id];
+            return (
+              <div className="unit-details-panel rounded-2xl p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1 font-display text-xs font-extrabold tracking-wide text-amber-300">
+                    <Zap className="h-3.5 w-3.5" />
+                    SKILLS <span className="text-[10px] font-normal text-slate-400">(สกิล &amp; ท่าไม้ตาย)</span>
+                  </span>
+                  <span className="font-mono text-[10.5px] font-bold text-amber-200 tabular-nums">
+                    {(heroDef.ultimateMultiplier * stats.ultStarMultiplier).toFixed(2)}x ULT
+                  </span>
+                </div>
+
+                {charData && (
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <div className="flex items-center gap-2 rounded-xl border border-cyan-400/25 bg-cyan-950/20 p-1.5">
+                      <SkillIcon
+                        element={heroDef.element}
+                        rpgClass={charData.rpgClass}
+                        slot="active1"
+                        skill={charData.skills.activeSkill1}
+                        size={30}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[10.5px] font-extrabold text-cyan-100">
+                          S1: {charData.skills.activeSkill1.nameThai}
+                        </div>
+                        <div className="truncate text-[9.5px] text-slate-300">
+                          {charData.skills.activeSkill1.descriptionThai}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-xl border border-violet-400/25 bg-violet-950/20 p-1.5">
+                      <SkillIcon
+                        element={heroDef.element}
+                        rpgClass={charData.rpgClass}
+                        slot="active2"
+                        skill={charData.skills.activeSkill2}
+                        size={30}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[10.5px] font-extrabold text-violet-100">
+                          S2: {charData.skills.activeSkill2.nameThai}
+                        </div>
+                        <div className="truncate text-[9.5px] text-slate-300">
+                          {charData.skills.activeSkill2.descriptionThai}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-950/20 p-2">
+                  <SkillIcon
+                    element={heroDef.element}
+                    rpgClass={charData?.rpgClass}
+                    slot="ultimate"
+                    skill={charData?.skills.ultimate}
+                    size={36}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-display text-xs font-bold text-amber-100">
+                      ULT: {charData?.skills.ultimate.nameThai ?? heroDef.ultimateNameThai}
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-snug text-slate-300">
+                      {charData?.skills.ultimate.descriptionThai ?? heroDef.ultimateDescThai}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* 5. TEAM SYNERGY & ELEMENTAL RESONANCE */}
           <div className="unit-details-panel rounded-2xl p-2.5">

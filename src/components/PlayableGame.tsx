@@ -44,10 +44,13 @@ import {
   CloudOff,
   Loader2,
   Settings,
+  Activity,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
 import { HeroDetailModal } from './HeroDetailModal';
+import { BattleInfoModal } from './BattleInfoModal';
+import { CelestialPortraitRing, SkillIcon, StatusEffectIcon } from './RpgGameIcons';
 import { UpdateLogModal, UPDATE_LOG_HIDE_TODAY_KEY } from './UpdateLogModal';
 import type { Session } from '@supabase/supabase-js';
 import {
@@ -208,6 +211,7 @@ import {
   triggerBattleStartPassives,
   triggerHeroUltimate,
   type CombatTurnPhase,
+  type CombatUnit,
   type CombatWorldState,
   type HeroBattleStats,
   type ManualTurnActionType,
@@ -279,15 +283,20 @@ import {
   ChamferedModalFrame,
   CosmicSummonButton,
   CurrencyKitIcon,
-  DragonBossCrest,
   GlowingElementOrb,
   ItemKitIcon,
   ItemSheetIcon,
   PixelUiIcon,
-  StarFlare,
   UltimateReadyBar,
   WingedVictoryBanner,
 } from './ModernUiKit';
+
+function formatCompactHp(n: number): string {
+  const val = Math.max(0, Math.round(n));
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(2).replace(/\.00$/, '')}M`;
+  if (val >= 10_000) return `${(val / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return val.toLocaleString();
+}
 
 interface SquadHudSnapshot {
   slotIndex: number;
@@ -454,6 +463,9 @@ export interface PlayableGameProps {
   onOpenGuide?: () => void;
   onExportZip?: () => void;
   exportingZip?: boolean;
+  initialSession?: CloudPlayerSession | null;
+  initialProfile?: PlayerProfile | null;
+  onReturnToTitle?: () => void;
 }
 
 export const PlayableGame: React.FC<PlayableGameProps> = ({
@@ -461,8 +473,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   onOpenGuide,
   onExportZip,
   exportingZip = false,
+  initialSession = null,
+  initialProfile = null,
+  onReturnToTitle,
 }) => {
-  const [profile, setProfile] = useState<PlayerProfile>(() => createStarterProfile());
+  const [profile, setProfile] = useState<PlayerProfile>(
+    () => initialProfile ?? createStarterProfile()
+  );
   const [mode, setMode] = useState<GameMode>('Campaign');
   const [storyChapter, setStoryChapter] = useState<number>(() => profile.maxStoryChapter || 1);
   const [storyStage, setStoryStage] = useState<number>(() => profile.maxStoryStage || 1);
@@ -478,6 +495,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     getStoryStageIndex(profile.maxStoryChapter || 1, profile.maxStoryStage || 1)
   );
   const [isPaused, setIsPaused] = useState(false);
+  const [battleInfoOpen, setBattleInfoOpen] = useState(false);
+  const battleInfoWasPausedRef = useRef(false);
+  const [battleInfoSnapshot, setBattleInfoSnapshot] = useState<{
+    allies: CombatUnit[];
+    enemies: CombatUnit[];
+  }>({ allies: [], enemies: [] });
   const [activeTab, setActiveTab] = useState<GameTab>('Play');
   const [requestedSummonBanner, setRequestedSummonBanner] = useState<GachaBannerType>('limited');
   const [updateLogOpen, setUpdateLogOpen] = useState<boolean>(() => {
@@ -489,8 +512,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
   });
   const [muted, setMuted] = useState(false);
-  const [authSession, setAuthSession] = useState<CloudPlayerSession | null>(null);
-  const [authSessionReady, setAuthSessionReady] = useState<boolean>(() => !isSupabaseConfigured);
+  const [authSession, setAuthSession] = useState<CloudPlayerSession | null>(
+    () => initialSession
+  );
+  const [authSessionReady, setAuthSessionReady] = useState<boolean>(
+    () => Boolean(initialSession) || !isSupabaseConfigured
+  );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudSaveStatus, setCloudSaveStatus] = useState<CloudSaveStatus>(
@@ -1527,11 +1554,31 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     [showToast, syncSquadHudNow]
   );
 
+  const handleOpenBattleInfo = useCallback(() => {
+    const world = worldRef.current;
+    setBattleInfoSnapshot({
+      allies: world
+        ? world.heroes.map((h) => ({ ...h, activeStatuses: [...(h.activeStatuses ?? [])] }))
+        : [],
+      enemies: world
+        ? world.enemies.map((e) => ({ ...e, activeStatuses: [...(e.activeStatuses ?? [])] }))
+        : [],
+    });
+    battleInfoWasPausedRef.current = pausedRef.current;
+    setIsPaused(true);
+    setBattleInfoOpen(true);
+  }, []);
+
+  const handleCloseBattleInfo = useCallback(() => {
+    setBattleInfoOpen(false);
+    setIsPaused(battleInfoWasPausedRef.current);
+  }, []);
+
   // Keyboard hotkeys 1-5 for manual Ultimate Skill activation
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (activeTab !== 'Play' || isPaused || authModalOpen || devDrawerOpen || oledDimmerOpen) return;
+      if (activeTab !== 'Play' || isPaused || battleInfoOpen || authModalOpen || devDrawerOpen || oledDimmerOpen) return;
       if (
         raidVictoryLoot ||
         evoDungeonVictory ||
@@ -5450,6 +5497,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
     setAuthSession(null);
     authSessionRef.current = null;
+    if (onReturnToTitle) {
+      onReturnToTitle();
+      return;
+    }
     const fresh = createStarterProfile();
     profileRef.current = fresh;
     setProfile(fresh);
@@ -7483,10 +7534,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           {activeTab === 'Play' && mode === 'InfiniteTower' && activeTowerMods.length > 0 && (
             <div
               className={`pointer-events-none absolute left-[calc(50%-22px)] z-20 max-w-[calc(100%-184px)] -translate-x-1/2 ${
-                bossHud ? 'top-[174px] sm:top-[184px]' : 'top-[54px]'
+                bossHud ? 'top-[106px] sm:top-[110px]' : 'top-[54px]'
               }`}
             >
-              <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-purple-400/35 bg-slate-950/80 px-2.5 py-1 text-[10px] font-bold text-purple-100 backdrop-blur-xs">
+              <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-purple-400/35 bg-slate-950/75 px-2.5 py-0.5 text-[10px] font-bold text-purple-100 backdrop-blur-xs">
                 <span className="text-purple-300">เงื่อนไขชั้น {wave}:</span>
                 {activeTowerMods.map((mod) => (
                   <span key={mod.id} className="whitespace-nowrap text-slate-200">
@@ -7497,7 +7548,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
-          {/* ==================== SEVEN KNIGHTS (7K) STYLE BOTTOM HERO+SKILL BAR & CONTROL PILLS ==================== */}
+          {/* ==================== FRAMELESS SEVEN KNIGHTS (7K) BOTTOM HERO+SKILL+ULT BAR & CONTROL PILLS ==================== */}
           {activeTab === 'Play' && profile.equippedSquad.length > 0 && (() => {
             const isManualMode = !profile.settings.autoBattle;
             const curFormation = normalizeFormationId(profile.settings.formation);
@@ -7506,10 +7557,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               const next = ALL_FORMATION_IDS[(curIdx + 1) % ALL_FORMATION_IDS.length];
               handleSelectFormation(next);
             };
+            const skillBtnPx = isShortLandscape ? 21 : 24;
+            const ultBtnPx = isShortLandscape ? 30 : 34;
 
             return (
-              <div className="pointer-events-none absolute right-2.5 bottom-2 left-2.5 z-25 flex flex-col-reverse items-end gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-2">
-                {/* 1. LEFT/CENTER: 5 Active Party 7K Cards (Portrait+Bars+Stars | 2 Stacked Skill Buttons) */}
+              <div className="pointer-events-none absolute right-2.5 bottom-1.5 left-2.5 z-25 flex flex-col-reverse items-end gap-1 sm:flex-row sm:items-end sm:justify-between sm:gap-2">
+                {/* 1. LEFT/CENTER: Frameless 5 Active Party Heroes floating cleanly over the battlefield */}
                 <div className="flex w-full min-w-0 flex-1 flex-col items-start sm:w-auto">
                   {bottomSkillDockOpen ? (
                     <div className="pointer-events-auto flex max-w-full flex-col items-start">
@@ -7520,13 +7573,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           setBottomSkillDockOpen(false);
                         }}
                         title="ย่อแถบฮีโร่ด้านล่าง"
-                        className="mb-0.5 inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-2 py-0.5 text-[9px] font-bold text-slate-300 backdrop-blur-md hover:text-amber-200"
+                        className="mb-1 inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-950/45 px-2 py-0.5 text-[9px] font-bold text-slate-200 backdrop-blur-xs transition hover:border-amber-300/50 hover:text-amber-200"
                       >
-                        <ChevronDown className="h-3 w-3" />
+                        <ChevronDown className="h-2.5 w-2.5" />
                         <span>ซ่อนทีม</span>
                       </button>
 
-                      <div className="flex max-w-full items-stretch gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/15 bg-slate-950/85 p-1 shadow-[0_10px_28px_rgba(0,0,0,0.8)] backdrop-blur-md md:gap-1.5">
+                      <div className="flex max-w-full items-end gap-1.5 overflow-x-auto bg-transparent px-0.5 pt-3 pb-0.5 no-scrollbar sm:gap-2 md:gap-2.5">
                         {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
                           const owned = profile.ownedHeroes[heroId];
                           const def = HEROES[heroId];
@@ -7561,34 +7614,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           );
 
                           const s1Ready = !isDead && !liveUnit.isStunned && s1Cd <= 0;
-                          const useUltSlot = !isDead && (energyPct >= 100 || ultQueuedIdx !== -1);
-                          const bottomSkillType = useUltSlot ? 'ULTIMATE' : 'ACTIVE_2';
-                          const bottomQueuedIdx = useUltSlot ? ultQueuedIdx : s2QueuedIdx;
-                          const bottomReady = useUltSlot
-                            ? !isDead && !liveUnit.isStunned && energyPct >= 100
-                            : !isDead && !liveUnit.isStunned && s2Cd <= 0;
+                          const s2Ready = !isDead && !liveUnit.isStunned && s2Cd <= 0;
+                          const ultReady = !isDead && !liveUnit.isStunned && energyPct >= 100;
 
                           return (
                             <div
                               key={`${heroId}-${slotIdx}`}
-                              style={{
-                                borderColor: isDead
-                                  ? 'rgba(30,41,59,0.9)'
-                                  : isActing
-                                    ? '#FCD34D'
-                                    : `${rInfo.colorHex}88`,
-                                boxShadow:
-                                  isDead || isActing ? undefined : `0 0 10px ${rInfo.colorHex}26`,
-                              }}
-                              className={`relative flex h-[66px] w-[78px] shrink-0 overflow-hidden rounded-xl border bg-slate-900/92 transition-all sm:h-[70px] sm:w-[76px] md:h-[76px] md:w-[90px] lg:h-[80px] lg:w-[104px] ${
+                              className={`relative flex shrink-0 items-center bg-transparent transition-transform ${
                                 isDead
                                   ? 'opacity-45 grayscale'
                                   : isActing
-                                    ? 'ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                                    ? '-translate-y-0.5'
                                     : ''
                               }`}
                             >
-                              {/* LEFT PART: Hero Portrait + Rarity Glow + HP & Energy Bars + Star Rating */}
+                              {/* PART 1: Circular 7K Celestial Portrait + Floating Statuses + Bottom Stars + Slim HP/Energy Bars */}
                               <button
                                 type="button"
                                 disabled={isDead}
@@ -7605,53 +7645,99 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                     ? `แตะเพื่อโจมตีปกติ (${liveUnit.basicAttackNameThai})`
                                     : `${def.nameThai} · แตะเพื่อดูข้อมูลสกิล & อุปกรณ์`
                                 }
-                                className={`group relative flex min-w-0 flex-1 flex-col justify-between p-0.5 text-left transition sm:p-1 ${
-                                  isManualHeroTurn
-                                    ? 'cursor-pointer bg-amber-500/12 hover:bg-amber-500/20'
-                                    : 'cursor-pointer hover:bg-white/5'
+                                className={`group relative flex flex-col items-center bg-transparent text-left transition ${
+                                  isDead ? 'cursor-default' : 'cursor-pointer hover:brightness-110 active:scale-95'
                                 }`}
                               >
-                                {/* Top Micro Header: Element + Rarity */}
-                                <div className="flex w-full items-center justify-between gap-0.5">
-                                  <GlowingElementOrb element={def.element} size={9} />
-                                  {isManualHeroTurn ? (
-                                    <span className="rounded bg-emerald-400 px-1 font-mono text-[7px] font-black leading-tight text-slate-950">
+                                {/* Floating Mini Status Icons cleanly above circular rim */}
+                                {!isDead && liveUnit.activeStatuses.length > 0 && (
+                                  <div className="pointer-events-none absolute -top-3.5 left-1/2 z-25 flex -translate-x-1/2 items-center gap-0.5">
+                                    {liveUnit.activeStatuses.slice(0, 3).map((st, stIdx) => (
+                                      <StatusEffectIcon
+                                        key={`${liveUnit.unitId}-hud-${st.type}-${stIdx}`}
+                                        type={st.type}
+                                        duration={st.duration}
+                                        stacks={st.stacks}
+                                        size={13}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
+
+                                {/* Circular Portrait + Ornate Golden Celestial Arc/Ring */}
+                                <div
+                                  className={`relative flex h-[40px] w-[40px] items-center justify-center rounded-full sm:h-[44px] sm:w-[44px] md:h-[50px] md:w-[50px] ${
+                                    isActing
+                                      ? 'drop-shadow-[0_0_12px_rgba(251,191,36,0.75)]'
+                                      : 'drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)]'
+                                  }`}
+                                >
+                                  <div
+                                    className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full"
+                                    style={{
+                                      background: `radial-gradient(circle at 50% 35%, ${rInfo.colorHex}38 0%, #090D1A 78%)`,
+                                    }}
+                                  >
+                                    <PixelHeroSprite
+                                      heroId={def.id}
+                                      size={isShortLandscape ? 40 : 48}
+                                      frameCol={SPRITE_COL.IDLE}
+                                      facing="right"
+                                      zoomPortrait
+                                    />
+                                    {isDead && (
+                                      <span className="absolute inset-0 flex items-center justify-center bg-black/65 font-mono text-[9px] font-black text-rose-300">
+                                        KO
+                                      </span>
+                                    )}
+                                    {!isDead && liveUnit.isStunned && (
+                                      <span className="absolute inset-x-0 bottom-0 bg-rose-900/90 text-center font-mono text-[7px] font-black text-rose-100">
+                                        STUN
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <CelestialPortraitRing
+                                    accentHex={rInfo.colorHex}
+                                    active={isActing}
+                                    dead={isDead}
+                                  />
+
+                                  {/* Micro Element Orb on top-left rim */}
+                                  <span className="pointer-events-none absolute -top-0.5 -left-0.5 z-20 rounded-full bg-slate-950/90 p-[1px] ring-1 ring-amber-300/40">
+                                    <GlowingElementOrb element={def.element} size={9} />
+                                  </span>
+
+                                  {/* Manual Turn Attack Prompt */}
+                                  {isManualHeroTurn && (
+                                    <span className="pointer-events-none absolute -top-1 -right-1 z-20 rounded-full border border-emerald-200 bg-emerald-400 px-1 font-mono text-[7px] font-black leading-tight text-slate-950 shadow">
                                       ATK
                                     </span>
-                                  ) : (
+                                  )}
+                                </div>
+
+                                {/* Golden Star Rating tucked neatly along bottom curve of portrait */}
+                                <div
+                                  aria-label={`${starCount} ดาว`}
+                                  className="relative z-20 -mt-1.5 flex items-center justify-center gap-[0.5px] leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]"
+                                >
+                                  {Array.from({ length: MAX_HERO_STARS }).map((_, starIdx) => (
                                     <span
-                                      className="font-mono text-[7.5px] font-black leading-none"
-                                      style={{ color: rInfo.colorHex }}
+                                      key={starIdx}
+                                      className={`text-[7.5px] leading-none ${
+                                        starIdx < starCount
+                                          ? 'text-amber-300 drop-shadow-[0_0_3px_rgba(251,191,36,0.9)]'
+                                          : 'text-slate-700/80'
+                                      }`}
                                     >
-                                      {def.rarity}
+                                      ★
                                     </span>
-                                  )}
+                                  ))}
                                 </div>
 
-                                {/* Cropped Character Portrait */}
-                                <div className="relative flex flex-1 items-center justify-center overflow-hidden">
-                                  <PixelHeroSprite
-                                    heroId={def.id}
-                                    size={isShortLandscape ? 28 : 34}
-                                    frameCol={SPRITE_COL.IDLE}
-                                    facing="right"
-                                    zoomPortrait
-                                  />
-                                  {isDead && (
-                                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 font-mono text-[9px] font-black text-rose-300">
-                                      KO
-                                    </span>
-                                  )}
-                                  {!isDead && liveUnit.isStunned && (
-                                    <span className="absolute inset-x-0 bottom-0 bg-rose-900/85 text-center font-mono text-[7px] font-black text-rose-100">
-                                      STUN
-                                    </span>
-                                  )}
-                                </div>
-
-                                {/* Bottom Stack: HP Bar + Thin Energy Bar + Star Rating Icons */}
-                                <div className="w-full space-y-[2px]">
-                                  <div className="h-[4px] w-full overflow-hidden rounded-full bg-slate-950">
+                                {/* Slim HP & Energy Bars tucked cleanly underneath */}
+                                <div className="mt-[2px] w-[42px] space-y-[2px] sm:w-[46px] md:w-[52px]">
+                                  <div className="h-[4.5px] w-full overflow-hidden rounded-full bg-slate-950/90 ring-1 ring-black/75 shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
                                     <div
                                       className={`h-full transition-all duration-150 ${
                                         hpPct > 50
@@ -7663,7 +7749,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                       style={{ width: `${hpPct}%` }}
                                     />
                                   </div>
-                                  <div className="h-[3px] w-full overflow-hidden rounded-full bg-slate-950">
+                                  <div className="h-[3px] w-full overflow-hidden rounded-full bg-slate-950/90 ring-1 ring-black/75">
                                     <div
                                       className={`h-full transition-all duration-150 ${
                                         energyPct >= 100 && !isDead
@@ -7673,29 +7759,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                       style={{ width: `${energyPct}%` }}
                                     />
                                   </div>
-                                  <div
-                                    aria-label={`${starCount} ดาว`}
-                                    className="flex items-center justify-center gap-[1px] leading-none"
-                                  >
-                                    {Array.from({ length: MAX_HERO_STARS }).map((_, starIdx) => (
-                                      <span
-                                        key={starIdx}
-                                        className={`text-[7px] leading-none ${
-                                          starIdx < starCount
-                                            ? 'text-amber-300 drop-shadow-[0_0_3px_rgba(251,191,36,0.85)]'
-                                            : 'text-slate-600/75'
-                                        }`}
-                                      >
-                                        ★
-                                      </span>
-                                    ))}
-                                  </div>
                                 </div>
                               </button>
 
-                              {/* RIGHT PART: 2 Compact Stacked Skill Icons (Top = Skill 1, Bottom = Skill 2 / Ultimate) */}
-                              <div className="flex w-[26px] shrink-0 flex-col divide-y divide-white/12 border-l border-white/15 bg-slate-950/90 sm:w-[27px] md:w-[32px] lg:w-[36px]">
-                                {/* TOP ICON: Active Skill 1 */}
+                              {/* PART 2: 2 Compact Square Skill Buttons Stacked Vertically (S1 Top, S2 Bottom) */}
+                              <div className="ml-0.5 flex flex-col gap-[2px] self-start pt-[2px]">
+                                {/* Skill 1 */}
                                 <button
                                   type="button"
                                   disabled={isDead || (!s1Ready && s1QueuedIdx === -1)}
@@ -7711,90 +7780,123 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                       ? `${liveUnit.activeSkillNameThai} (อยู่ในคิว #${s1QueuedIdx + 1} · แตะเพื่อยกเลิก)`
                                       : `${liveUnit.activeSkillNameThai}${s1Cd > 0 ? ` (CD ${s1Cd})` : ''}`
                                   }
-                                  className={`relative flex flex-1 w-full items-center justify-center transition ${
+                                  className={`relative flex items-center justify-center rounded-[6px] transition ${
                                     s1QueuedIdx !== -1
-                                      ? 'cursor-pointer bg-cyan-500/30 text-cyan-100 ring-2 ring-inset ring-cyan-300 shadow-[inset_0_0_10px_rgba(34,211,238,0.5)]'
+                                      ? 'cursor-pointer ring-2 ring-cyan-300 shadow-[0_0_10px_rgba(34,211,238,0.7)]'
                                       : s1Ready
-                                        ? 'cursor-pointer bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30 active:scale-95'
-                                        : 'cursor-not-allowed bg-slate-900/80 text-slate-500'
+                                        ? 'cursor-pointer hover:brightness-115 active:scale-95'
+                                        : 'cursor-not-allowed opacity-60 grayscale'
                                   }`}
                                 >
-                                  <div className="flex flex-col items-center justify-center leading-none">
-                                    <Zap className="h-3 w-3 md:h-3.5 md:w-3.5" />
-                                    <span className="mt-[1px] font-mono text-[6.5px] font-black tracking-tight">
-                                      S1
-                                    </span>
-                                  </div>
+                                  <SkillIcon
+                                    element={def.element}
+                                    rpgClass={HERO_CHARACTER_DATA[def.id]?.rpgClass}
+                                    slot="active1"
+                                    skill={HERO_CHARACTER_DATA[def.id]?.skills.activeSkill1}
+                                    size={skillBtnPx}
+                                  />
                                   {!isDead && s1Cd > 0 && s1QueuedIdx === -1 && (
-                                    <span className="absolute inset-0 flex items-center justify-center bg-black/72 font-mono text-[11px] font-black text-white tabular-nums">
+                                    <span className="absolute inset-0 flex items-center justify-center rounded-[6px] bg-black/72 font-mono text-[10.5px] font-black text-white tabular-nums">
                                       {s1Cd}
                                     </span>
                                   )}
                                   {s1QueuedIdx !== -1 && (
-                                    <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-cyan-300 px-0.5 font-mono text-[8px] font-black text-slate-950 shadow">
+                                    <span className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-cyan-300 px-0.5 font-mono text-[8px] font-black text-slate-950 shadow">
                                       {s1QueuedIdx + 1}
                                     </span>
                                   )}
                                 </button>
 
-                                {/* BOTTOM ICON: Active Skill 2 OR Ultimate (when Energy is full) */}
+                                {/* Skill 2 */}
                                 <button
                                   type="button"
-                                  disabled={isDead || (!bottomReady && bottomQueuedIdx === -1)}
+                                  disabled={isDead || (!s2Ready && s2QueuedIdx === -1)}
                                   onClick={() => {
-                                    if (bottomQueuedIdx !== -1) {
-                                      handleRemoveQueuedSkill(skillQueueHud[bottomQueuedIdx].id);
+                                    if (s2QueuedIdx !== -1) {
+                                      handleRemoveQueuedSkill(skillQueueHud[s2QueuedIdx].id);
                                       return;
                                     }
-                                    handleTurnActionButton(slotIdx, bottomSkillType);
+                                    handleTurnActionButton(slotIdx, 'ACTIVE_2');
                                   }}
                                   title={
-                                    useUltSlot
-                                      ? bottomQueuedIdx !== -1
-                                        ? `${liveUnit.ultimateNameThai} (อยู่ในคิว #${bottomQueuedIdx + 1} · แตะเพื่อยกเลิก)`
-                                        : `${liveUnit.ultimateNameThai} (ULTIMATE พร้อมใช้!)`
-                                      : bottomQueuedIdx !== -1
-                                        ? `${liveUnit.activeSkill2NameThai} (อยู่ในคิว #${bottomQueuedIdx + 1} · แตะเพื่อยกเลิก)`
-                                        : `${liveUnit.activeSkill2NameThai}${s2Cd > 0 ? ` (CD ${s2Cd})` : ''}`
+                                    s2QueuedIdx !== -1
+                                      ? `${liveUnit.activeSkill2NameThai} (อยู่ในคิว #${s2QueuedIdx + 1} · แตะเพื่อยกเลิก)`
+                                      : `${liveUnit.activeSkill2NameThai}${s2Cd > 0 ? ` (CD ${s2Cd})` : ''}`
                                   }
-                                  className={`relative flex flex-1 w-full items-center justify-center transition ${
-                                    bottomQueuedIdx !== -1
-                                      ? useUltSlot
-                                        ? 'cursor-pointer bg-amber-500/40 text-amber-50 ring-2 ring-inset ring-amber-300 shadow-[inset_0_0_12px_rgba(251,191,36,0.65)]'
-                                        : 'cursor-pointer bg-violet-500/35 text-violet-100 ring-2 ring-inset ring-violet-300 shadow-[inset_0_0_10px_rgba(167,139,250,0.5)]'
-                                      : useUltSlot
-                                        ? 'cursor-pointer bg-gradient-to-br from-amber-500/45 via-orange-500/35 to-amber-700/45 text-amber-100 ring-1 ring-inset ring-amber-300/80 shadow-[inset_0_0_10px_rgba(251,191,36,0.45)] hover:brightness-110 active:scale-95'
-                                        : bottomReady
-                                          ? 'cursor-pointer bg-violet-500/15 text-violet-200 hover:bg-violet-500/30 active:scale-95'
-                                          : 'cursor-not-allowed bg-slate-900/80 text-slate-500'
+                                  className={`relative flex items-center justify-center rounded-[6px] transition ${
+                                    s2QueuedIdx !== -1
+                                      ? 'cursor-pointer ring-2 ring-violet-300 shadow-[0_0_10px_rgba(167,139,250,0.7)]'
+                                      : s2Ready
+                                        ? 'cursor-pointer hover:brightness-115 active:scale-95'
+                                        : 'cursor-not-allowed opacity-60 grayscale'
                                   }`}
                                 >
-                                  <div className="flex flex-col items-center justify-center leading-none">
-                                    {useUltSlot ? (
-                                      <Sparkles className="h-3 w-3 text-amber-200 md:h-3.5 md:w-3.5" />
-                                    ) : (
-                                      <Swords className="h-3 w-3 md:h-3.5 md:w-3.5" />
-                                    )}
-                                    <span className="mt-[1px] font-mono text-[6.5px] font-black tracking-tight">
-                                      {useUltSlot ? 'ULT' : 'S2'}
-                                    </span>
-                                  </div>
-                                  {!isDead && !useUltSlot && s2Cd > 0 && bottomQueuedIdx === -1 && (
-                                    <span className="absolute inset-0 flex items-center justify-center bg-black/72 font-mono text-[11px] font-black text-white tabular-nums">
+                                  <SkillIcon
+                                    element={def.element}
+                                    rpgClass={HERO_CHARACTER_DATA[def.id]?.rpgClass}
+                                    slot="active2"
+                                    skill={HERO_CHARACTER_DATA[def.id]?.skills.activeSkill2}
+                                    size={skillBtnPx}
+                                  />
+                                  {!isDead && s2Cd > 0 && s2QueuedIdx === -1 && (
+                                    <span className="absolute inset-0 flex items-center justify-center rounded-[6px] bg-black/72 font-mono text-[10.5px] font-black text-white tabular-nums">
                                       {s2Cd}
                                     </span>
                                   )}
-                                  {bottomQueuedIdx !== -1 && (
-                                    <span
-                                      className={`absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 font-mono text-[8px] font-black text-slate-950 shadow ${
-                                        useUltSlot ? 'bg-amber-300' : 'bg-violet-300'
-                                      }`}
-                                    >
-                                      {bottomQueuedIdx + 1}
+                                  {s2QueuedIdx !== -1 && (
+                                    <span className="absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-violet-300 px-0.5 font-mono text-[8px] font-black text-slate-950 shadow">
+                                      {s2QueuedIdx + 1}
                                     </span>
                                   )}
                                 </button>
                               </div>
+
+                              {/* PART 3: Separate Larger Ornate Circular Ultimate Button (~1.35x stacked skill size) */}
+                              <button
+                                type="button"
+                                disabled={isDead || (!ultReady && ultQueuedIdx === -1)}
+                                onClick={() => {
+                                  if (ultQueuedIdx !== -1) {
+                                    handleRemoveQueuedSkill(skillQueueHud[ultQueuedIdx].id);
+                                    return;
+                                  }
+                                  handleTurnActionButton(slotIdx, 'ULTIMATE');
+                                }}
+                                title={
+                                  ultQueuedIdx !== -1
+                                    ? `${liveUnit.ultimateNameThai} (อยู่ในคิว #${ultQueuedIdx + 1} · แตะเพื่อยกเลิก)`
+                                    : ultReady
+                                      ? `${liveUnit.ultimateNameThai} (ULTIMATE พร้อมใช้!)`
+                                      : `${liveUnit.ultimateNameThai} (พลังงาน ${energyPct}%)`
+                                }
+                                className={`relative ml-1 flex shrink-0 items-center justify-center self-center -mt-2 rounded-full transition ${
+                                  ultQueuedIdx !== -1
+                                    ? 'cursor-pointer ring-2 ring-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.9)]'
+                                    : ultReady
+                                      ? 'animate-pulse cursor-pointer drop-shadow-[0_0_10px_rgba(251,191,36,0.85)] hover:scale-105 active:scale-95'
+                                      : 'cursor-not-allowed opacity-70 grayscale-[45%]'
+                                }`}
+                              >
+                                <SkillIcon
+                                  element={def.element}
+                                  rpgClass={HERO_CHARACTER_DATA[def.id]?.rpgClass}
+                                  slot="ultimate"
+                                  skill={HERO_CHARACTER_DATA[def.id]?.skills.ultimate}
+                                  shape="circle"
+                                  readyGlow={ultReady || ultQueuedIdx !== -1}
+                                  size={ultBtnPx}
+                                />
+                                {!isDead && !ultReady && ultQueuedIdx === -1 && (
+                                  <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full border border-amber-400/40 bg-slate-950/92 px-1 font-mono text-[7px] font-black leading-[10px] text-amber-200 tabular-nums">
+                                    {energyPct}%
+                                  </span>
+                                )}
+                                {ultQueuedIdx !== -1 && (
+                                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-300 px-0.5 font-mono text-[8.5px] font-black text-slate-950 shadow">
+                                    {ultQueuedIdx + 1}
+                                  </span>
+                                )}
+                              </button>
                             </div>
                           );
                         })}
@@ -7807,7 +7909,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         soundFX.playUiClick();
                         setBottomSkillDockOpen(true);
                       }}
-                      className="pointer-events-auto inline-flex min-h-[40px] items-center gap-1 rounded-full border border-amber-300/45 bg-slate-950/88 px-3 py-1.5 text-[11px] font-extrabold text-amber-100 shadow-lg backdrop-blur-md hover:border-amber-300"
+                      className="pointer-events-auto inline-flex min-h-[36px] items-center gap-1 rounded-full border border-amber-300/45 bg-slate-950/65 px-3 py-1 text-[10.5px] font-extrabold text-amber-100 shadow-lg backdrop-blur-xs hover:border-amber-300"
                     >
                       <ChevronUp className="h-3.5 w-3.5" />
                       <span>แสดงทีม ({profile.equippedSquad.length})</span>
@@ -7955,6 +8057,25 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     <span>{curFormation}</span>
                   </button>
 
+                  {/* Battle Info Inspection Modal Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      handleOpenBattleInfo();
+                    }}
+                    title="ข้อมูลต่อสู้ (ตรวจสอบค่าพลังและบัพ/ดีบัพแบบเรียลไทม์)"
+                    aria-label="เปิดหน้าต่างข้อมูลต่อสู้"
+                    className={`flex min-h-[36px] items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-black transition sm:min-h-[38px] sm:px-2.5 ${
+                      battleInfoOpen
+                        ? 'border-sky-300/85 bg-sky-500/25 text-sky-100'
+                        : 'border-sky-400/45 bg-sky-950/60 text-sky-200 hover:bg-sky-900/60 hover:text-white'
+                    }`}
+                  >
+                    <Activity className="h-3.5 w-3.5 shrink-0" />
+                    <span className="hidden md:inline">ข้อมูล</span>
+                  </button>
+
                   {/* Settings Popover Trigger */}
                   <button
                     type="button"
@@ -7977,110 +8098,83 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             );
           })()}
 
-          {/* Top-Center Direct-Sliced Dragon-Crest BOSS Lv.X HP Bar + Shield + Rage Gauge HUD (Safe below 48px Top Bar & clear of Right Timeline) */}
+          {/* Compact & Slim Top-Center Floating Boss HP Bar (<52px tall, clear of 48px Top Bar & Right Timeline) */}
           {bossHud && activeTab === 'Play' && (
-            <div className="pointer-events-none absolute top-[54px] left-[calc(50%-22px)] z-20 w-[min(calc(100%-190px),500px)] -translate-x-1/2">
-              <div className="relative flex items-center pl-6">
-                {/* Direct-sliced Dragon-Crest Boss Emblem attached overlapping the left edge of the HP bar */}
-                <div className="absolute -left-1 z-20">
-                  <DragonBossCrest
-                    size={62}
-                    elementColor={ELEMENT_INFO[bossHud.element].colorHex}
+            <div className="pointer-events-none absolute top-[52px] left-[calc(50%-22px)] z-20 w-[min(48vw,430px)] -translate-x-1/2">
+              <div className="flex items-center gap-2 rounded-xl border border-amber-300/35 bg-slate-950/65 px-2.5 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.55)] backdrop-blur-xs">
+                {/* Small 32px Circular Boss Emblem / Portrait */}
+                <div
+                  className="relative flex h-[32px] w-[32px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-amber-300/75 bg-slate-900/90 shadow-[0_0_8px_rgba(251,191,36,0.35)]"
+                  style={{ borderColor: `${ELEMENT_INFO[bossHud.element].colorHex}cc` }}
+                >
+                  <BossIdlePreview
+                    element={bossHud.element}
+                    size={30}
+                    frameCol={0}
+                    animated={false}
                   />
                 </div>
 
-                <div className="ui-chamfer-card ui-chamfer-card-gold relative w-full shadow-[0_10px_28px_rgba(0,0,0,0.65)]">
-                  <div className="ui-chamfer-card-inner relative py-2.5 pr-4 pl-11 backdrop-blur-xs">
-                    <StarFlare size={16} className="absolute -top-1.5 right-4 z-10" delayMs={150} />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <GlowingElementOrb element={bossHud.element} size={24} />
-                        <span className="truncate font-display text-sm font-bold text-[#FFF2CC] sm:text-base">
-                          BOSS W.{bossHud.wave} · {bossHud.nameThai}
+                {/* Right: Single-line Name+HP, Slim Crimson HP Bar (50% marker), Razor-thin Rage Bar */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 leading-none">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <GlowingElementOrb element={bossHud.element} size={11} />
+                      <span className="truncate font-display text-[11px] font-bold text-[#FFF2CC] sm:text-xs">
+                        {bossHud.nameThai}
+                      </span>
+                      {bossHud.enrageTier > 0 && (
+                        <span className="shrink-0 rounded bg-rose-500/30 px-1 font-mono text-[8.5px] font-black text-rose-200 tabular-nums">
+                          Lv.{bossHud.enrageTier}
                         </span>
-                        {bossHud.enrageTier > 0 && (
-                          <span className="font-mono text-[10px] font-bold text-rose-300 tabular-nums">
-                            ENRAGE Lv.{bossHud.enrageTier}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 font-mono text-[11px] font-bold tabular-nums">
-                        {bossHud.shieldHp > 0 && (
-                          <span className="flex items-center gap-1 text-[#FFF2CC]">
-                            <Shield className="h-3 w-3 text-[#E6C786]" />
-                            {bossHud.shieldHp.toLocaleString()}
-                          </span>
-                        )}
-                        <span className="text-rose-200">
-                          {bossHud.hp.toLocaleString()} / {bossHud.maxHP.toLocaleString()}
-                        </span>
-                      </div>
+                      )}
                     </div>
 
-                    {/* Angled Slanted Crimson-Gold Boss HP Bar (Section 4 geometry) */}
+                    <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-bold tabular-nums">
+                      {bossHud.shieldHp > 0 && (
+                        <span className="flex items-center gap-0.5 text-amber-200">
+                          <Shield className="h-2.5 w-2.5 text-amber-300" />
+                          {formatCompactHp(bossHud.shieldHp)}
+                        </span>
+                      )}
+                      <span className="text-rose-100">
+                        {formatCompactHp(bossHud.hp)} / {formatCompactHp(bossHud.maxHP)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Slim Crimson HP Bar with subtle 50% phase tick marker */}
+                  <div className="relative mt-[3px] h-[10px] w-full overflow-hidden rounded-full border border-amber-300/45 bg-black/75">
                     <div
-                      className="relative mt-1.5 h-3.5 w-full overflow-hidden border border-[#E6C786]/75 bg-[#090611] shadow-inner"
+                      className="h-full bg-gradient-to-r from-[#9F1239] via-[#E11D48] to-[#FB7185] transition-all duration-150"
                       style={{
-                        clipPath: 'polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%)',
+                        width: `${Math.max(0, Math.min(100, (bossHud.hp / Math.max(1, bossHud.maxHP)) * 100))}%`,
                       }}
-                    >
+                    />
+                    {bossHud.shieldHp > 0 && bossHud.maxShieldHp > 0 && (
                       <div
-                        className="h-full bg-gradient-to-r from-[#9F1239] via-[#E11D48] to-[#FB7185] transition-all duration-150"
+                        className="absolute inset-y-0 right-0 bg-gradient-to-l from-[#FFF2CC] to-[#E6C786]/80 transition-all duration-150"
                         style={{
-                          width: `${Math.max(0, Math.min(100, (bossHud.hp / Math.max(1, bossHud.maxHP)) * 100))}%`,
+                          width: `${Math.max(2, Math.min(100, (bossHud.shieldHp / Math.max(1, bossHud.maxHP)) * 100))}%`,
                         }}
                       />
-                      {bossHud.shieldHp > 0 && bossHud.maxShieldHp > 0 && (
-                        <div
-                          className="absolute inset-y-0 right-0 bg-gradient-to-l from-[#FFF2CC] to-[#E6C786]/80 transition-all duration-150"
-                          style={{
-                            width: `${Math.max(2, Math.min(100, (bossHud.shieldHp / Math.max(1, bossHud.maxHP)) * 100))}%`,
-                          }}
-                        />
-                      )}
-                    </div>
-
-                    {/* Boss Rage / Calamity Gauge (0–100%) + Active Debuffs + Gimmick Indicators */}
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[10px] font-bold tracking-wide text-[#E6C786] whitespace-nowrap">
-                        RAGE {bossHud.bossGauge}%
-                      </span>
-                      <div className="h-1.5 min-w-[70px] flex-1 overflow-hidden rounded-full border border-[#E6C786]/35 bg-[#080912]">
-                        <div
-                          className={`h-full transition-all duration-150 ${
-                            bossHud.bossGauge >= 80
-                              ? 'animate-pulse bg-gradient-to-r from-[#E6C786] via-orange-400 to-rose-500'
-                              : 'bg-gradient-to-r from-[#B08B45] to-[#E6C786]'
-                          }`}
-                          style={{ width: `${bossHud.bossGauge}%` }}
-                        />
-                      </div>
-                      {bossHud.squadDebuffs.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-bold text-rose-300">
-                          {bossHud.squadDebuffs.join(' · ')}
-                        </div>
-                      )}
-                    </div>
-                    {bossHud.indicators && bossHud.indicators.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        {bossHud.indicators.map((ind) => (
-                          <span
-                            key={ind.id}
-                            className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold whitespace-nowrap ${
-                              ind.tone === 'danger'
-                                ? 'animate-pulse border-rose-400/75 bg-rose-950/80 text-rose-200'
-                                : ind.tone === 'warning'
-                                  ? 'border-amber-400/70 bg-amber-950/75 text-amber-200'
-                                  : ind.tone === 'vulnerable'
-                                    ? 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200'
-                                    : 'border-sky-400/70 bg-sky-950/75 text-sky-200'
-                            }`}
-                          >
-                            {ind.labelThai}
-                          </span>
-                        ))}
-                      </div>
                     )}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0 bottom-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/70"
+                    />
+                  </div>
+
+                  {/* Razor-thin Rage / Phase Bar directly underneath */}
+                  <div className="mt-[3px] h-[4px] w-full overflow-hidden rounded-full bg-black/70">
+                    <div
+                      className={`h-full transition-all duration-150 ${
+                        bossHud.bossGauge >= 80
+                          ? 'animate-pulse bg-gradient-to-r from-amber-300 via-orange-400 to-rose-500'
+                          : 'bg-gradient-to-r from-amber-600 to-amber-300'
+                      }`}
+                      style={{ width: `${bossHud.bossGauge}%` }}
+                    />
                   </div>
                 </div>
               </div>
@@ -9532,11 +9626,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
-          {/* Large Center "WAVE X" Arcade Banner */}
+          {/* Large Center "WAVE X" Arcade Banner (never overlaps Top Bar or Boss HP Bar) */}
           {waveBanner && (
             <div
               key={waveBanner.id}
-              className="animate-wave-banner pointer-events-none absolute top-10 left-1/2 z-30 flex flex-col items-center text-center"
+              className={`animate-wave-banner pointer-events-none absolute left-[calc(50%-22px)] z-30 flex flex-col items-center text-center ${
+                bossHud ? 'top-[110px]' : 'top-[58px]'
+              }`}
             >
               <div
                 className={`pixel-border rounded-lg border-2 px-8 py-3 shadow-2xl ${
@@ -9635,6 +9731,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onAutoEquipBestTeam={handleAutoEquipBestTeam}
             onAutoEquipBestGear={handleAutoEquipBestGear}
             onOpenHeroDetail={(id) => setHeroDetailHeroId(id)}
+            onEquipRpgEquipment={handleEquipRpgEquipment}
+            onUnequipRpgEquipment={handleUnequipRpgEquipment}
+            onUpgradeRpgEquipment={handleUpgradeRpgEquipment}
+            onForgeRpgEquipment={handleForgeRpgEquipment}
             onToggleHeroInSquad={handleToggleHeroInSquad}
             onRerollTrait={handleRerollTrait}
             onUpgradeHeroStar={handleUpgradeHeroStar}
@@ -9711,6 +9811,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             teamPresets={profile.teamPresets}
             onSaveTeamPreset={handleSaveTeamPreset}
             onApplyTeamPreset={handleApplyTeamPreset}
+          />
+
+          {/* Live Battle Info Inspection Modal (Pauses Combat & Displays Base vs Effective Stats + Buffs/Debuffs) */}
+          <BattleInfoModal
+            open={battleInfoOpen}
+            onClose={handleCloseBattleInfo}
+            allies={battleInfoSnapshot.allies}
+            enemies={battleInfoSnapshot.enemies}
           />
 
           {/* Phase 3 Unified Mobile-First Hero Detail Modal (5-Slot Skills + 6-Slot Equipment + Base+Equip Stats) */}

@@ -1,11 +1,10 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Archive } from 'lucide-react';
 import { PlayableGame } from './components/PlayableGame';
-import { GamePreloader } from './components/GamePreloader';
+import { TitleLoadingScreen, type TitleBootResult } from './components/TitleLoadingScreen';
 import { LuauExplorer } from './components/LuauExplorer';
 import { SetupGuide } from './components/SetupGuide';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { isGameAssetsPreloaded } from './game/pixiAssets';
 import { checkSupabaseOAuthUrlError } from './lib/supabase';
 import { downloadRojoZip } from './luau';
 
@@ -14,15 +13,24 @@ type WorkspaceView = 'arena' | 'code' | 'guide';
 export default function App() {
   const [view, setView] = useState<WorkspaceView>('arena');
   const [exporting, setExporting] = useState(false);
-  const [assetsReady, setAssetsReady] = useState<boolean>(() => isGameAssetsPreloaded());
+  const [enteredGame, setEnteredGame] = useState<boolean>(false);
+  const [returnedFromLogout, setReturnedFromLogout] = useState<boolean>(false);
+  const [bootResult, setBootResult] = useState<TitleBootResult | null>(null);
 
   // Immediately inspect window.location.search & window.location.hash for Supabase OAuth errors
   useEffect(() => {
     checkSupabaseOAuthUrlError();
   }, []);
 
-  const handlePreloadComplete = useCallback(() => {
-    setAssetsReady(true);
+  const handleEnterGame = useCallback((result: TitleBootResult) => {
+    setBootResult(result);
+    setEnteredGame(true);
+  }, []);
+
+  const handleReturnToTitle = useCallback(() => {
+    setBootResult(null);
+    setReturnedFromLogout(true);
+    setEnteredGame(false);
   }, []);
 
   const handleExportZip = async () => {
@@ -34,12 +42,18 @@ export default function App() {
     }
   };
 
-  if (!assetsReady) {
-    return <GamePreloader onComplete={handlePreloadComplete} />;
+  // Unmounts TitleLoadingScreen (and its <video>) completely once the player enters the game
+  if (!enteredGame) {
+    return (
+      <TitleLoadingScreen
+        onEnterGame={handleEnterGame}
+        skipBootAnimation={returnedFromLogout}
+      />
+    );
   }
 
   return (
-    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] text-slate-100">
+    <div className="game-hub-enter flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] text-slate-100">
       {/* Top Studio Bar: Hidden in landscape arena mode so the battle fills 100dvh; accessible via Dev / Assets drawer */}
       <header
         className={`z-30 flex h-12 shrink-0 items-center justify-between gap-4 border-b border-slate-800 bg-[#0F1322] px-4 sm:h-14 sm:gap-8 sm:px-5 ${
@@ -111,6 +125,9 @@ export default function App() {
             onOpenGuide={() => setView('guide')}
             onExportZip={handleExportZip}
             exportingZip={exporting}
+            initialSession={bootResult?.session ?? null}
+            initialProfile={bootResult?.profile ?? null}
+            onReturnToTitle={handleReturnToTitle}
           />
         )}
         {view === 'code' && <LuauExplorer />}
