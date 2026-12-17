@@ -60,7 +60,6 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
   skipBootAnimation = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [videoReady, setVideoReady] = useState(false);
 
   // Entry state machine: 'loading' -> ('auth' | 'ready')
   const [stage, setStage] = useState<EntryStage>(skipBootAnimation ? 'auth' : 'loading');
@@ -91,20 +90,15 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
   const stageRef = useRef<EntryStage>(stage);
   stageRef.current = stage;
 
-  // Ensure video plays cleanly and releases GPU/decoder memory on unmount
+  // Ensure video starts immediately on mobile browsers (Chrome/Safari) and releases GPU memory on unmount
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
 
-    const tryPlay = () => {
-      const p = vid.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
-          // Autoplay policies handled silently since video is muted + playsInline
-        });
-      }
-    };
-    tryPlay();
+    vid.muted = true;
+    vid.defaultMuted = true;
+    vid.playsInline = true;
+    vid.play().catch(() => {});
 
     return () => {
       try {
@@ -519,25 +513,21 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
       tabIndex={stage === 'ready' ? 0 : undefined}
       aria-label={stage === 'ready' ? 'แตะที่ใดก็ได้เพื่อเข้าสู่เกม PIXEL SHOWDOWN' : undefined}
       onClick={stage === 'ready' ? handleEnterGameClick : undefined}
-      className={`fixed inset-0 z-[100] flex h-dvh w-screen flex-col justify-between overflow-hidden select-none transition-opacity duration-500 ${
+      className={`fixed inset-0 z-[100] isolate flex h-dvh w-screen flex-col justify-between overflow-hidden bg-gradient-to-b from-[#0E0922] via-[#1C113A] to-[#080614] select-none transition-opacity duration-500 ${
         stage === 'ready' ? 'cursor-pointer' : 'cursor-default'
       } ${exitingToGame ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
     >
-      {/* 1. GRACEFUL STATIC FALLBACK GRADIENT (visible while video buffers or if unavailable) */}
+      {/* 1. STATIC FALLBACK GRADIENT LAYER BEHIND VIDEO (-z-10) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0E0922] via-[#1C113A] to-[#080614]"
-      >
-        <div
-          className="absolute inset-0 opacity-75"
-          style={{
-            background:
-              'radial-gradient(ellipse 72% 55% at 38% 36%, rgba(139,92,246,0.34) 0%, rgba(76,29,149,0.18) 48%, rgba(8,6,20,0) 78%), radial-gradient(ellipse 46% 36% at 76% 24%, rgba(245,158,11,0.22) 0%, rgba(0,0,0,0) 72%)',
-          }}
-        />
-      </div>
+        className="pointer-events-none absolute inset-0 -z-10 opacity-75"
+        style={{
+          background:
+            'radial-gradient(ellipse 72% 55% at 38% 36%, rgba(139,92,246,0.34) 0%, rgba(76,29,149,0.18) 48%, rgba(8,6,20,0) 78%), radial-gradient(ellipse 46% 36% at 76% 24%, rgba(245,158,11,0.22) 0%, rgba(0,0,0,0) 72%)',
+        }}
+      />
 
-      {/* 2. FULLSCREEN LOOPING VIDEO BACKGROUND (/title-bg.mp4) */}
+      {/* 2. FULLSCREEN LOOPING VIDEO BACKGROUND (/title-bg.mp4) — ALWAYS VISIBLE */}
       <video
         ref={videoRef}
         src="/title-bg.mp4"
@@ -546,22 +536,17 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
         muted
         playsInline
         preload="auto"
-        onCanPlay={() => setVideoReady(true)}
-        onPlaying={() => setVideoReady(true)}
-        onError={() => setVideoReady(false)}
-        className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-700 ${
-          videoReady ? 'opacity-100' : 'opacity-0'
-        }`}
+        className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-100"
       />
 
       {/* 3. MEASURED BOTTOM & SOFT TOP VIGNETTE SCRIMS (preserves center characters & floating castle) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/50 via-black/18 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-black/50 via-black/18 to-transparent"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/88 via-black/42 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[42%] bg-gradient-to-t from-black/88 via-black/42 to-transparent"
       />
 
       {/* ==================== TOP BAR: PLAYER BADGE (LEFT) + PIXEL SHOWDOWN LOGO (UPPER-CENTER / TOP-RIGHT) ==================== */}
