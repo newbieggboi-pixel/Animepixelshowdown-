@@ -577,12 +577,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [turnPhaseHud, setTurnPhaseHud] = useState<CombatTurnPhase>(
     () => worldRef.current?.turnPhase ?? 'IDLE'
   );
-  const [selectedHudHeroSlot, setSelectedHudHeroSlot] = useState<number>(0);
   const [heroDetailHeroId, setHeroDetailHeroId] = useState<string | null>(null);
   const [extraBattleControlsOpen, setExtraBattleControlsOpen] = useState<boolean>(false);
   const [battleTurnCountHud, setBattleTurnCountHud] = useState<number>(1);
   const [isCastingSkillHud, setIsCastingSkillHud] = useState<boolean>(false);
-  const [manualSkillBarOpen, setManualSkillBarOpen] = useState<boolean>(false);
+  const [leftMenuCollapsed, setLeftMenuCollapsed] = useState<boolean>(false);
   const lastTrackedTurnUnitRef = useRef<string | null>(null);
   const lastTrackedTurnPhaseRef = useRef<CombatTurnPhase>('IDLE');
   const battleTurnCounterRef = useRef<number>(1);
@@ -1314,12 +1313,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
     lastTrackedTurnPhaseRef.current = world.turnPhase;
     setBattleTurnCountHud(battleTurnCounterRef.current);
-    if (world.turnPhase === 'AWAITING_INPUT' && world.activeTurnUnitId) {
-      const actingHero = world.heroes.find((h) => h.unitId === world.activeTurnUnitId);
-      if (actingHero) {
-        setSelectedHudHeroSlot(actingHero.slotIndex);
-      }
-    }
 
     setBattleStatsSnap(
       world.heroes
@@ -5950,8 +5943,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           </div>
         </div>
 
-        {/* Right Cluster: Frameless Currencies + Custom Pixel Feature Icons + Tactical Controls */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-2 sm:gap-2.5">
+        {/* Right Cluster: Minimal Essentials (Gems, Gold, Pause, Fullscreen, Profile) */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {/* Currencies (Frameless Pixel Icons + Crisp Floating Numbers) */}
           <div className="flex shrink-0 items-center gap-2.5 font-mono text-[11px] font-bold tabular-nums sm:text-xs">
             <span className="gui-float-text flex items-center gap-1 text-sky-200 whitespace-nowrap">
@@ -5970,270 +5963,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               {profile.starFragments.toLocaleString()}
             </span>
           </div>
-
-          {/* Startup Update Log / News Reopen HUD Button */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setUpdateLogOpen(true);
-            }}
-            title="ข่าวสาร / ประกาศอัปเดตเวอร์ชันใหม่ & ตู้ลิมิเต็ด Fenghuang"
-            className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
-              updateLogOpen
-                ? 'scale-105 border-rose-300 bg-rose-500/30 text-rose-100 shadow-[0_0_14px_rgba(244,63,94,0.55)]'
-                : 'border-rose-400/55 bg-gradient-to-r from-rose-950/75 to-amber-950/65 text-rose-100 hover:border-amber-300'
-            }`}
-          >
-            <Megaphone className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-            <span className="gui-float-text">ข่าวสาร</span>
-          </button>
-
-          {/* Glowing Offline AFK Chest Button + Live Timer Badge */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setAfkNowMs(Date.now());
-              setActiveTab('AFK');
-            }}
-            title={`หีบฟาร์ม AFK (สะสมสูงสุด 12 ชม. · ปัจจุบัน ${afkChestShortLabel})`}
-            className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
-              activeTab === 'AFK'
-                ? 'scale-105 border-amber-300 bg-amber-500/30 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.65)]'
-                : hasAfkChestBadge
-                  ? 'border-amber-300/80 bg-gradient-to-r from-amber-600/35 to-amber-900/45 text-amber-100 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
-                  : 'border-white/20 bg-slate-950/65 text-amber-200 hover:border-amber-300/60'
-            }`}
-          >
-            <Gift className={`h-3.5 w-3.5 shrink-0 text-amber-300 ${hasAfkChestBadge ? 'animate-pulse' : ''}`} />
-            <span className="gui-float-text">หีบ AFK</span>
-            {hasAfkChestBadge && (
-              <span className="rounded-full bg-rose-600 px-1.5 py-0.2 font-mono text-[9px] font-black text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-                {afkChestShortLabel}
-              </span>
-            )}
-          </button>
-
-          {/* Hero Collection Album HUD Button + Pulsing Red Claimable Badge */}
-          {(() => {
-            const unclaimedCollectionCount = getUnclaimedCollectionHeroIds(profile).length;
-            return (
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playModalOpen();
-                  setActiveTab('Collection');
-                }}
-                title="คอลเล็กชันฮีโร่ทั้งหมดในเกม & รับเพชรสะสมรายตัว"
-                className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
-                  activeTab === 'Collection'
-                    ? 'scale-105 border-amber-300 bg-amber-500/30 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.65)]'
-                    : unclaimedCollectionCount > 0
-                      ? 'border-amber-300/75 bg-gradient-to-r from-indigo-950/85 to-amber-950/60 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                      : 'border-white/20 bg-slate-950/65 text-slate-200 hover:border-amber-300/60'
-                }`}
-              >
-                <BookOpen className="h-3.5 w-3.5 shrink-0 text-amber-300" />
-                <span className="gui-float-text">คอลเล็กชัน</span>
-                {unclaimedCollectionCount > 0 && (
-                  <span className="inline-flex h-4 min-w-4 animate-pulse items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[8.5px] font-black text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                    {unclaimedCollectionCount}
-                  </span>
-                )}
-              </button>
-            );
-          })()}
-
-          {/* Mileage & Daily Shop HUD Button */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setActiveTab('Shop');
-            }}
-            title="ร้านค้าแลกไมล์เลจ & สินค้ารายวัน"
-            className={`gui-float-btn relative flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-extrabold whitespace-nowrap transition-all ${
-              activeTab === 'Shop'
-                ? 'scale-105 border-yellow-300 bg-yellow-500/30 text-yellow-100 shadow-[0_0_16px_rgba(250,204,21,0.55)]'
-                : 'border-white/20 bg-slate-950/65 text-yellow-200 hover:border-yellow-300/60'
-            }`}
-          >
-            <ShoppingBag className="h-3.5 w-3.5 shrink-0 text-yellow-300" />
-            <span className="gui-float-text">ร้านค้า</span>
-            {(profile.mileage ?? 0) >= 200 && (
-              <span className="rounded-full bg-yellow-400 px-1 font-mono text-[8.5px] font-black text-slate-950 tabular-nums">
-                {profile.mileage}
-              </span>
-            )}
-          </button>
-
-          {/* Special Events Hub (Frameless Pixel Icon + Pulsing Red ! Dot) */}
-          {(() => {
-            const wbCycleId = worldBossSnap?.boss.cycleId ?? null;
-            const wbPlayerDmg = Math.max(
-              worldBossSnap?.playerEntry?.totalDamage ?? 0,
-              wbCycleId && profile.worldBossLocalCycleId === wbCycleId
-                ? (profile.worldBossLocalDamage ?? 0)
-                : 0
-            );
-            const hasWorldBossKillReward = Boolean(
-              worldBossSnap &&
-                worldBossSnap.boss.currentHp <= 0 &&
-                wbPlayerDmg > 0 &&
-                profile.worldBossClaimedCycleId !== wbCycleId &&
-                !worldBossSnap.playerEntry?.claimedKillReward
-            );
-            const hasClaimableEvent =
-              canClaimLimitedLoginEvent(profile) ||
-              hasWorldBossKillReward ||
-              !profile.eventLelouchClaimed ||
-              (Boolean(profile.ownedHeroes.GokuGod) && !profile.eventGokuAwakeClaimed);
-            return (
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playModalOpen();
-                  setActiveTab('Events');
-                }}
-                title="ศูนย์กิจกรรม: ล็อกอิน 7 วันแจกตั๋วลิมิเต็ด, บอสโลก, อีเวนท์ GOKU และลูลูช"
-                className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
-                  activeTab === 'Events' ? 'scale-105 text-rose-200' : 'text-white'
-                }`}
-              >
-                <span className="relative inline-flex shrink-0">
-                  <PixelUiIcon
-                    src={UI_ICON_URLS.event}
-                    alt="อีเวนท์"
-                    size={isShortLandscape ? 20 : 24}
-                    className={
-                      activeTab === 'Events'
-                        ? 'drop-shadow-[0_0_9px_rgba(244,63,94,0.95)]'
-                        : hasClaimableEvent
-                          ? 'drop-shadow-[0_0_7px_rgba(244,63,94,0.75)]'
-                          : ''
-                    }
-                  />
-                  {hasClaimableEvent && (
-                    <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                      !
-                    </span>
-                  )}
-                </span>
-                <span className="gui-float-text text-[11px] font-bold text-rose-200 whitespace-nowrap">
-                  อีเวนท์
-                </span>
-              </button>
-            );
-          })()}
-
-          {/* Quests (Frameless Pixel Icon + Floating Red Badge) */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setActiveTab('Quests');
-            }}
-            title="เควสรายวันและเควสสัปดาห์"
-            className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
-              activeTab === 'Quests' ? 'scale-105 text-amber-200' : 'text-white'
-            }`}
-          >
-            <span className="relative inline-flex shrink-0">
-              <PixelUiIcon
-                src={UI_ICON_URLS.quest}
-                alt="เควส"
-                size={isShortLandscape ? 20 : 24}
-                className={activeTab === 'Quests' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
-              />
-              {claimableQuestCount > 0 && (
-                <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white tabular-nums shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                  {claimableQuestCount}
-                </span>
-              )}
-            </span>
-            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap">เควส</span>
-          </button>
-
-          {/* 7-Day Login (Frameless Pixel Icon + Floating Red Dot) */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setActiveTab('Login7');
-            }}
-            title="รางวัลล็อกอิน 7 วัน (รีเซ็ต 00:00 น.)"
-            className={`gui-float-btn relative flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
-              activeTab === 'Login7' ? 'scale-105 text-amber-200' : 'text-white'
-            }`}
-          >
-            <span className="relative inline-flex shrink-0">
-              <PixelUiIcon
-                src={UI_ICON_URLS.login7}
-                alt="ล็อกอิน 7 วัน"
-                size={isShortLandscape ? 20 : 24}
-                className={activeTab === 'Login7' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
-              />
-              {canClaimLoginToday && (
-                <span className="pointer-events-none absolute -top-1 -right-1 inline-flex h-3.5 min-w-3.5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                  !
-                </span>
-              )}
-            </span>
-            <span className="gui-float-text hidden text-[11px] font-bold whitespace-nowrap sm:inline">
-              ล็อกอิน 7 วัน
-            </span>
-            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap sm:hidden">
-              7 วัน
-            </span>
-          </button>
-
-          {/* Wave Leaderboard (Frameless Pixel Icon) */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setActiveTab('Leaderboard');
-            }}
-            title="ลีดเดอร์บอร์ดจัดอันดับ Wave สูงสุด"
-            className={`gui-float-btn flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
-              activeTab === 'Leaderboard' ? 'scale-105 text-amber-200' : 'text-white'
-            }`}
-          >
-            <PixelUiIcon
-              src={UI_ICON_URLS.rank}
-              alt="อันดับ"
-              size={isShortLandscape ? 20 : 24}
-              className={activeTab === 'Leaderboard' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
-            />
-            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap">อันดับ</span>
-          </button>
-
-          {/* Redeem Code (Frameless Pixel Icon) */}
-          <button
-            type="button"
-            onClick={() => {
-              soundFX.playModalOpen();
-              setActiveTab('Redeem');
-            }}
-            title="ใส่รหัสแลกรับของรางวัล"
-            className={`gui-float-btn flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 shadow-none ${
-              activeTab === 'Redeem' ? 'scale-105 text-amber-200' : 'text-white'
-            }`}
-          >
-            <PixelUiIcon
-              src={UI_ICON_URLS.redeem}
-              alt="แลกโค้ด"
-              size={isShortLandscape ? 20 : 24}
-              className={activeTab === 'Redeem' ? 'drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]' : ''}
-            />
-            <span className="gui-float-text hidden text-[11px] font-bold whitespace-nowrap md:inline">
-              แลกโค้ด
-            </span>
-            <span className="gui-float-text text-[11px] font-bold whitespace-nowrap md:hidden">
-              โค้ด
-            </span>
-          </button>
 
           {/* Pause / Play (Frameless Floating Control) */}
           <button
@@ -6939,131 +6668,417 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       <div className="relative flex min-h-0 flex-1 flex-row overflow-hidden">
         {/* Center 2D Parallax Battlefield + 60 FPS Collision-Synced Canvas (Full-Bleed Behind Floating GUI) */}
         <main className="relative h-full min-w-0 flex-1 overflow-hidden bg-[#0E1324]">
-          {/* Frameless Floating Left Navigation Column + Bottom-Left Pixel Audio Toggle */}
-          <nav
-            aria-label="เมนูหลัก"
-            className="pointer-events-none absolute top-[54px] bottom-2 left-1.5 z-30 flex flex-col items-center justify-between border-none bg-transparent shadow-none sm:left-2.5"
-          >
-            <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1.5' : 'gap-2.5'}`}>
-              {sidebarItems.map((item) => {
-                const active = activeTab === item.key;
+          {/* Collapsible Left-Side Drawer: Main Vertical Menu + Relocated Utility Column + Collapse/Expand Arrow */}
+          {(() => {
+            const unclaimedCollectionCount = getUnclaimedCollectionHeroIds(profile).length;
+            const wbCycleId = worldBossSnap?.boss.cycleId ?? null;
+            const wbPlayerDmg = Math.max(
+              worldBossSnap?.playerEntry?.totalDamage ?? 0,
+              wbCycleId && profile.worldBossLocalCycleId === wbCycleId
+                ? (profile.worldBossLocalDamage ?? 0)
+                : 0
+            );
+            const hasWorldBossKillReward = Boolean(
+              worldBossSnap &&
+                worldBossSnap.boss.currentHp <= 0 &&
+                wbPlayerDmg > 0 &&
+                profile.worldBossClaimedCycleId !== wbCycleId &&
+                !worldBossSnap.playerEntry?.claimedKillReward
+            );
+            const hasClaimableEvent =
+              canClaimLimitedLoginEvent(profile) ||
+              hasWorldBossKillReward ||
+              !profile.eventLelouchClaimed ||
+              (Boolean(profile.ownedHeroes.GokuGod) && !profile.eventGokuAwakeClaimed);
+            const hasAnyLeftAlert =
+              hasAfkChestBadge ||
+              unclaimedCollectionCount > 0 ||
+              hasClaimableEvent ||
+              claimableQuestCount > 0 ||
+              canClaimLoginToday;
 
-                return (
+            const leftBottomGuard =
+              activeTab === 'Play' && bottomSkillDockOpen ? 'bottom-[94px] sm:bottom-[96px]' : 'bottom-2';
+
+            if (leftMenuCollapsed) {
+              return (
+                <div className="pointer-events-none absolute top-[56px] left-0 z-30 flex items-center">
                   <button
-                    key={item.key}
                     type="button"
                     onClick={() => {
-                      if (item.key === 'Play') {
-                        soundFX.playUiClick();
-                      } else if (item.key === 'Summon') {
-                        soundFX.playConfirmChime();
-                      } else {
-                        soundFX.playModalOpen();
-                      }
-                      setActiveTab(item.key);
+                      soundFX.playUiClick();
+                      setLeftMenuCollapsed(false);
                     }}
-                    className={`pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none ${
-                      active ? 'scale-105' : 'opacity-90 hover:opacity-100'
-                    }`}
+                    title="ขยายแถบเมนูด้านซ้าย"
+                    aria-label="ขยายแถบเมนูด้านซ้าย"
+                    className="pointer-events-auto relative flex min-h-[44px] w-7 items-center justify-center rounded-r-xl border border-l-0 border-amber-300/45 bg-slate-950/85 text-amber-200 shadow-[0_8px_20px_rgba(0,0,0,0.7)] backdrop-blur-md transition hover:bg-slate-900 hover:text-amber-100"
                   >
-                    <span className="relative inline-flex items-center justify-center">
+                    <ChevronRight className="h-4 w-4" />
+                    {hasAnyLeftAlert && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 right-1 h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.95)]"
+                      />
+                    )}
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <nav
+                aria-label="เมนูหลักและกิจกรรม"
+                className={`pointer-events-none absolute top-[52px] ${leftBottomGuard} left-1.5 z-30 flex items-stretch gap-1 border-none bg-transparent shadow-none sm:left-2`}
+              >
+                {/* Column 1: Main Vertical Menu (เล่น, ฮีโร่, กระเป๋า, โหมดด่าน, สถิติต่อสู้, เสียง) */}
+                <div className="pointer-events-auto flex max-h-full w-[44px] flex-col items-center justify-between overflow-y-auto no-scrollbar py-0.5 sm:w-[48px]">
+                  <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1' : 'gap-2'}`}>
+                    {sidebarItems.map((item) => {
+                      const active = activeTab === item.key;
+
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            if (item.key === 'Play') {
+                              soundFX.playUiClick();
+                            } else if (item.key === 'Summon') {
+                              soundFX.playConfirmChime();
+                            } else {
+                              soundFX.playModalOpen();
+                            }
+                            setActiveTab(item.key);
+                          }}
+                          className={`gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none ${
+                            active ? 'scale-105' : 'opacity-90 hover:opacity-100'
+                          }`}
+                        >
+                          <span className="relative inline-flex items-center justify-center">
+                            <PixelUiIcon
+                              src={item.iconUrl}
+                              alt={item.label}
+                              size={isLandscape ? (isShortLandscape ? 22 : 26) : 30}
+                              className={
+                                active
+                                  ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]'
+                                  : ''
+                              }
+                            />
+                            {item.badge !== undefined && item.badge > 0 && (
+                              <span className="pointer-events-none absolute -top-1 -right-1.5 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[8px] font-extrabold text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
+                                {item.badge > 99 ? '99+' : item.badge}
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`gui-float-text whitespace-nowrap font-bold leading-none ${
+                              isShortLandscape ? 'text-[8.5px]' : 'text-[9.5px]'
+                            } ${active ? 'text-amber-200' : 'text-white'}`}
+                          >
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {/* Battle Statistics Log Trigger */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setBattleLogOpen((prev) => !prev);
+                      }}
+                      aria-label="เปิดหรือปิดสถิติต่อสู้เรียลไทม์"
+                      title="สถิติต่อสู้เรียลไทม์ (DMG / TANK / HEAL)"
+                      className={`gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none ${
+                        battleLogOpen ? 'scale-105' : 'opacity-90 hover:opacity-100'
+                      }`}
+                    >
                       <PixelUiIcon
-                        src={item.iconUrl}
-                        alt={item.label}
-                        size={isLandscape ? (isShortLandscape ? 26 : 32) : 36}
+                        src={UI_ICON_URLS.battleLog}
+                        alt="สถิติต่อสู้"
+                        size={isLandscape ? (isShortLandscape ? 21 : 25) : 28}
                         className={
-                          active
+                          battleLogOpen
                             ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]'
                             : ''
                         }
                       />
-                      {item.badge !== undefined && item.badge > 0 && (
-                        <span className="pointer-events-none absolute -top-1 -right-1.5 z-10 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 font-mono text-[9px] font-extrabold text-white tabular-nums shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
-                          {item.badge > 99 ? '99+' : item.badge}
+                      <span
+                        className={`gui-float-text whitespace-nowrap font-bold leading-none ${
+                          isShortLandscape ? 'text-[8.5px]' : 'text-[9px]'
+                        } ${battleLogOpen ? 'text-amber-200' : 'text-white'}`}
+                      >
+                        สถิติต่อสู้
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Speaker Mute / Unmute Toggle */}
+                  <button
+                    type="button"
+                    data-mute-toggle="true"
+                    onClick={() => soundEngine.toggleMute()}
+                    aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
+                    title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
+                    className="gui-float-btn relative mt-1 flex shrink-0 flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none"
+                  >
+                    <span className="relative inline-flex items-center justify-center">
+                      <PixelUiIcon
+                        src={UI_ICON_URLS.audio}
+                        alt={muted ? 'ปิดเสียง' : 'เสียง'}
+                        size={isLandscape ? (isShortLandscape ? 20 : 24) : 26}
+                        className={muted ? 'opacity-55 grayscale' : ''}
+                      />
+                      {muted && (
+                        <span className="pointer-events-none absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 font-mono text-[8.5px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
+                          ✕
                         </span>
                       )}
                     </span>
-                    <span
-                      className={`gui-float-text whitespace-nowrap font-bold leading-none ${
-                        isShortLandscape ? 'text-[9.5px]' : 'text-[10.5px] sm:text-[11px]'
-                      } ${active ? 'text-amber-200' : 'text-white'}`}
-                    >
-                      {item.label}
-                    </span>
+                    {!isShortLandscape && (
+                      <span
+                        className={`gui-float-text whitespace-nowrap text-[8.5px] font-bold leading-none ${
+                          muted ? 'text-rose-300' : 'text-amber-200'
+                        }`}
+                      >
+                        {muted ? 'ปิดเสียง' : 'เสียง'}
+                      </span>
+                    )}
                   </button>
-                );
-              })}
-            </div>
+                </div>
 
-            {/* Bottom-Left Frameless Battle Statistics Log + Audio Controls */}
-            <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1' : 'gap-2'}`}>
-              <button
-                type="button"
-                onClick={() => {
-                  soundFX.playUiClick();
-                  setBattleLogOpen((prev) => !prev);
-                }}
-                aria-label="เปิดหรือปิดสถิติต่อสู้เรียลไทม์"
-                title="สถิติต่อสู้เรียลไทม์ (DMG / TANK / HEAL)"
-                className={`pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none ${
-                  battleLogOpen ? 'scale-105' : 'opacity-90 hover:opacity-100'
-                }`}
-              >
-                <span className="relative inline-flex items-center justify-center">
-                  <PixelUiIcon
-                    src={UI_ICON_URLS.battleLog}
-                    alt="สถิติต่อสู้"
-                    size={isLandscape ? (isShortLandscape ? 24 : 28) : 32}
-                    className={
-                      battleLogOpen
-                        ? 'drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]'
-                        : ''
-                    }
-                  />
-                </span>
-                <span
-                  className={`gui-float-text whitespace-nowrap font-bold leading-none ${
-                    isShortLandscape ? 'text-[9px]' : 'text-[9.5px] sm:text-[10px]'
-                  } ${battleLogOpen ? 'text-amber-200' : 'text-white'}`}
-                >
-                  สถิติต่อสู้
-                </span>
-              </button>
-
-              {/* Frameless Floating Speaker Mute / Unmute Toggle */}
-              <button
-                type="button"
-                data-mute-toggle="true"
-                onClick={() => soundEngine.toggleMute()}
-                aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
-                title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
-                className="pointer-events-auto gui-float-btn relative flex flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none"
-              >
-                <span className="relative inline-flex items-center justify-center">
-                  <PixelUiIcon
-                    src={UI_ICON_URLS.audio}
-                    alt={muted ? 'ปิดเสียง' : 'เสียง'}
-                    size={isLandscape ? (isShortLandscape ? 24 : 28) : 32}
-                    className={muted ? 'opacity-55 grayscale' : ''}
-                  />
-                  {muted && (
-                    <span className="pointer-events-none absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-rose-600 font-mono text-[9px] font-extrabold text-white shadow-[0_1px_3px_rgba(0,0,0,0.9)]">
-                      ✕
-                    </span>
-                  )}
-                </span>
-                {!isShortLandscape && (
-                  <span
-                    className={`gui-float-text whitespace-nowrap text-[9.5px] font-bold leading-none ${
-                      muted ? 'text-rose-300' : 'text-amber-200'
+                {/* Column 2: Scrollable Vertical Utility & Events Column */}
+                <div className="pointer-events-auto flex max-h-full w-[50px] flex-col items-center gap-1.5 overflow-y-auto no-scrollbar rounded-xl border border-white/15 bg-slate-950/78 px-1 py-1.5 shadow-[0_10px_26px_rgba(0,0,0,0.72)] backdrop-blur-md sm:w-[54px]">
+                  {/* AFK Chest */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setAfkNowMs(Date.now());
+                      setActiveTab('AFK');
+                    }}
+                    title={`หีบฟาร์ม AFK (สะสมสูงสุด 12 ชม. · ปัจจุบัน ${afkChestShortLabel})`}
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'AFK'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
+                        : 'text-amber-200 hover:bg-white/8'
                     }`}
                   >
-                    {muted ? 'ปิดเสียง' : 'เสียง'}
-                  </span>
-                )}
-              </button>
-            </div>
-          </nav>
+                    <Gift className="h-4 w-4 text-amber-300" />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      หีบ AFK
+                    </span>
+                    {hasAfkChestBadge && (
+                      <span className="absolute -top-0.5 right-0 rounded-full bg-rose-600 px-1 font-mono text-[7.5px] font-black text-white tabular-nums">
+                        {afkChestShortLabel}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Collection */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Collection');
+                    }}
+                    title="คอลเล็กชันฮีโร่ทั้งหมดในเกม & รับเพชรสะสมรายตัว"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Collection'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
+                        : 'text-slate-200 hover:bg-white/8'
+                    }`}
+                  >
+                    <BookOpen className="h-4 w-4 text-amber-300" />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      คอลเล็กชัน
+                    </span>
+                    {unclaimedCollectionCount > 0 && (
+                      <span className="absolute -top-0.5 right-0 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white tabular-nums">
+                        {unclaimedCollectionCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Shop */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Shop');
+                    }}
+                    title="ร้านค้าแลกไมล์เลจ & สินค้ารายวัน"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Shop'
+                        ? 'bg-yellow-500/25 text-yellow-100 ring-1 ring-yellow-300/70'
+                        : 'text-yellow-200 hover:bg-white/8'
+                    }`}
+                  >
+                    <ShoppingBag className="h-4 w-4 text-yellow-300" />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      ร้านค้า
+                    </span>
+                    {(profile.mileage ?? 0) >= 200 && (
+                      <span className="absolute -top-0.5 right-0 rounded-full bg-yellow-400 px-1 font-mono text-[7px] font-black text-slate-950 tabular-nums">
+                        {profile.mileage}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Events */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Events');
+                    }}
+                    title="ศูนย์กิจกรรม: ล็อกอิน 7 วันแจกตั๋วลิมิเต็ด, บอสโลก, อีเวนท์ GOKU และลูลูช"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Events'
+                        ? 'bg-rose-500/25 text-rose-100 ring-1 ring-rose-300/70'
+                        : 'text-rose-200 hover:bg-white/8'
+                    }`}
+                  >
+                    <PixelUiIcon src={UI_ICON_URLS.event} alt="อีเวนท์" size={18} />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      อีเวนท์
+                    </span>
+                    {hasClaimableEvent && (
+                      <span className="absolute -top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white">
+                        !
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Quests */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Quests');
+                    }}
+                    title="เควสรายวันและเควสสัปดาห์"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Quests'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
+                        : 'text-slate-100 hover:bg-white/8'
+                    }`}
+                  >
+                    <PixelUiIcon src={UI_ICON_URLS.quest} alt="เควส" size={18} />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      เควส
+                    </span>
+                    {claimableQuestCount > 0 && (
+                      <span className="absolute -top-0.5 right-0 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white tabular-nums">
+                        {claimableQuestCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* 7-Day Login */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Login7');
+                    }}
+                    title="รางวัลล็อกอิน 7 วัน (รีเซ็ต 00:00 น.)"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Login7'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
+                        : 'text-slate-100 hover:bg-white/8'
+                    }`}
+                  >
+                    <PixelUiIcon src={UI_ICON_URLS.login7} alt="ล็อกอิน 7 วัน" size={18} />
+                    <span className="whitespace-nowrap text-[8px] font-bold leading-none">
+                      ล็อกอิน 7 วัน
+                    </span>
+                    {canClaimLoginToday && (
+                      <span className="absolute -top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white">
+                        !
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Leaderboard */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Leaderboard');
+                    }}
+                    title="ลีดเดอร์บอร์ดจัดอันดับ Wave สูงสุด"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Leaderboard'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
+                        : 'text-slate-100 hover:bg-white/8'
+                    }`}
+                  >
+                    <PixelUiIcon src={UI_ICON_URLS.rank} alt="อันดับ" size={18} />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      อันดับ
+                    </span>
+                  </button>
+
+                  {/* Redeem Code */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setActiveTab('Redeem');
+                    }}
+                    title="ใส่รหัสแลกรับของรางวัล"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      activeTab === 'Redeem'
+                        ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
+                        : 'text-slate-100 hover:bg-white/8'
+                    }`}
+                  >
+                    <PixelUiIcon src={UI_ICON_URLS.redeem} alt="แลกโค้ด" size={18} />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      แลกโค้ด
+                    </span>
+                  </button>
+
+                  {/* Update News */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setUpdateLogOpen(true);
+                    }}
+                    title="ข่าวสาร / ประกาศอัปเดตเวอร์ชันใหม่"
+                    className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
+                      updateLogOpen
+                        ? 'bg-rose-500/25 text-rose-100 ring-1 ring-rose-300/70'
+                        : 'text-rose-200 hover:bg-white/8'
+                    }`}
+                  >
+                    <Megaphone className="h-3.5 w-3.5 text-amber-300" />
+                    <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
+                      ข่าวสาร
+                    </span>
+                  </button>
+                </div>
+
+                {/* Collapse Arrow Toggle (<) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFX.playUiClick();
+                    setLeftMenuCollapsed(true);
+                  }}
+                  title="พับเก็บแถบเมนูด้านซ้าย"
+                  aria-label="พับเก็บแถบเมนูด้านซ้าย"
+                  className="pointer-events-auto flex min-h-[42px] w-5 shrink-0 items-center justify-center self-start rounded-r-lg border border-l-0 border-white/15 bg-slate-950/80 text-amber-200 shadow-md backdrop-blur-md transition hover:bg-slate-900 hover:text-white"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+              </nav>
+            );
+          })()}
 
           {/* Compact Real-Time Battle Statistics Log Overlay (Semi-Transparent Dark Glass) */}
           {battleLogOpen && activeTab === 'Play' && (() => {
@@ -7098,7 +7113,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             return (
               <aside
                 aria-label="สถิติต่อสู้เรียลไทม์"
-                className="pointer-events-auto absolute top-11 left-13 z-35 flex w-[268px] max-h-[calc(100%-3.5rem)] flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950/85 text-white shadow-[0_14px_36px_rgba(0,0,0,0.72)] backdrop-blur-md sm:top-14 sm:left-16 sm:w-[318px]"
+                className={`pointer-events-auto absolute top-13 z-35 flex w-[260px] max-h-[calc(100%-3.5rem)] flex-col overflow-hidden rounded-xl border border-white/15 bg-slate-950/88 text-white shadow-[0_14px_36px_rgba(0,0,0,0.72)] backdrop-blur-md sm:w-[310px] ${
+                  leftMenuCollapsed ? 'left-9' : 'left-[132px]'
+                }`}
               >
                 {/* Header */}
                 <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-slate-900/75 px-3 py-2">
@@ -7480,53 +7497,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
-          {/* ==================== COMPACT BOTTOM-EDGE HUD: PARTY BAR + MANUAL SKILL/QUEUE + CONTROLS PILL BAR ==================== */}
+          {/* ==================== SEVEN KNIGHTS (7K) STYLE BOTTOM HERO+SKILL BAR & CONTROL PILLS ==================== */}
           {activeTab === 'Play' && profile.equippedSquad.length > 0 && (() => {
-            const activeHeroUnit =
-              squadHud.find((h) => h.unitId === activeTurnUnitIdHud && h.hp > 0) ??
-              squadHud.find((h) => h.slotIndex === selectedHudHeroSlot && h.hp > 0) ??
-              squadHud.find((h) => h.hp > 0) ??
-              squadHud[0];
-
-            const focusedUnit =
-              turnPhaseHud === 'AWAITING_INPUT' && activeHeroUnit
-                ? activeHeroUnit
-                : squadHud.find((h) => h.slotIndex === selectedHudHeroSlot) ?? activeHeroUnit;
-
-            const focusedHeroDef = focusedUnit ? HEROES[focusedUnit.heroId] : null;
             const isManualMode = !profile.settings.autoBattle;
-            const isManualHeroTurn =
-              Boolean(focusedUnit) &&
-              turnPhaseHud === 'AWAITING_INPUT' &&
-              activeTurnUnitIdHud === focusedUnit?.unitId;
-
-            const focusedDead = !focusedUnit || focusedUnit.hp <= 0;
-            const focusedEnergy = focusedUnit ? Math.max(0, Math.min(100, Math.floor(focusedUnit.energy))) : 0;
-            const ultReady = !focusedDead && !focusedUnit.isStunned && focusedEnergy >= 100;
-            const s2Ready = !focusedDead && !focusedUnit.isStunned && focusedUnit.activeSkill2Cooldown <= 0;
-            const s1Ready = !focusedDead && !focusedUnit.isStunned && focusedUnit.activeSkillCooldown <= 0;
-
-            const ultQueuedIdx = focusedUnit
-              ? skillQueueHud.findIndex((q) => q.unitId === focusedUnit.unitId && q.skillType === 'ULTIMATE')
-              : -1;
-            const s2QueuedIdx = focusedUnit
-              ? skillQueueHud.findIndex((q) => q.unitId === focusedUnit.unitId && q.skillType === 'ACTIVE_2')
-              : -1;
-            const s1QueuedIdx = focusedUnit
-              ? skillQueueHud.findIndex((q) => q.unitId === focusedUnit.unitId && q.skillType === 'ACTIVE_1')
-              : -1;
-
-            const readyUltUnits = squadHud.filter(
-              (u) =>
-                u.hp > 0 &&
-                !u.isStunned &&
-                u.energy >= 100 &&
-                !skillQueueHud.some((q) => q.unitId === u.unitId && q.skillType === 'ULTIMATE')
-            );
-
-            const showSkillStrip =
-              isManualMode || manualSkillBarOpen || skillQueueHud.length > 0;
-
             const curFormation = normalizeFormationId(profile.settings.formation);
             const cycleFormation = () => {
               const curIdx = ALL_FORMATION_IDS.indexOf(curFormation);
@@ -7534,349 +7507,151 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               handleSelectFormation(next);
             };
 
-            const ringCircumference = 2 * Math.PI * 20;
-            const ringDashOffset = ringCircumference * (1 - focusedEnergy / 100);
-
             return (
-              <div className="pointer-events-none absolute right-2.5 bottom-2 left-[56px] z-25 flex flex-col-reverse items-end gap-1.5 sm:left-[70px] sm:flex-row sm:items-end sm:justify-between sm:gap-2">
-                {/* Left/Center Column: Compact Skill & Queue Strip (when Manual / Open) + Bottom Party Bar */}
-                <div className="flex w-full min-w-0 flex-1 flex-col items-start gap-1.5 sm:w-auto sm:items-center">
-                  {/* Compact Ready-Ult Quick Chips in Auto Mode when full Skill Bar is collapsed */}
-                  {!showSkillStrip && readyUltUnits.length > 0 && (
-                    <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 self-center rounded-full border border-amber-300/45 bg-slate-950/75 px-2.5 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.7)] backdrop-blur-md">
-                      <span className="font-mono text-[9px] font-black text-amber-200">
-                        ULT พร้อม:
-                      </span>
-                      {readyUltUnits.map((ru) => {
-                        const def = HEROES[ru.heroId];
-                        return (
-                          <button
-                            key={`quick-ult-${ru.unitId}`}
-                            type="button"
-                            onClick={() => {
-                              setSelectedHudHeroSlot(ru.slotIndex);
-                              handleTurnActionButton(ru.slotIndex, 'ULTIMATE');
-                            }}
-                            title={`ปล่อยอัลติเมท ${def?.nameThai ?? ru.heroId}`}
-                            className="inline-flex items-center gap-1 rounded-full border border-amber-300/80 bg-gradient-to-r from-amber-500/35 to-orange-500/30 px-2 py-0.5 text-[10px] font-extrabold text-amber-50 shadow-[0_0_12px_rgba(251,191,36,0.45)] transition hover:brightness-110"
-                          >
-                            <Sparkles className="h-3 w-3 text-amber-300" />
-                            <span>{def?.nameThai ?? ru.heroId}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+              <div className="pointer-events-none absolute right-2.5 bottom-2 left-2.5 z-25 flex flex-col-reverse items-end gap-1.5 sm:flex-row sm:items-end sm:justify-between sm:gap-2">
+                {/* 1. LEFT/CENTER: 5 Active Party 7K Cards (Portrait+Bars+Stars | 2 Stacked Skill Buttons) */}
+                <div className="flex w-full min-w-0 flex-1 flex-col items-start sm:w-auto">
+                  {bottomSkillDockOpen ? (
+                    <div className="pointer-events-auto flex max-w-full flex-col items-start">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFX.playUiClick();
+                          setBottomSkillDockOpen(false);
+                        }}
+                        title="ย่อแถบฮีโร่ด้านล่าง"
+                        className="mb-0.5 inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-2 py-0.5 text-[9px] font-bold text-slate-300 backdrop-blur-md hover:text-amber-200"
+                      >
+                        <ChevronDown className="h-3 w-3" />
+                        <span>ซ่อนทีม</span>
+                      </button>
 
-                  {/* Compact Bottom-Center / Bottom-Right Skill & Ultimate Buttons + 3-Slot Mini Skill Queue */}
-                  {showSkillStrip && focusedUnit && (
-                    <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 self-center rounded-2xl border border-white/15 bg-slate-950/84 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.78)] backdrop-blur-md">
-                      {/* Focused Hero Indicator */}
-                      {focusedHeroDef && (
-                        <div className="hidden items-center gap-1.5 border-r border-white/12 pr-2 md:flex">
-                          <div className="min-w-0">
-                            <div className="max-w-[92px] truncate text-[10.5px] font-black text-white">
-                              {focusedHeroDef.nameThai}
-                            </div>
-                            <div className="font-mono text-[8.5px] font-bold text-amber-300">
-                              {isManualHeroTurn ? 'ถึงเทิร์น!' : `${focusedEnergy}% ENG`}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundFX.playUiClick();
-                              setHeroDetailHeroId(focusedHeroDef.id);
-                            }}
-                            title="รายละเอียดฮีโร่ (5 สกิล & อุปกรณ์ 6 ช่อง)"
-                            className="flex h-6 w-6 items-center justify-center rounded-md border border-white/15 bg-slate-900 text-slate-300 hover:border-amber-300/60 hover:text-amber-200"
-                          >
-                            <SlidersHorizontal className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
+                      <div className="flex max-w-full items-stretch gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/15 bg-slate-950/85 p-1 shadow-[0_10px_28px_rgba(0,0,0,0.8)] backdrop-blur-md md:gap-1.5">
+                        {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
+                          const owned = profile.ownedHeroes[heroId];
+                          const def = HEROES[heroId];
+                          const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
+                          if (!def || !liveUnit) return null;
 
-                      {/* 4 Compact Circular/Square Skill Buttons: Basic -> Skill 1 -> Skill 2 -> Ultimate */}
-                      <div className="flex items-center gap-1.5">
-                        {/* BASIC */}
-                        <button
-                          type="button"
-                          disabled={!isManualHeroTurn}
-                          onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'BASIC')}
-                          title={`${focusedUnit.basicAttackNameThai} (+20 ENG)`}
-                          className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl border transition ${
-                            isManualHeroTurn
-                              ? 'cursor-pointer border-emerald-400/80 bg-emerald-500/20 text-emerald-50 hover:bg-emerald-500/30'
-                              : 'cursor-default border-white/12 bg-slate-900/75 text-slate-400'
-                          }`}
-                        >
-                          <Swords className="h-4 w-4 text-emerald-300" />
-                          <span className="mt-0.5 font-mono text-[8px] font-black">BASIC</span>
-                        </button>
+                          const hpPct = Math.max(
+                            0,
+                            Math.min(100, Math.round((liveUnit.hp / Math.max(1, liveUnit.maxHP)) * 100))
+                          );
+                          const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
+                          const isDead = liveUnit.hp <= 0;
+                          const isActing = liveUnit.unitId === activeTurnUnitIdHud && !isDead;
+                          const isManualHeroTurn =
+                            isManualMode && turnPhaseHud === 'AWAITING_INPUT' && isActing;
+                          const rInfo = RARITY_INFO[def.rarity];
+                          const starCount = Math.max(
+                            0,
+                            Math.min(MAX_HERO_STARS, owned?.stars ?? 0)
+                          );
 
-                        {/* SKILL 1 */}
-                        <button
-                          type="button"
-                          disabled={!s1Ready || s1QueuedIdx !== -1}
-                          onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'ACTIVE_1')}
-                          title={focusedUnit.activeSkillNameThai}
-                          className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl border transition ${
-                            s1QueuedIdx !== -1
-                              ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100'
-                              : s1Ready
-                                ? 'cursor-pointer border-cyan-400/80 bg-cyan-500/20 text-cyan-50 hover:bg-cyan-500/30'
-                                : 'cursor-not-allowed border-white/12 bg-slate-900/75 text-slate-400'
-                          }`}
-                        >
-                          <Zap className="h-4 w-4 text-cyan-300" />
-                          <span className="mt-0.5 font-mono text-[8px] font-black">S1</span>
-                          {!s1Ready && focusedUnit.activeSkillCooldown > 0 && (
-                            <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/65 font-mono text-xs font-black text-cyan-200 tabular-nums">
-                              {focusedUnit.activeSkillCooldown}
-                            </span>
-                          )}
-                          {s1QueuedIdx !== -1 && (
-                            <span className="absolute -top-1 -right-1 rounded-full bg-cyan-400 px-1 font-mono text-[8px] font-black text-slate-950">
-                              #{s1QueuedIdx + 1}
-                            </span>
-                          )}
-                        </button>
+                          const s1Cd = Math.max(0, Math.ceil(liveUnit.activeSkillCooldown));
+                          const s2Cd = Math.max(0, Math.ceil(liveUnit.activeSkill2Cooldown));
+                          const s1QueuedIdx = skillQueueHud.findIndex(
+                            (q) => q.unitId === liveUnit.unitId && q.skillType === 'ACTIVE_1'
+                          );
+                          const s2QueuedIdx = skillQueueHud.findIndex(
+                            (q) => q.unitId === liveUnit.unitId && q.skillType === 'ACTIVE_2'
+                          );
+                          const ultQueuedIdx = skillQueueHud.findIndex(
+                            (q) => q.unitId === liveUnit.unitId && q.skillType === 'ULTIMATE'
+                          );
 
-                        {/* SKILL 2 */}
-                        <button
-                          type="button"
-                          disabled={!s2Ready || s2QueuedIdx !== -1}
-                          onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'ACTIVE_2')}
-                          title={focusedUnit.activeSkill2NameThai}
-                          className={`relative flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl border transition ${
-                            s2QueuedIdx !== -1
-                              ? 'border-violet-300 bg-violet-500/30 text-violet-100'
-                              : s2Ready
-                                ? 'cursor-pointer border-violet-400/80 bg-violet-500/20 text-violet-50 hover:bg-violet-500/30'
-                                : 'cursor-not-allowed border-white/12 bg-slate-900/75 text-slate-400'
-                          }`}
-                        >
-                          <Zap className="h-4 w-4 text-violet-300" />
-                          <span className="mt-0.5 font-mono text-[8px] font-black">S2</span>
-                          {!s2Ready && focusedUnit.activeSkill2Cooldown > 0 && (
-                            <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/65 font-mono text-xs font-black text-violet-200 tabular-nums">
-                              {focusedUnit.activeSkill2Cooldown}
-                            </span>
-                          )}
-                          {s2QueuedIdx !== -1 && (
-                            <span className="absolute -top-1 -right-1 rounded-full bg-violet-400 px-1 font-mono text-[8px] font-black text-slate-950">
-                              #{s2QueuedIdx + 1}
-                            </span>
-                          )}
-                        </button>
+                          const s1Ready = !isDead && !liveUnit.isStunned && s1Cd <= 0;
+                          const useUltSlot = !isDead && (energyPct >= 100 || ultQueuedIdx !== -1);
+                          const bottomSkillType = useUltSlot ? 'ULTIMATE' : 'ACTIVE_2';
+                          const bottomQueuedIdx = useUltSlot ? ultQueuedIdx : s2QueuedIdx;
+                          const bottomReady = useUltSlot
+                            ? !isDead && !liveUnit.isStunned && energyPct >= 100
+                            : !isDead && !liveUnit.isStunned && s2Cd <= 0;
 
-                        {/* ULTIMATE (Circular Button + Energy Ring) */}
-                        <button
-                          type="button"
-                          disabled={!ultReady || ultQueuedIdx !== -1}
-                          onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'ULTIMATE')}
-                          title={`${focusedUnit.ultimateNameThai} (${focusedEnergy}%)`}
-                          className={`relative flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-full transition ${
-                            ultQueuedIdx !== -1
-                              ? 'bg-amber-500/35 text-amber-100'
-                              : ultReady
-                                ? 'cursor-pointer bg-gradient-to-b from-amber-500/45 to-orange-600/40 text-amber-50 shadow-[0_0_16px_rgba(251,191,36,0.6)] hover:brightness-110'
-                                : 'cursor-not-allowed bg-slate-900/85 text-slate-400'
-                          }`}
-                        >
-                          <svg
-                            className="pointer-events-none absolute inset-0 h-full w-full -rotate-90"
-                            viewBox="0 0 48 48"
-                            aria-hidden="true"
-                          >
-                            <circle
-                              cx="24"
-                              cy="24"
-                              r="20"
-                              fill="none"
-                              stroke="rgba(255,255,255,0.14)"
-                              strokeWidth="3"
-                            />
-                            <circle
-                              cx="24"
-                              cy="24"
-                              r="20"
-                              fill="none"
-                              stroke={ultReady ? '#FDE047' : '#38BDF8'}
-                              strokeWidth="3"
-                              strokeLinecap="round"
-                              strokeDasharray={ringCircumference}
-                              strokeDashoffset={ringDashOffset}
-                            />
-                          </svg>
-                          <Sparkles
-                            className={`h-3.5 w-3.5 ${ultReady ? 'text-amber-200' : 'text-slate-400'}`}
-                          />
-                          <span className="font-mono text-[8px] font-black leading-none tabular-nums">
-                            {ultReady ? 'ULT' : `${focusedEnergy}%`}
-                          </span>
-                          {ultQueuedIdx !== -1 && (
-                            <span className="absolute -top-0.5 -right-0.5 rounded-full bg-amber-300 px-1 font-mono text-[8px] font-black text-slate-950">
-                              #{ultQueuedIdx + 1}
-                            </span>
-                          )}
-                        </button>
-                      </div>
-
-                      {/* 3-Slot Mini Skill Queue */}
-                      <div className="flex items-center gap-1 border-l border-white/15 pl-2">
-                        {[0, 1, 2].map((qIdx) => {
-                          const qEntry = skillQueueHud[qIdx];
-                          if (!qEntry) {
-                            return (
-                              <div
-                                key={`mq-empty-${qIdx}`}
-                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-dashed border-white/15 bg-slate-900/60 font-mono text-[8.5px] text-slate-500"
-                              >
-                                #{qIdx + 1}
-                              </div>
-                            );
-                          }
-                          const isUlt = qEntry.skillType === 'ULTIMATE';
-                          const isS2 = qEntry.skillType === 'ACTIVE_2';
                           return (
-                            <button
-                              key={qEntry.id}
-                              type="button"
-                              onClick={() => handleRemoveQueuedSkill(qEntry.id)}
-                              title={`${qEntry.heroNameThai} · ${qEntry.skillNameThai} (แตะเพื่อยกเลิก)`}
-                              className={`relative flex h-8 w-9 items-center justify-center gap-0.5 rounded-lg border px-1 font-mono text-[8.5px] font-black transition hover:brightness-110 ${
-                                isUlt
-                                  ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
-                                  : isS2
-                                    ? 'border-violet-400/75 bg-violet-500/25 text-violet-100'
-                                    : 'border-cyan-400/75 bg-cyan-500/25 text-cyan-100'
+                            <div
+                              key={`${heroId}-${slotIdx}`}
+                              style={{
+                                borderColor: isDead
+                                  ? 'rgba(30,41,59,0.9)'
+                                  : isActing
+                                    ? '#FCD34D'
+                                    : `${rInfo.colorHex}88`,
+                                boxShadow:
+                                  isDead || isActing ? undefined : `0 0 10px ${rInfo.colorHex}26`,
+                              }}
+                              className={`relative flex h-[66px] w-[78px] shrink-0 overflow-hidden rounded-xl border bg-slate-900/92 transition-all sm:h-[70px] sm:w-[76px] md:h-[76px] md:w-[90px] lg:h-[80px] lg:w-[104px] ${
+                                isDead
+                                  ? 'opacity-45 grayscale'
+                                  : isActing
+                                    ? 'ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
+                                    : ''
                               }`}
                             >
-                              <span>{isUlt ? 'ULT' : isS2 ? 'S2' : 'S1'}</span>
-                              <X className="h-2.5 w-2.5 shrink-0 opacity-80" />
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Close Skill Bar button when opened manually in Auto mode */}
-                      {!isManualMode && manualSkillBarOpen && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFX.playUiClick();
-                            setManualSkillBarOpen(false);
-                          }}
-                          title="ซ่อนแถบสกิล"
-                          className="flex h-7 w-7 items-center justify-center rounded-full border border-white/15 bg-slate-900 text-slate-300 hover:text-white"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {/* 1. BOTTOM CHARACTER BAR: Sleek horizontal row of all 5 active party cards */}
-                  <div className="pointer-events-auto flex max-w-full flex-col items-start">
-                    {bottomSkillDockOpen ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFX.playUiClick();
-                            setBottomSkillDockOpen(false);
-                          }}
-                          title="ย่อแถบตัวละครด้านล่าง"
-                          className="mb-0.5 inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-2 py-0.5 text-[9.5px] font-bold text-slate-300 backdrop-blur-md hover:text-amber-200"
-                        >
-                          <ChevronDown className="h-3 w-3" />
-                          <span>ซ่อนทีม</span>
-                        </button>
-
-                        <div className="flex max-w-full items-stretch gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/15 bg-slate-950/85 p-1 shadow-[0_10px_28px_rgba(0,0,0,0.78)] backdrop-blur-md sm:gap-1.5 sm:p-1.5">
-                          {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
-                            const def = HEROES[heroId];
-                            const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
-                            if (!def || !liveUnit) return null;
-
-                            const hpPct = Math.max(0, Math.min(100, Math.round((liveUnit.hp / Math.max(1, liveUnit.maxHP)) * 100)));
-                            const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
-                            const isDead = liveUnit.hp <= 0;
-                            const isActing = liveUnit.unitId === activeTurnUnitIdHud && !isDead;
-                            const isSelected = focusedUnit?.slotIndex === slotIdx;
-                            const isUltReady = energyPct >= 100 && !isDead && !liveUnit.isStunned;
-                            const rInfo = RARITY_INFO[def.rarity];
-                            const isFrontRow = liveUnit.formationRow === 'FRONT';
-                            const statuses = liveUnit.activeStatuses.slice(0, 3);
-
-                            return (
-                              <div
-                                key={`${heroId}-${slotIdx}`}
+                              {/* LEFT PART: Hero Portrait + Rarity Glow + HP & Energy Bars + Star Rating */}
+                              <button
+                                type="button"
+                                disabled={isDead}
                                 onClick={() => {
-                                  soundFX.playUiClick();
-                                  setSelectedHudHeroSlot(slotIdx);
-                                  setManualSkillBarOpen(true);
-                                }}
-                                role="button"
-                                tabIndex={0}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    setSelectedHudHeroSlot(slotIdx);
-                                    setManualSkillBarOpen(true);
+                                  if (isManualHeroTurn) {
+                                    handleTurnActionButton(slotIdx, 'BASIC');
+                                    return;
                                   }
+                                  soundFX.playUiClick();
+                                  setHeroDetailHeroId(def.id);
                                 }}
-                                className={`relative flex w-[56px] shrink-0 cursor-pointer flex-col justify-between rounded-xl border p-1 transition-all sm:w-[68px] md:w-[82px] md:p-1.5 ${
-                                  isDead
-                                    ? 'border-slate-800 bg-slate-950/80 opacity-45 grayscale'
-                                    : isActing
-                                      ? 'border-amber-300 bg-gradient-to-b from-amber-500/25 via-slate-900/95 to-slate-950 ring-2 ring-amber-300/80 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                                      : isSelected
-                                        ? 'border-sky-400/80 bg-slate-900/95 ring-1 ring-sky-400/50'
-                                        : 'border-white/15 bg-slate-900/85 hover:border-white/35'
+                                title={
+                                  isManualHeroTurn
+                                    ? `แตะเพื่อโจมตีปกติ (${liveUnit.basicAttackNameThai})`
+                                    : `${def.nameThai} · แตะเพื่อดูข้อมูลสกิล & อุปกรณ์`
+                                }
+                                className={`group relative flex min-w-0 flex-1 flex-col justify-between p-0.5 text-left transition sm:p-1 ${
+                                  isManualHeroTurn
+                                    ? 'cursor-pointer bg-amber-500/12 hover:bg-amber-500/20'
+                                    : 'cursor-pointer hover:bg-white/5'
                                 }`}
                               >
-                                <div className="flex items-center justify-between gap-0.5">
-                                  <span
-                                    className="font-mono text-[8px] font-black leading-none"
-                                    style={{ color: rInfo.colorHex }}
-                                  >
-                                    {def.rarity}·{isFrontRow ? 'ห' : 'ล'}
-                                  </span>
-                                  <div className="flex items-center gap-0.5">
-                                    <GlowingElementOrb element={def.element} size={10} />
-                                    <button
-                                      type="button"
-                                      title={`ดูรายละเอียด ${def.nameThai}`}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        soundFX.playUiClick();
-                                        setHeroDetailHeroId(def.id);
-                                      }}
-                                      className="flex h-3.5 w-3.5 items-center justify-center rounded bg-slate-800/90 text-slate-300 hover:bg-amber-500/30 hover:text-amber-200"
+                                {/* Top Micro Header: Element + Rarity */}
+                                <div className="flex w-full items-center justify-between gap-0.5">
+                                  <GlowingElementOrb element={def.element} size={9} />
+                                  {isManualHeroTurn ? (
+                                    <span className="rounded bg-emerald-400 px-1 font-mono text-[7px] font-black leading-tight text-slate-950">
+                                      ATK
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="font-mono text-[7.5px] font-black leading-none"
+                                      style={{ color: rInfo.colorHex }}
                                     >
-                                      <SlidersHorizontal className="h-2.5 w-2.5" />
-                                    </button>
-                                  </div>
-                                </div>
-
-                                <div className="relative my-0.5 flex h-8 items-center justify-center sm:h-9">
-                                  {isActing && (
-                                    <span className="pointer-events-none absolute -top-0.5 left-0 rounded bg-amber-400 px-0.5 font-mono text-[7px] font-black text-slate-950">
-                                      NOW
+                                      {def.rarity}
                                     </span>
                                   )}
+                                </div>
+
+                                {/* Cropped Character Portrait */}
+                                <div className="relative flex flex-1 items-center justify-center overflow-hidden">
                                   <PixelHeroSprite
                                     heroId={def.id}
                                     size={isShortLandscape ? 28 : 34}
                                     frameCol={SPRITE_COL.IDLE}
                                     facing="right"
+                                    zoomPortrait
                                   />
+                                  {isDead && (
+                                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 font-mono text-[9px] font-black text-rose-300">
+                                      KO
+                                    </span>
+                                  )}
+                                  {!isDead && liveUnit.isStunned && (
+                                    <span className="absolute inset-x-0 bottom-0 bg-rose-900/85 text-center font-mono text-[7px] font-black text-rose-100">
+                                      STUN
+                                    </span>
+                                  )}
                                 </div>
 
-                                <div className="space-y-0.5">
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
+                                {/* Bottom Stack: HP Bar + Thin Energy Bar + Star Rating Icons */}
+                                <div className="w-full space-y-[2px]">
+                                  <div className="h-[4px] w-full overflow-hidden rounded-full bg-slate-950">
                                     <div
                                       className={`h-full transition-all duration-150 ${
                                         hpPct > 50
@@ -7888,69 +7663,159 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                       style={{ width: `${hpPct}%` }}
                                     />
                                   </div>
-                                  <div className="h-1 w-full overflow-hidden rounded-full bg-slate-950">
+                                  <div className="h-[3px] w-full overflow-hidden rounded-full bg-slate-950">
                                     <div
                                       className={`h-full transition-all duration-150 ${
-                                        isUltReady
+                                        energyPct >= 100 && !isDead
                                           ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
                                           : 'bg-gradient-to-r from-sky-500 to-cyan-300'
                                       }`}
                                       style={{ width: `${energyPct}%` }}
                                     />
                                   </div>
-                                  <div className="flex items-center justify-between font-mono text-[7.5px] font-bold leading-none tabular-nums">
-                                    <span className={isDead ? 'text-slate-500' : 'text-emerald-300'}>
-                                      {isDead ? 'KO' : `${hpPct}%`}
-                                    </span>
-                                    <span className={isUltReady ? 'text-amber-300' : 'text-sky-300'}>
-                                      {energyPct}%
-                                    </span>
+                                  <div
+                                    aria-label={`${starCount} ดาว`}
+                                    className="flex items-center justify-center gap-[1px] leading-none"
+                                  >
+                                    {Array.from({ length: MAX_HERO_STARS }).map((_, starIdx) => (
+                                      <span
+                                        key={starIdx}
+                                        className={`text-[7px] leading-none ${
+                                          starIdx < starCount
+                                            ? 'text-amber-300 drop-shadow-[0_0_3px_rgba(251,191,36,0.85)]'
+                                            : 'text-slate-600/75'
+                                        }`}
+                                      >
+                                        ★
+                                      </span>
+                                    ))}
                                   </div>
                                 </div>
+                              </button>
 
-                                <div className="mt-0.5 flex min-h-[12px] flex-wrap items-center gap-0.5">
-                                  {statuses.map((st) => {
-                                    const meta = STATUS_EFFECT_META[st.type];
-                                    if (!meta) return null;
-                                    return (
-                                      <span
-                                        key={st.id}
-                                        title={`${meta.nameThai} (${st.duration} เทิร์น)`}
-                                        className="rounded px-0.5 font-mono text-[7px] font-black leading-[11px] text-white tabular-nums"
-                                        style={{
-                                          backgroundColor:
-                                            meta.kind === 'BUFF'
-                                              ? 'rgba(16,185,129,0.75)'
-                                              : 'rgba(239,68,68,0.82)',
-                                        }}
-                                      >
-                                        {meta.badgeCode}{st.duration}
-                                      </span>
-                                    );
-                                  })}
-                                </div>
+                              {/* RIGHT PART: 2 Compact Stacked Skill Icons (Top = Skill 1, Bottom = Skill 2 / Ultimate) */}
+                              <div className="flex w-[26px] shrink-0 flex-col divide-y divide-white/12 border-l border-white/15 bg-slate-950/90 sm:w-[27px] md:w-[32px] lg:w-[36px]">
+                                {/* TOP ICON: Active Skill 1 */}
+                                <button
+                                  type="button"
+                                  disabled={isDead || (!s1Ready && s1QueuedIdx === -1)}
+                                  onClick={() => {
+                                    if (s1QueuedIdx !== -1) {
+                                      handleRemoveQueuedSkill(skillQueueHud[s1QueuedIdx].id);
+                                      return;
+                                    }
+                                    handleTurnActionButton(slotIdx, 'ACTIVE_1');
+                                  }}
+                                  title={
+                                    s1QueuedIdx !== -1
+                                      ? `${liveUnit.activeSkillNameThai} (อยู่ในคิว #${s1QueuedIdx + 1} · แตะเพื่อยกเลิก)`
+                                      : `${liveUnit.activeSkillNameThai}${s1Cd > 0 ? ` (CD ${s1Cd})` : ''}`
+                                  }
+                                  className={`relative flex flex-1 w-full items-center justify-center transition ${
+                                    s1QueuedIdx !== -1
+                                      ? 'cursor-pointer bg-cyan-500/30 text-cyan-100 ring-2 ring-inset ring-cyan-300 shadow-[inset_0_0_10px_rgba(34,211,238,0.5)]'
+                                      : s1Ready
+                                        ? 'cursor-pointer bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/30 active:scale-95'
+                                        : 'cursor-not-allowed bg-slate-900/80 text-slate-500'
+                                  }`}
+                                >
+                                  <div className="flex flex-col items-center justify-center leading-none">
+                                    <Zap className="h-3 w-3 md:h-3.5 md:w-3.5" />
+                                    <span className="mt-[1px] font-mono text-[6.5px] font-black tracking-tight">
+                                      S1
+                                    </span>
+                                  </div>
+                                  {!isDead && s1Cd > 0 && s1QueuedIdx === -1 && (
+                                    <span className="absolute inset-0 flex items-center justify-center bg-black/72 font-mono text-[11px] font-black text-white tabular-nums">
+                                      {s1Cd}
+                                    </span>
+                                  )}
+                                  {s1QueuedIdx !== -1 && (
+                                    <span className="absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-cyan-300 px-0.5 font-mono text-[8px] font-black text-slate-950 shadow">
+                                      {s1QueuedIdx + 1}
+                                    </span>
+                                  )}
+                                </button>
+
+                                {/* BOTTOM ICON: Active Skill 2 OR Ultimate (when Energy is full) */}
+                                <button
+                                  type="button"
+                                  disabled={isDead || (!bottomReady && bottomQueuedIdx === -1)}
+                                  onClick={() => {
+                                    if (bottomQueuedIdx !== -1) {
+                                      handleRemoveQueuedSkill(skillQueueHud[bottomQueuedIdx].id);
+                                      return;
+                                    }
+                                    handleTurnActionButton(slotIdx, bottomSkillType);
+                                  }}
+                                  title={
+                                    useUltSlot
+                                      ? bottomQueuedIdx !== -1
+                                        ? `${liveUnit.ultimateNameThai} (อยู่ในคิว #${bottomQueuedIdx + 1} · แตะเพื่อยกเลิก)`
+                                        : `${liveUnit.ultimateNameThai} (ULTIMATE พร้อมใช้!)`
+                                      : bottomQueuedIdx !== -1
+                                        ? `${liveUnit.activeSkill2NameThai} (อยู่ในคิว #${bottomQueuedIdx + 1} · แตะเพื่อยกเลิก)`
+                                        : `${liveUnit.activeSkill2NameThai}${s2Cd > 0 ? ` (CD ${s2Cd})` : ''}`
+                                  }
+                                  className={`relative flex flex-1 w-full items-center justify-center transition ${
+                                    bottomQueuedIdx !== -1
+                                      ? useUltSlot
+                                        ? 'cursor-pointer bg-amber-500/40 text-amber-50 ring-2 ring-inset ring-amber-300 shadow-[inset_0_0_12px_rgba(251,191,36,0.65)]'
+                                        : 'cursor-pointer bg-violet-500/35 text-violet-100 ring-2 ring-inset ring-violet-300 shadow-[inset_0_0_10px_rgba(167,139,250,0.5)]'
+                                      : useUltSlot
+                                        ? 'cursor-pointer bg-gradient-to-br from-amber-500/45 via-orange-500/35 to-amber-700/45 text-amber-100 ring-1 ring-inset ring-amber-300/80 shadow-[inset_0_0_10px_rgba(251,191,36,0.45)] hover:brightness-110 active:scale-95'
+                                        : bottomReady
+                                          ? 'cursor-pointer bg-violet-500/15 text-violet-200 hover:bg-violet-500/30 active:scale-95'
+                                          : 'cursor-not-allowed bg-slate-900/80 text-slate-500'
+                                  }`}
+                                >
+                                  <div className="flex flex-col items-center justify-center leading-none">
+                                    {useUltSlot ? (
+                                      <Sparkles className="h-3 w-3 text-amber-200 md:h-3.5 md:w-3.5" />
+                                    ) : (
+                                      <Swords className="h-3 w-3 md:h-3.5 md:w-3.5" />
+                                    )}
+                                    <span className="mt-[1px] font-mono text-[6.5px] font-black tracking-tight">
+                                      {useUltSlot ? 'ULT' : 'S2'}
+                                    </span>
+                                  </div>
+                                  {!isDead && !useUltSlot && s2Cd > 0 && bottomQueuedIdx === -1 && (
+                                    <span className="absolute inset-0 flex items-center justify-center bg-black/72 font-mono text-[11px] font-black text-white tabular-nums">
+                                      {s2Cd}
+                                    </span>
+                                  )}
+                                  {bottomQueuedIdx !== -1 && (
+                                    <span
+                                      className={`absolute top-0.5 right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 font-mono text-[8px] font-black text-slate-950 shadow ${
+                                        useUltSlot ? 'bg-amber-300' : 'bg-violet-300'
+                                      }`}
+                                    >
+                                      {bottomQueuedIdx + 1}
+                                    </span>
+                                  )}
+                                </button>
                               </div>
-                            );
-                          })}
-                        </div>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundFX.playUiClick();
-                          setBottomSkillDockOpen(true);
-                        }}
-                        className="pointer-events-auto inline-flex min-h-[40px] items-center gap-1 rounded-full border border-amber-300/45 bg-slate-950/88 px-3 py-1.5 text-[11px] font-extrabold text-amber-100 shadow-lg backdrop-blur-md hover:border-amber-300"
-                      >
-                        <ChevronUp className="h-3.5 w-3.5" />
-                        <span>แสดงทีม ({profile.equippedSquad.length})</span>
-                      </button>
-                    )}
-                  </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setBottomSkillDockOpen(true);
+                      }}
+                      className="pointer-events-auto inline-flex min-h-[40px] items-center gap-1 rounded-full border border-amber-300/45 bg-slate-950/88 px-3 py-1.5 text-[11px] font-extrabold text-amber-100 shadow-lg backdrop-blur-md hover:border-amber-300"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      <span>แสดงทีม ({profile.equippedSquad.length})</span>
+                    </button>
+                  )}
                 </div>
 
-                {/* 2. BOTTOM-RIGHT COMPACT SINGLE-ROW FLOATING PILL BAR (AUTO, Speed, Formation, Skills, Settings) */}
+                {/* 2. BOTTOM-RIGHT COMPACT CONTROL BAR (AUTO/MANUAL, Speed, Formation, Settings) */}
                 <div className="pointer-events-auto relative flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-slate-950/86 px-1.5 py-1 shadow-[0_10px_28px_rgba(0,0,0,0.82)] backdrop-blur-md">
                   {/* Upward Expandable Battle Settings Popover */}
                   {extraBattleControlsOpen && (
@@ -8089,25 +7954,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     <Shield className="h-3.5 w-3.5 shrink-0" />
                     <span>{curFormation}</span>
                   </button>
-
-                  {/* Toggle Skill Bar (quick access in Auto mode) */}
-                  {profile.settings.autoBattle && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundFX.playUiClick();
-                        setManualSkillBarOpen((v) => !v);
-                      }}
-                      title="เปิด/ปิดแถบสกิลและคิว"
-                      className={`flex min-h-[36px] min-w-[36px] items-center justify-center rounded-full border transition sm:min-h-[38px] sm:min-w-[38px] ${
-                        manualSkillBarOpen
-                          ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
-                          : 'border-white/15 bg-slate-900 text-slate-200 hover:text-amber-200'
-                      }`}
-                    >
-                      <Zap className="h-3.5 w-3.5" />
-                    </button>
-                  )}
 
                   {/* Settings Popover Trigger */}
                   <button
