@@ -32,6 +32,7 @@ import { ChamferButton, ChamferedModalFrame, CurrencyKitIcon } from './ModernUiK
 
 interface AuthModalProps {
   open: boolean;
+  requireAuth?: boolean;
   onClose: () => void;
   session: CloudPlayerSession | null;
   currentProfile: PlayerProfile;
@@ -48,6 +49,7 @@ interface AuthModalProps {
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
+  requireAuth = false,
   onClose,
   session,
   currentProfile,
@@ -84,7 +86,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (!isSupabaseConfigured || !supabase) {
       setErrorMsg(
-        'ยังไม่ได้เชื่อมต่อ Supabase (ตั้งค่า VITE_SUPABASE_URL และ VITE_SUPABASE_ANON_KEY) — สามารถเล่นแบบ Guest ต่อได้ทันที'
+        'ยังไม่ได้เชื่อมต่อ Supabase Cloud (กรุณาตั้งค่า VITE_SUPABASE_URL และ VITE_SUPABASE_ANON_KEY)'
       );
       return;
     }
@@ -212,7 +214,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       aria-modal="true"
       aria-label="บัญชีผู้เล่นและ Cloud Save"
       onClick={() => {
-        if (!submitting) {
+        if (!submitting && !requireAuth) {
           soundFX.playModalClose();
           onClose();
         }
@@ -234,24 +236,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <Cloud className="h-3.5 w-3.5 text-[#E6C786]" />
                   )}
                   <h2 className="font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
-                    {session ? 'บัญชีผู้เล่น & Cloud Save' : 'เข้าสู่ระบบ / สมัครบัญชี'}
+                    {session ? 'บัญชีผู้เล่น & Cloud Save' : 'เข้าสู่ระบบ Supabase Cloud Save'}
                   </h2>
                 </div>
               </div>
             </div>
 
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => {
-                soundFX.playModalClose();
-                onClose();
-              }}
-              aria-label="ปิดหน้าต่างบัญชี"
-              className="ui-spring-btn flex h-7 w-7 items-center justify-center rounded-md border border-[#E6C786]/35 bg-[#12172B] text-slate-300 hover:border-[#E6C786] hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            {!requireAuth && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  soundFX.playModalClose();
+                  onClose();
+                }}
+                aria-label="ปิดหน้าต่างบัญชี"
+                className="ui-spring-btn flex h-7 w-7 items-center justify-center rounded-md border border-[#E6C786]/35 bg-[#12172B] text-slate-300 hover:border-[#E6C786] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Scrollable Compact Body */}
@@ -335,12 +339,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             ) : (
               /* ================= GUEST LOGIN / REGISTER VIEW ================= */
               <div className="space-y-2.5">
-                {!isSupabaseConfigured && (
-                  <div className="flex items-start gap-2 rounded-lg border border-amber-400/45 bg-amber-950/35 px-2.5 py-2 text-[11px] text-amber-200">
-                    <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                {!isSupabaseConfigured ? (
+                  <div className="flex items-start gap-2 rounded-lg border border-rose-400/45 bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-200">
+                    <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
                     <div>
-                      โหมดออฟไลน์ (LocalStorage) — ยังไม่ได้ตั้งค่าคีย์ Supabase
-                      ข้อมูลเกมของคุณยังคงบันทึกอยู่ในเครื่องนี้อัตโนมัติ
+                      ยังไม่ได้ตั้งค่าคีย์ Supabase Cloud (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) — ข้อมูลในเซสชันนี้จะไม่ถูกบันทึกลงเครื่อง
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2 rounded-lg border border-sky-400/35 bg-sky-950/35 px-2.5 py-2 text-[11px] text-sky-100">
+                    <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
+                    <div>
+                      ระบบบันทึกข้อมูลเกมแบบ <strong>Cloud-Only (Supabase)</strong> — เข้าสู่ระบบเพื่อโหลดและบันทึกทีม ฮีโร่ อุปกรณ์ และประวัติการสุ่มข้ามอุปกรณ์ได้ปลอดภัย 100%
                     </div>
                   </div>
                 )}
@@ -528,17 +538,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       )}
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => {
-                        soundFX.playUiClick();
-                        onClose();
-                      }}
-                      className="w-full rounded-lg border border-slate-700/80 bg-[#0E1324] py-1.5 text-[11px] font-semibold text-slate-300 hover:border-slate-500 hover:text-white"
-                    >
-                      เล่นแบบไม่ล็อกอิน (Guest)
-                    </button>
+                    {!requireAuth && (
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => {
+                          soundFX.playUiClick();
+                          onClose();
+                        }}
+                        className="w-full rounded-lg border border-slate-700/80 bg-[#0E1324] py-1.5 text-[11px] font-semibold text-slate-300 hover:border-slate-500 hover:text-white"
+                      >
+                        ปิดหน้าต่าง
+                      </button>
+                    )}
                   </div>
                 </form>
               </div>

@@ -23,8 +23,8 @@ import {
   ALL_EQUIPMENT_SLOTS,
   EQUIPMENT_SETS,
   EQUIPMENT_SLOT_META,
+  EconomyManager,
   EquipmentManager,
-  FORGE_EQUIPMENT_GOLD_COST,
   HERO_CHARACTER_DATA,
   MAX_EQUIPMENT_LEVEL,
   MAX_SKILL_LEVEL,
@@ -33,7 +33,6 @@ import {
   formatEquipmentStatRoll,
   getSkillEffectiveHealRatio,
   getSkillEffectiveMultiplier,
-  getSkillUpgradeCost,
   normalizeHeroSkillLevels,
   type EquipmentData,
   type EquipmentRarity,
@@ -235,12 +234,16 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
     },
   ];
 
+  const skillMatBalance = EconomyManager.getBalance(profile, 'skillMaterials');
+  const equipMatBalance = EconomyManager.getBalance(profile, 'equipmentMaterials');
+  const forgeCost = EconomyManager.getEquipmentForgeCost();
+
   const passiveLevel = skillLevels.passive;
-  const passiveUpgradeCost = getSkillUpgradeCost(passiveLevel);
+  const passiveUpgradeCost = EconomyManager.getSkillUpgradeCost(passiveLevel);
   const canUpgradePassive =
     passiveLevel < MAX_SKILL_LEVEL &&
     profile.gold >= passiveUpgradeCost.gold &&
-    profile.enhancementStones >= passiveUpgradeCost.stones;
+    skillMatBalance >= passiveUpgradeCost.skillMaterials;
 
   return (
     <div
@@ -293,12 +296,12 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                 {' · '}
                 <span className="text-slate-400">{charData.role}</span>
               </p>
-              <div className="mt-1 flex items-center gap-3 font-mono text-xs tabular-nums">
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs tabular-nums">
                 <span className="font-black text-amber-200">
                   CP {formatCompactInt(breakdown.final.combatPower)}
                 </span>
-                <span className="text-[11px] text-slate-400">
-                  ทอง {formatCompactInt(profile.gold)} · หิน {formatCompactInt(profile.enhancementStones)}
+                <span className="text-[11px] text-slate-300">
+                  ทอง {formatCompactInt(profile.gold)} · ตำราสกิล {formatCompactInt(skillMatBalance)} · แร่อุปกรณ์ {formatCompactInt(equipMatBalance)}
                 </span>
               </div>
             </div>
@@ -463,19 +466,24 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={profile.gold < FORGE_EQUIPMENT_GOLD_COST}
+                    disabled={
+                      profile.gold < forgeCost.gold || equipMatBalance < forgeCost.equipmentMaterials
+                    }
                     onClick={() => {
                       soundFX.playUiClick();
                       onForgeRpgEquipment(selectedSlot);
                     }}
                     className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition ${
-                      profile.gold >= FORGE_EQUIPMENT_GOLD_COST
+                      profile.gold >= forgeCost.gold &&
+                      equipMatBalance >= forgeCost.equipmentMaterials
                         ? 'border-amber-300/70 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
                         : 'cursor-not-allowed border-white/10 bg-slate-900/60 text-slate-500'
                     }`}
                   >
                     <Hammer className="h-3.5 w-3.5" />
-                    <span>ตีเหล็กสุ่ม ({FORGE_EQUIPMENT_GOLD_COST} ทอง)</span>
+                    <span>
+                      ตีเหล็กสุ่ม ({forgeCost.gold.toLocaleString()}G · {forgeCost.equipmentMaterials}แร่)
+                    </span>
                   </button>
                 </div>
 
@@ -506,25 +514,29 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {equippedInSelectedSlot.level < MAX_EQUIPMENT_LEVEL && (
-                          <button
-                            type="button"
-                            disabled={
-                              profile.gold < EquipmentManager.getUpgradeCost(equippedInSelectedSlot)
-                            }
-                            onClick={() => {
-                              soundFX.playUpgrade();
-                              onUpgradeRpgEquipment(equippedInSelectedSlot.id);
-                            }}
-                            className={`min-h-[38px] rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold transition ${
-                              profile.gold >= EquipmentManager.getUpgradeCost(equippedInSelectedSlot)
-                                ? 'border-emerald-400/75 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
-                                : 'cursor-not-allowed border-white/10 bg-slate-900/70 text-slate-500'
-                            }`}
-                          >
-                            ตีบวก +1 ({EquipmentManager.getUpgradeCost(equippedInSelectedSlot).toLocaleString()} ทอง)
-                          </button>
-                        )}
+                        {equippedInSelectedSlot.level < MAX_EQUIPMENT_LEVEL && (() => {
+                          const upgCost = EconomyManager.getEquipmentUpgradeCost(equippedInSelectedSlot);
+                          const canUpgradeGear =
+                            profile.gold >= upgCost.gold &&
+                            equipMatBalance >= upgCost.equipmentMaterials;
+                          return (
+                            <button
+                              type="button"
+                              disabled={!canUpgradeGear}
+                              onClick={() => {
+                                soundFX.playUpgrade();
+                                onUpgradeRpgEquipment(equippedInSelectedSlot.id);
+                              }}
+                              className={`min-h-[38px] rounded-lg border px-2.5 py-1 font-mono text-[11px] font-extrabold transition ${
+                                canUpgradeGear
+                                  ? 'border-emerald-400/75 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
+                                  : 'cursor-not-allowed border-white/10 bg-slate-900/70 text-slate-500'
+                              }`}
+                            >
+                              ตีบวก +1 ({upgCost.gold.toLocaleString()}G · {upgCost.equipmentMaterials}แร่)
+                            </button>
+                          );
+                        })()}
                         <button
                           type="button"
                           onClick={() => {
@@ -633,11 +645,11 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
               {activeSkillCards.map(({ slotKey, tag, accentClass, skill, metaLine }) => {
                 const lv = skillLevels[slotKey];
                 const isMax = lv >= MAX_SKILL_LEVEL;
-                const cost = getSkillUpgradeCost(lv);
+                const cost = EconomyManager.getSkillUpgradeCost(lv);
                 const canAfford =
                   !isMax &&
                   profile.gold >= cost.gold &&
-                  profile.enhancementStones >= cost.stones;
+                  skillMatBalance >= cost.skillMaterials;
                 const effMult = getSkillEffectiveMultiplier(skill.multiplier, lv);
                 const effHeal = skill.healRatio
                   ? getSkillEffectiveHealRatio(skill.healRatio, lv)
@@ -697,7 +709,7 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                         {!isMax && (
                           <span className="font-mono text-[9px] tabular-nums opacity-90">
                             {cost.gold.toLocaleString()}G
-                            {cost.stones > 0 ? ` · ${cost.stones}หิน` : ''}
+                            {cost.skillMaterials > 0 ? ` · ${cost.skillMaterials}ตำรา` : ''}
                           </span>
                         )}
                       </button>
@@ -759,7 +771,9 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                     {passiveLevel < MAX_SKILL_LEVEL && (
                       <span className="font-mono text-[9px] tabular-nums opacity-90">
                         {passiveUpgradeCost.gold.toLocaleString()}G
-                        {passiveUpgradeCost.stones > 0 ? ` · ${passiveUpgradeCost.stones}หิน` : ''}
+                        {passiveUpgradeCost.skillMaterials > 0
+                          ? ` · ${passiveUpgradeCost.skillMaterials}ตำรา`
+                          : ''}
                       </span>
                     )}
                   </button>

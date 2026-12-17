@@ -113,4 +113,20 @@ export {
   type BossTurnDecision,
 } from './bossMechanicManager';
 export { RewardManager } from './rewardManager';
+export {
+  CURRENCY_META,
+  DAILY_SHOP_CATALOG,
+  EconomyManager,
+  FORGE_EQUIPMENT_MATERIAL_COST,
+  MILEAGE_SHOP_CATALOG,
+  type CurrencyMeta,
+  type TransactionResult,
+} from './economyManager';
+export {
+  GachaManager,
+  type GachaExecuteResult,
+  type GachaPullOutcomeItem,
+  type PullCostPreview,
+} from './gachaManager';
+
 

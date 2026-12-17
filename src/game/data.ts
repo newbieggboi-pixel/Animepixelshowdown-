@@ -3,7 +3,14 @@
 // Level Cap Breakthrough (20/40/60 -> 80) with Elemental Stones, and Elemental Raid Mode.
 
 import { EquipmentManager } from './rpg/equipmentManager';
-import type { BossRaidId, DifficultyTier, EquipmentData, HeroSkillLevels } from './rpg/types';
+import type {
+  BossRaidId,
+  DifficultyTier,
+  EquipmentData,
+  HeroSkillLevels,
+  SummonHistoryEntry,
+  TeamPreset,
+} from './rpg/types';
 
 export type ElementType = 'Fire' | 'Water' | 'Wind' | 'Light' | 'Dark';
 export type RarityType = 'R' | 'SR' | 'SSR' | 'UR' | 'SECRET';
@@ -776,9 +783,21 @@ export interface PlayerProfile {
   eventLelouchClaimed: boolean; // Free Special Event SECRET hero claim flag
   eventGokuAwakeClaimed: boolean; // Event GOKU (Own Goku God -> Claim Awake Stone x1) flag
   lastAfkClaimTimestamp: number; // Timestamp (ms) of last passive AFK Chest claim (or initial creation)
-  lastSavedTimestamp: number; // Timestamp (ms) of last local/cloud save (for offline Welcome Back check)
+  lastSavedTimestamp: number; // Timestamp (ms) of last cloud save (for offline Welcome Back check)
   quickAfkCountToday: number; // 0..3 daily Quick-Farm 2h uses
   quickAfkDateKey: string; // Local YYYY-MM-DD for Quick-Farm daily reset
+  /** Phase 5 Unified Economy, Gacha History & Team Presets */
+  summonTickets: number; // ตั๋วอัญเชิญมาตรฐาน (Standard & Rate-Up)
+  heroShards: number; // เศษฮีโร่สากล (ใช้อัปดาวฮีโร่ใดก็ได้)
+  skillMaterials: number; // ตำราอัปสกิล 5 ช่อง
+  equipmentMaterials: number; // แร่ตีบวก/หลอมอุปกรณ์ 6 ช่อง
+  arenaMedals: number; // เหรียญอารีน่า
+  eventTokens: number; // โทเคนกิจกรรม
+  mileage: number; // แต้มไมล์เลจถาวร (+1 ต่อการสุ่ม 1 ครั้ง ไม่มีวันหมดอายุ)
+  summonHistory: SummonHistoryEntry[]; // ประวัติการสุ่ม 50 ครั้งล่าสุด
+  shopDailyDateKey: string; // Local YYYY-MM-DD สำหรับรีเซ็ตร้านค้ารายวัน
+  shopDailyPurchased: Record<string, number>; // จำนวนที่ซื้อไปแล้ววันนี้ต่อ itemId
+  teamPresets: TeamPreset[]; // พรีเซ็ตทีมรบสูงสุด 5 ทีม
   settings: {
     speed: 1 | 2 | 3;
     autoBattle: boolean;
@@ -5977,6 +5996,24 @@ export function createStarterProfile(): PlayerProfile {
     lastSavedTimestamp: Date.now(),
     quickAfkCountToday: 0,
     quickAfkDateKey: getLocalDateKey(),
+    summonTickets: 10,
+    heroShards: 0,
+    skillMaterials: 15,
+    equipmentMaterials: 15,
+    arenaMedals: 0,
+    eventTokens: 0,
+    mileage: 0,
+    summonHistory: [],
+    shopDailyDateKey: getLocalDateKey(),
+    shopDailyPurchased: {},
+    teamPresets: [
+      {
+        id: 'preset-1',
+        name: 'ทีมหลัก 1',
+        heroIds: ['GoldenWarrior'],
+        formation: '2-3',
+      },
+    ],
     settings: {
       speed: 1,
       autoBattle: true,
@@ -5988,8 +6025,6 @@ export function createStarterProfile(): PlayerProfile {
     },
   };
 }
-
-export const STORAGE_KEY = 'anime_pixel_moon_legends_save_v6';
 
 function resolveHeroId(rawId: string): string | null {
   if (HEROES[rawId]) return rawId;
@@ -6445,6 +6480,122 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         /^\d{4}-\d{2}-\d{2}$/.test(parsed.quickAfkDateKey)
           ? parsed.quickAfkDateKey
           : base.quickAfkDateKey,
+      summonTickets: Math.max(
+        0,
+        Math.floor(
+          Number(parsed.summonTickets !== undefined ? parsed.summonTickets : base.summonTickets) || 0
+        )
+      ),
+      heroShards: Math.max(0, Math.floor(Number(parsed.heroShards ?? 0) || 0)),
+      skillMaterials: (() => {
+        if (parsed.skillMaterials !== undefined) {
+          return Math.max(0, Math.floor(Number(parsed.skillMaterials) || 0));
+        }
+        const legacyEnh = Math.max(0, Math.floor(Number(parsed.enhancementStones ?? 0) || 0));
+        return Math.max(base.skillMaterials, legacyEnh);
+      })(),
+      equipmentMaterials:
+        parsed.equipmentMaterials !== undefined
+          ? Math.max(0, Math.floor(Number(parsed.equipmentMaterials) || 0))
+          : base.equipmentMaterials,
+      arenaMedals: Math.max(0, Math.floor(Number(parsed.arenaMedals ?? 0) || 0)),
+      eventTokens: Math.max(0, Math.floor(Number(parsed.eventTokens ?? 0) || 0)),
+      mileage: Math.max(0, Math.floor(Number(parsed.mileage ?? 0) || 0)),
+      summonHistory: Array.isArray(parsed.summonHistory)
+        ? parsed.summonHistory
+            .filter(
+              (entry): entry is SummonHistoryEntry =>
+                Boolean(entry) &&
+                typeof entry === 'object' &&
+                typeof entry.heroId === 'string' &&
+                Boolean(HEROES[entry.heroId])
+            )
+            .slice(0, 50)
+            .map((entry, idx) => ({
+              id: typeof entry.id === 'string' && entry.id.trim() ? entry.id : `sum-${idx}-${Date.now()}`,
+              timestamp: Number.isFinite(Number(entry.timestamp)) ? Number(entry.timestamp) : Date.now(),
+              bannerType:
+                entry.bannerType === 'limited' || entry.bannerType === 'rateup'
+                  ? entry.bannerType
+                  : 'standard',
+              bannerNameThai:
+                typeof entry.bannerNameThai === 'string' && entry.bannerNameThai.trim()
+                  ? entry.bannerNameThai
+                  : 'ตู้สุ่ม',
+              heroId: entry.heroId,
+              rarity: HEROES[entry.heroId].rarity,
+              isNew: Boolean(entry.isNew),
+              shardsGained: Math.max(0, Math.floor(Number(entry.shardsGained ?? 0) || 0)),
+            }))
+        : [],
+      shopDailyDateKey:
+        typeof parsed.shopDailyDateKey === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(parsed.shopDailyDateKey)
+          ? parsed.shopDailyDateKey
+          : base.shopDailyDateKey,
+      shopDailyPurchased: (() => {
+        const todayKey = getLocalDateKey();
+        if (parsed.shopDailyDateKey !== todayKey) return {};
+        const out: Record<string, number> = {};
+        if (parsed.shopDailyPurchased && typeof parsed.shopDailyPurchased === 'object') {
+          for (const [k, v] of Object.entries(parsed.shopDailyPurchased)) {
+            const qty = Math.max(0, Math.floor(Number(v) || 0));
+            if (qty > 0) out[k] = qty;
+          }
+        }
+        return out;
+      })(),
+      teamPresets: (() => {
+        if (!Array.isArray(parsed.teamPresets) || parsed.teamPresets.length === 0) {
+          return [
+            {
+              id: 'preset-1',
+              name: 'ทีมหลัก 1',
+              heroIds: [...equippedSquad],
+              formation:
+                parsed.settings?.formation === '2-3' ||
+                parsed.settings?.formation === '3-2' ||
+                parsed.settings?.formation === '1-4' ||
+                parsed.settings?.formation === '4-1'
+                  ? parsed.settings.formation
+                  : '2-3',
+            },
+          ];
+        }
+        const out: TeamPreset[] = [];
+        for (let i = 0; i < Math.min(5, parsed.teamPresets.length); i++) {
+          const p = parsed.teamPresets[i];
+          if (!p || typeof p !== 'object') continue;
+          const validIds = Array.isArray(p.heroIds)
+            ? Array.from(
+                new Set(
+                  p.heroIds
+                    .map((rawId) => resolveHeroId(String(rawId ?? '')))
+                    .filter((id): id is string => Boolean(id && ownedHeroes[id]))
+                )
+              ).slice(0, 5)
+            : [];
+          const form =
+            p.formation === '2-3' ||
+            p.formation === '3-2' ||
+            p.formation === '1-4' ||
+            p.formation === '4-1'
+              ? p.formation
+              : '2-3';
+          out.push({
+            id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `preset-${i + 1}`,
+            name:
+              typeof p.name === 'string' && p.name.trim()
+                ? p.name.trim().slice(0, 20)
+                : `ทีม ${i + 1}`,
+            heroIds: validIds.length > 0 ? validIds : [...equippedSquad],
+            formation: form,
+          });
+        }
+        return out.length > 0
+          ? out
+          : [{ id: 'preset-1', name: 'ทีมหลัก 1', heroIds: [...equippedSquad], formation: '2-3' }];
+      })(),
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,
         autoBattle: parsed.settings?.autoBattle !== false,
@@ -6467,29 +6618,6 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
     return syncEvoKeyRegen(refreshQuestResets(normalized));
   } catch {
     return base;
-  }
-}
-
-export function loadSavedProfile(): PlayerProfile {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createStarterProfile();
-    const parsed = JSON.parse(raw) as unknown;
-    return normalizeProfile(parsed);
-  } catch {
-    return createStarterProfile();
-  }
-}
-
-export function saveProfile(profile: PlayerProfile): void {
-  try {
-    const payload: PlayerProfile = {
-      ...profile,
-      lastSavedTimestamp: Date.now(),
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota issues
   }
 }
 

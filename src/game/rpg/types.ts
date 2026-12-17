@@ -423,7 +423,11 @@ export interface RewardBundle {
   gems: number;
   accountExp: number;
   limitedTickets: number;
+  summonTickets?: number;
   enhancementStones: number;
+  skillMaterials?: number;
+  equipmentMaterials?: number;
+  heroShards?: number;
   elementalStones: Partial<Record<ElementType, number>>;
   equipmentDrops: EquipmentData[];
   firstClearTriggered?: boolean;
@@ -431,3 +435,96 @@ export interface RewardBundle {
   sweepCount?: number;
   summaryLinesThai: string[];
 }
+
+// ==================== Phase 5: Gacha (3 Banners), Economy, Shop & Cloud-Only Save ====================
+
+export type BannerType = 'standard' | 'rateup' | 'limited';
+
+export interface BannerRatesSpec {
+  R: number;
+  SR: number;
+  SSR: number;
+  UR: number;
+}
+
+export interface BannerData {
+  id: string;
+  type: BannerType;
+  nameEn: string;
+  nameThai: string;
+  subtitleThai: string;
+  ticketCurrency: 'summonTickets' | 'limitedTickets';
+  gemCostSingle: number;
+  gemCostTen: number;
+  featuredHeroIds: string[];
+  rates: BannerRatesSpec;
+  hardPityLimit: number;
+  softPityStart: number;
+  ssrPityLimit: number;
+  mileagePerPull: number;
+  heroPoolIds: string[];
+  countdownEndMs?: number;
+  countdownLabelThai?: string;
+  isActive: boolean;
+}
+
+export interface SummonHistoryEntry {
+  id: string;
+  timestamp: number;
+  bannerType: BannerType;
+  bannerNameThai: string;
+  heroId: string;
+  rarity: RpgRarity;
+  isNew: boolean;
+  shardsGained: number;
+}
+
+export type EconomyCurrencyKey =
+  | 'gold'
+  | 'gems'
+  | 'summonTickets'
+  | 'limitedTickets'
+  | 'heroShards'
+  | 'skillMaterials'
+  | 'equipmentMaterials'
+  | 'arenaMedals'
+  | 'eventTokens'
+  | 'mileage';
+
+export type CurrencyWallet = Record<EconomyCurrencyKey, number>;
+
+export interface MileageShopItem {
+  id: string;
+  kind: 'hero' | 'shards' | 'equipment';
+  nameThai: string;
+  subtitleThai: string;
+  mileageCost: number;
+  heroId?: string;
+  heroShardsQty?: number;
+  equipmentRarity?: EquipmentRarity;
+  equipmentSetId?: EquipmentSetId;
+  accentHex: string;
+}
+
+export interface DailyShopItem {
+  id: string;
+  nameThai: string;
+  subtitleThai: string;
+  currency: 'gold' | 'gems';
+  price: number;
+  dailyLimit: number;
+  rewardCurrency: 'summonTickets' | 'skillMaterials' | 'equipmentMaterials' | 'heroShards';
+  rewardQty: number;
+  badgeThai?: string;
+  accentHex: string;
+}
+
+export interface TeamPreset {
+  id: string;
+  name: string;
+  heroIds: string[];
+  formation: '2-3' | '3-2' | '1-4' | '4-1';
+}
+
+export type CloudSaveStatus = 'signed_out' | 'loading' | 'saving' | 'saved' | 'error';
+

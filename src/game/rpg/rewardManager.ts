@@ -71,7 +71,10 @@ export const RewardManager = {
     let gems = stageData.drops.gems ?? 10;
     const accountExp = stageData.drops.exp;
     let limitedTickets = 0;
+    let summonTickets = 0;
     const enhancementStones = stageData.drops.enhancementStones ?? 1;
+    const skillMaterials = enhancementStones;
+    const equipmentMaterials = params.difficulty === 'Nightmare' ? 3 : params.difficulty === 'Hard' ? 2 : 1;
     const elDrop = stageData.drops.elementalStones;
     const elementalStones: Partial<Record<ElementType, number>> = elDrop
       ? { [elDrop.element]: elDrop.count }
@@ -81,6 +84,7 @@ export const RewardManager = {
     if (params.isFirstClear) {
       gems += stageData.firstClearDrops.gems;
       limitedTickets += stageData.firstClearDrops.limitedTickets;
+      summonTickets += stageData.isBossStage ? 1 : 0;
       if (stageData.firstClearDrops.guaranteedEquipmentRarity) {
         equipmentDrops.push(
           EquipmentManager.generateEquipmentItem(
@@ -98,10 +102,13 @@ export const RewardManager = {
       `ทอง +${gold.toLocaleString()}`,
       `เพชร +${gems.toLocaleString()}${params.isFirstClear ? ' (รวมเคลียร์ครั้งแรก)' : ''}`,
       `EXP +${accountExp.toLocaleString()}`,
-      `หินตีบวก +${enhancementStones}`,
+      `ตำราสกิล +${skillMaterials} · แร่อุปกรณ์ +${equipmentMaterials}`,
     ];
     if (elDrop) {
       summaryLinesThai.push(`หินธาตุ${ELEMENT_INFO[elDrop.element].nameThai} +${elDrop.count}`);
+    }
+    if (summonTickets > 0) {
+      summaryLinesThai.push(`ตั๋วอัญเชิญ +${summonTickets}`);
     }
     if (limitedTickets > 0) {
       summaryLinesThai.push(`ตั๋วอัญเชิญลิมิเต็ด +${limitedTickets}`);
@@ -117,7 +124,10 @@ export const RewardManager = {
       gems,
       accountExp,
       limitedTickets,
+      summonTickets,
       enhancementStones,
+      skillMaterials,
+      equipmentMaterials,
       elementalStones,
       equipmentDrops,
       firstClearTriggered: params.isFirstClear,
@@ -178,7 +188,11 @@ export const RewardManager = {
       gems,
       accountExp,
       limitedTickets: 0,
+      summonTickets: 0,
       enhancementStones,
+      skillMaterials: enhancementStones,
+      equipmentMaterials:
+        params.count * (params.difficulty === 'Nightmare' ? 3 : params.difficulty === 'Hard' ? 2 : 1),
       elementalStones,
       equipmentDrops,
       sweepCount: params.count,
@@ -202,8 +216,10 @@ export const RewardManager = {
       (params.isFirstClearTier ? (params.difficulty === 'Nightmare' ? 220 : params.difficulty === 'Hard' ? 130 : 80) : 0);
     const accountExp = Math.round(320 * mult);
     const enhancementStones = params.difficulty === 'Nightmare' ? 8 : params.difficulty === 'Hard' ? 5 : 3;
+    const equipmentMaterials = params.difficulty === 'Nightmare' ? 10 : params.difficulty === 'Hard' ? 6 : 4;
     const elementalStoneCount = params.difficulty === 'Nightmare' ? 6 : params.difficulty === 'Hard' ? 4 : 2;
     const limitedTickets = params.isFirstClearTier && params.difficulty === 'Nightmare' ? 1 : 0;
+    const summonTickets = params.isFirstClearTier ? 1 : 0;
 
     const rarityPool: EquipmentRarity[] =
       params.difficulty === 'Nightmare'
@@ -226,9 +242,12 @@ export const RewardManager = {
     const summaryLinesThai: string[] = [
       `พิชิต ${bossDef.nameThai} (${diffCfg.shortThai})`,
       `ทอง +${gold.toLocaleString()} · เพชร +${gems.toLocaleString()} · EXP +${accountExp.toLocaleString()}`,
-      `หินตีบวก +${enhancementStones} · หินธาตุ${ELEMENT_INFO[bossDef.element].nameThai} +${elementalStoneCount}`,
+      `ตำราสกิล +${enhancementStones} · แร่อุปกรณ์ +${equipmentMaterials} · หินธาตุ${ELEMENT_INFO[bossDef.element].nameThai} +${elementalStoneCount}`,
       `อุปกรณ์ 6 ช่อง: ${equipmentDrops.map((e) => `[${e.rarity}] ${e.nameThai}`).join(', ')}`,
     ];
+    if (summonTickets > 0) {
+      summaryLinesThai.push(`โบนัสเคลียร์ครั้งแรก: ตั๋วอัญเชิญ +${summonTickets}`);
+    }
     if (limitedTickets > 0) {
       summaryLinesThai.push(`โบนัสเคลียร์ Nightmare ครั้งแรก: ตั๋วอัญเชิญลิมิเต็ด +${limitedTickets}`);
     }
@@ -238,7 +257,10 @@ export const RewardManager = {
       gems,
       accountExp,
       limitedTickets,
+      summonTickets,
       enhancementStones,
+      skillMaterials: enhancementStones,
+      equipmentMaterials,
       elementalStones: { [bossDef.element]: elementalStoneCount },
       equipmentDrops,
       firstClearTriggered: params.isFirstClearTier,
@@ -319,7 +341,10 @@ export const RewardManager = {
       gems,
       accountExp,
       limitedTickets: 0,
+      summonTickets: params.isFirstClearTier ? 1 : 0,
       enhancementStones,
+      skillMaterials: enhancementStones,
+      equipmentMaterials: count * (params.difficulty === 'Nightmare' ? 6 : params.difficulty === 'Hard' ? 4 : 2),
       elementalStones: { [params.element]: elementStoneCount },
       equipmentDrops,
       firstClearTriggered: params.isFirstClearTier,
@@ -335,6 +360,9 @@ export const RewardManager = {
     const gems = cfg.rewardPreview.gems ?? 30;
     const accountExp = cfg.rewardPreview.exp;
     const enhancementStones = cfg.rewardPreview.enhancementStones ?? 2;
+    const equipmentMaterials = cfg.isBossFloor ? 6 : 3;
+    const summonTickets = cfg.isBossFloor ? 1 : 0;
+    const heroShards = cfg.isBossFloor ? 5 : 0;
     const limitedTickets = cfg.rewardPreview.limitedTickets ?? 0;
     const elDrop = cfg.rewardPreview.elementalStones;
     const elementalStones: Partial<Record<ElementType, number>> = elDrop
@@ -350,10 +378,13 @@ export const RewardManager = {
     const summaryLinesThai: string[] = [
       `ผ่าน ${cfg.titleThai}`,
       `ทอง +${gold.toLocaleString()} · เพชร +${gems.toLocaleString()} · EXP +${accountExp.toLocaleString()}`,
-      `หินตีบวก +${enhancementStones}`,
+      `ตำราสกิล +${enhancementStones} · แร่อุปกรณ์ +${equipmentMaterials}`,
     ];
     if (elDrop) {
       summaryLinesThai.push(`หินธาตุ${ELEMENT_INFO[elDrop.element].nameThai} +${elDrop.count}`);
+    }
+    if (summonTickets > 0) {
+      summaryLinesThai.push(`โบนัสชั้นบอส: ตั๋วอัญเชิญ +${summonTickets} · เศษฮีโร่สากล +${heroShards}`);
     }
     if (limitedTickets > 0) {
       summaryLinesThai.push(`โบนัสชั้นบอส: ตั๋วอัญเชิญลิมิเต็ด +${limitedTickets}`);
@@ -369,7 +400,11 @@ export const RewardManager = {
       gems,
       accountExp,
       limitedTickets,
+      summonTickets,
       enhancementStones,
+      skillMaterials: enhancementStones,
+      equipmentMaterials,
+      heroShards,
       elementalStones,
       equipmentDrops,
       summaryLinesThai,
@@ -478,12 +513,20 @@ export const RewardManager = {
     const leadHero = leadHeroId ? HEROES[leadHeroId] : undefined;
     const squadHeroSummary = leadHero ? leadHero.nameThai : undefined;
 
+    const gainedSkillMat = bundle.skillMaterials ?? bundle.enhancementStones;
+    const nextSkillMat =
+      Math.max(0, prev.skillMaterials ?? prev.enhancementStones ?? 0) + gainedSkillMat;
+
     const nextProfile: PlayerProfile = {
       ...prev,
       gold: prev.gold + bundle.gold,
       gems: prev.gems + bundle.gems + levelUpBonusGems,
       limitedTickets: (prev.limitedTickets ?? 0) + bundle.limitedTickets,
-      enhancementStones: prev.enhancementStones + bundle.enhancementStones,
+      summonTickets: (prev.summonTickets ?? 0) + (bundle.summonTickets ?? 0),
+      enhancementStones: nextSkillMat,
+      skillMaterials: nextSkillMat,
+      equipmentMaterials: (prev.equipmentMaterials ?? 0) + (bundle.equipmentMaterials ?? 0),
+      heroShards: (prev.heroShards ?? 0) + (bundle.heroShards ?? 0),
       elementalStones: nextElementalStones,
       level: nextLevel,
       exp: nextExp,

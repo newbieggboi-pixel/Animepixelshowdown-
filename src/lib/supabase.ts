@@ -112,11 +112,6 @@ export function checkSupabaseOAuthUrlError(): string | null {
   if (!oauthUrlErrorAlerted) {
     oauthUrlErrorAlerted = true;
     try {
-      window.alert(fullMessage);
-    } catch {
-      // Ignore if blocked in sandboxed iframe; caller can also display toast
-    }
-    try {
       // Remove stale OAuth error params from URL bar so refresh does not re-trigger
       window.history.replaceState(null, '', window.location.pathname);
     } catch {

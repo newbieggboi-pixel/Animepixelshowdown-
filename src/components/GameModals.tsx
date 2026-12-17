@@ -24,6 +24,10 @@ import {
   Shield,
   Package,
   BookOpen,
+  ShoppingBag,
+  History,
+  Eye,
+  Ticket,
 } from 'lucide-react';
 import {
   GUEST_DISPLAY_NAME,
@@ -120,7 +124,16 @@ import { GachaCutscene } from './GachaCutscene';
 import { ModeSelectionModal } from './ModeSelectionModal';
 import { UnitDetailsModal } from './UnitDetailsModal';
 import { DiagonalCutInOverlay } from './DiagonalCutInOverlay';
-import type { BossRaidId, DifficultyTier } from '../game/rpg';
+import { ShopModal } from './ShopModal';
+import {
+  CURRENCY_META,
+  GachaManager,
+  HERO_CHARACTER_DATA,
+  RPG_CLASS_META,
+  type BossRaidId,
+  type DifficultyTier,
+  type TeamPreset,
+} from '../game/rpg';
 
 const GACHA_ALTAR_BG = '/src/assets/images/gacha_astral_altar_1796804545294.jpg';
 const ALL_ELEMENTS: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
@@ -185,6 +198,7 @@ export type GameTab =
   | 'Leaderboard'
   | 'Events'
   | 'Collection'
+  | 'Shop'
   | 'AFK';
 
 function formatGearStatSummary(gear: GearInstance): string {
@@ -355,6 +369,11 @@ interface GameModalsProps {
   onQuickAfkFarm: () => AfkClaimSummaryResult | null;
   onClaimCollectionHero: (heroId: string) => number;
   onClaimAllCollection: () => { count: number; totalGems: number };
+  onBuyDailyShopItem: (itemId: string) => void;
+  onExchangeMileageItem: (itemId: string) => void;
+  teamPresets?: TeamPreset[];
+  onSaveTeamPreset?: (slotIdx: number) => void;
+  onApplyTeamPreset?: (presetId: string) => void;
 }
 
 export const GameModals: React.FC<GameModalsProps> = ({
@@ -431,6 +450,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onQuickAfkFarm,
   onClaimCollectionHero,
   onClaimAllCollection,
+  onBuyDailyShopItem,
+  onExchangeMileageItem,
+  teamPresets,
+  onSaveTeamPreset,
+  onApplyTeamPreset,
 }) => {
   const [selectedTraitHeroId, setSelectedTraitHeroId] = useState<string>(
     () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'GoldenWarrior'
@@ -492,6 +516,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
   const [afkNowMs, setAfkNowMs] = useState<number>(() => Date.now());
   const [lastAfkResult, setLastAfkResult] = useState<AfkClaimSummaryResult | null>(null);
   const [showGachaRateInfo, setShowGachaRateInfo] = useState<boolean>(false);
+  const [showSummonHistory, setShowSummonHistory] = useState<boolean>(false);
+  const [previewGachaHeroId, setPreviewGachaHeroId] = useState<string | null>(null);
 
   useEffect(() => {
     if (activeTab !== 'Summon') return;
@@ -624,6 +650,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
           onBuyEvoKey={onBuyEvoKey}
           onOpenEvoDungeon={() => onSwitchTab?.('Modes')}
           onOpenHeroDetail={onOpenHeroDetail}
+          teamPresets={teamPresets}
+          onSaveTeamPreset={onSaveTeamPreset}
+          onApplyTeamPreset={onApplyTeamPreset}
           shakingGearUid={shakingGearUid}
           enhanceFeedback={enhanceFeedback}
         />
@@ -644,6 +673,8 @@ export const GameModals: React.FC<GameModalsProps> = ({
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {activeTab === 'Collection' ? (
                   <BookOpen className="h-5 w-5 text-amber-300" />
+                ) : activeTab === 'Shop' ? (
+                  <ShoppingBag className="h-5 w-5 text-amber-300" />
                 ) : (
                   <PixelUiIcon
                     src={
@@ -677,6 +708,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
                   {activeTab === 'Events' && 'อีเวนท์พิเศษ (EVENTS)'}
                   {activeTab === 'Collection' && 'คอลเล็กชันฮีโร่ (HERO COLLECTION)'}
+                  {activeTab === 'Shop' && 'ร้านค้าไมล์เลจ & สินค้ารายวัน'}
                 </h2>
                 {activeTab === 'Bag' && (
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 tabular-nums">
@@ -690,6 +722,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 )}
                 {activeTab === 'Summon' && (
                   <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-purple-200 tabular-nums">
+                    <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/50 bg-violet-950/55 px-1.5 py-0.5 text-violet-200">
+                      <Ticket className="h-3.5 w-3.5 text-violet-300" />
+                      <span>ตั๋วสุ่ม {(profile.summonTickets ?? 0).toLocaleString()}</span>
+                    </span>
                     <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-950/55 px-1.5 py-0.5 text-rose-200">
                       <img
                         src={ITEM_ICON_URLS.limitedTicket}
@@ -700,11 +736,23 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       />
                       <span>ตั๋วลิมิเต็ด {(profile.limitedTickets ?? 0).toLocaleString()}</span>
                     </span>
-                    <span className="text-[#E6C786]/40">·</span>
                     <span className="inline-flex items-center gap-1 text-sky-200">
                       <CurrencyKitIcon kind="gem" size={14} />
                       {profile.gems.toLocaleString()}
                     </span>
+                    <span className="text-[#E6C786]/40">·</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        onSwitchTab?.('Shop');
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-yellow-400/50 bg-yellow-950/45 px-1.5 py-0.5 text-yellow-200 hover:bg-yellow-900/55"
+                      title="ไปร้านค้าแลกไมล์เลจ"
+                    >
+                      <ShoppingBag className="h-3 w-3 text-yellow-300" />
+                      <span>ไมล์ {(profile.mileage ?? 0).toLocaleString()}</span>
+                    </button>
                     <span className="text-[#E6C786]/40">·</span>
                     <span>
                       UR {profile.urPityCount}/{UR_PITY_THRESHOLD}
@@ -781,6 +829,21 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     </span>
                   );
                 })()}
+                {activeTab === 'Shop' && (
+                  <span className="inline-flex items-center gap-2 font-mono text-[11px] font-bold text-yellow-200 tabular-nums">
+                    <span>ไมล์เลจ {(profile.mileage ?? 0).toLocaleString()}</span>
+                    <span className="text-[#E6C786]/40">·</span>
+                    <span className="inline-flex items-center gap-1 text-[#FFF2CC]">
+                      <CurrencyKitIcon kind="gold" size={14} />
+                      {profile.gold.toLocaleString()}
+                    </span>
+                    <span className="text-[#E6C786]/40">·</span>
+                    <span className="inline-flex items-center gap-1 text-sky-200">
+                      <CurrencyKitIcon kind="gem" size={14} />
+                      {profile.gems.toLocaleString()}
+                    </span>
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -831,14 +894,64 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   actionLabel?: string;
                 }[] = [
                   {
+                    id: 'mat_summon_ticket',
+                    nameThai: CURRENCY_META.summonTickets.labelThai,
+                    qty: profile.summonTickets ?? 0,
+                    rarity: 'SSR',
+                    subtitle: CURRENCY_META.summonTickets.descriptionThai,
+                    iconUrl: ITEM_ICON_URLS.limitedTicket,
+                    targetTab: 'Summon',
+                    actionLabel: 'ไปสุ่มฮีโร่',
+                  },
+                  {
                     id: 'mat_limited_ticket',
-                    nameThai: 'ตั๋วอัญเชิญลิมิเต็ด',
+                    nameThai: CURRENCY_META.limitedTickets.labelThai,
                     qty: profile.limitedTickets ?? 0,
                     rarity: 'UR',
                     subtitle: 'ใช้สุ่มตู้ลิมิเต็ด Fenghuang แทนเพชร (1 ใบ/สุ่ม)',
                     iconUrl: ITEM_ICON_URLS.limitedTicket,
                     targetTab: 'Summon',
                     actionLabel: 'ไปสุ่มตู้ลิมิเต็ด',
+                  },
+                  {
+                    id: 'mat_mileage',
+                    nameThai: CURRENCY_META.mileage.labelThai,
+                    qty: profile.mileage ?? 0,
+                    rarity: 'UR',
+                    subtitle: CURRENCY_META.mileage.descriptionThai,
+                    iconUrl: ITEM_ICON_URLS.starFragment,
+                    targetTab: 'Shop',
+                    actionLabel: 'ไปร้านไมล์เลจ',
+                  },
+                  {
+                    id: 'mat_universal_shard',
+                    nameThai: CURRENCY_META.heroShards.labelThai,
+                    qty: profile.heroShards ?? 0,
+                    rarity: 'SSR',
+                    subtitle: CURRENCY_META.heroShards.descriptionThai,
+                    iconUrl: ITEM_ICON_URLS.soulShard,
+                    targetTab: 'Heroes',
+                    actionLabel: 'ไปอัปดาวฮีโร่',
+                  },
+                  {
+                    id: 'mat_skill_mat',
+                    nameThai: CURRENCY_META.skillMaterials.labelThai,
+                    qty: profile.skillMaterials ?? profile.enhancementStones ?? 0,
+                    rarity: 'SR',
+                    subtitle: CURRENCY_META.skillMaterials.descriptionThai,
+                    iconUrl: ITEM_ICON_URLS.enhanceStone,
+                    targetTab: 'Heroes',
+                    actionLabel: 'ไปอัปสกิล',
+                  },
+                  {
+                    id: 'mat_equip_mat',
+                    nameThai: CURRENCY_META.equipmentMaterials.labelThai,
+                    qty: profile.equipmentMaterials ?? 0,
+                    rarity: 'SR',
+                    subtitle: CURRENCY_META.equipmentMaterials.descriptionThai,
+                    iconUrl: ITEM_ICON_URLS.enhanceStone,
+                    targetTab: 'Heroes',
+                    actionLabel: 'ไปตีบวก/หลอม',
                   },
                   {
                     id: 'mat_awake_stone',
@@ -873,14 +986,6 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     iconUrl: ITEM_ICON_URLS.evoKey,
                     targetTab: 'Modes',
                     actionLabel: 'ไปดันเจี้ยน',
-                  },
-                  {
-                    id: 'mat_enhance',
-                    nameThai: 'หินตีบวกพื้นฐาน',
-                    qty: profile.enhancementStones ?? 0,
-                    rarity: 'R',
-                    subtitle: 'ฟาร์มจากด่านเนื้อเรื่อง',
-                    iconUrl: ITEM_ICON_URLS.enhanceStone,
                   },
                   {
                     id: 'mat_trait',
@@ -1321,11 +1426,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 const nextRoleInfo = HERO_ROLE_INFO[nextHourlyHero.role];
                 const stdRates = GACHA_BANNER_RATES.standard;
                 const limRates = GACHA_BANNER_RATES.limited;
+                const bannerSpecs = GachaManager.getAllBanners(profile, bannerNowMs);
+                const activeBannerSpec =
+                  bannerSpecs.find((b) => b.type === summonBanner) ?? bannerSpecs[0];
+                const pull1Cost = GachaManager.getPullCostInfo(profile, summonBanner, 1);
+                const pull10Cost = GachaManager.getPullCostInfo(profile, summonBanner, 10);
                 const isLimitedClosed = summonBanner === 'limited' && !countdown.isActive;
                 const sharedPityPct = Math.min(
                   100,
                   (profile.urPityCount / UR_PITY_THRESHOLD) * 100
                 );
+                const summonHistoryList = profile.summonHistory ?? [];
 
                 return (
                 <div className="space-y-3">
@@ -1510,16 +1621,27 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-200/95 drop-shadow">
                                 จักรพรรดินีฟีนิกซ์สุดเอ็กซ์คลูซีฟ — มาพร้อมสไปรต์พิกเซล 16 เฟรมและเอฟเฟกต์เพลิงฟีนิกซ์ 20 เฟรม (รับได้เฉพาะตู้ลิมิเต็ด 7 วันนี้เท่านั้น!)
                               </p>
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-semibold text-amber-200">
-                                <span>
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <span className="text-[10.5px] font-semibold text-amber-200">
                                   ท่าไม้ตาย: {limitedHero?.ultimateNameThai}
                                 </span>
                                 <span aria-hidden="true" className="text-white/30">·</span>
-                                <span className={profile.limitedGuaranteeNextUr ? 'text-emerald-300' : 'text-rose-200'}>
+                                <span className={profile.limitedGuaranteeNextUr ? 'text-[10.5px] font-semibold text-emerald-300' : 'text-[10.5px] font-semibold text-rose-200'}>
                                   {profile.limitedGuaranteeNextUr
                                     ? 'การันตีเฟิ่งหวง 100% รอบ UR ถัดไป'
                                     : 'โอกาสหน้าตู้ 50% (การันตีเมื่อหลุดเรท)'}
                                 </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playUiClick();
+                                    setPreviewGachaHeroId(LIMITED_BANNER_HERO_ID);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-amber-300/60 bg-black/65 px-2 py-0.5 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25"
+                                >
+                                  <Eye className="h-3 w-3" />
+                                  <span>ดูสกิล &amp; สเตตัส</span>
+                                </button>
                               </div>
                             </div>
 
@@ -1572,15 +1694,25 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             {/* Featured Permanent UR Lineup */}
                             <div className="my-auto flex flex-wrap items-center justify-center gap-2.5 py-2">
                               {standardUrHeroes.slice(0, 5).map((h) => (
-                                <div
+                                <button
                                   key={h.id}
-                                  className="flex flex-col items-center rounded-xl border border-amber-400/30 bg-[#0D1328]/85 px-2.5 py-2 backdrop-blur-xs"
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playUiClick();
+                                    setPreviewGachaHeroId(h.id);
+                                  }}
+                                  className="group flex flex-col items-center rounded-xl border border-amber-400/30 bg-[#0D1328]/85 px-2.5 py-2 backdrop-blur-xs transition hover:border-amber-300/80 hover:bg-[#171E3D]"
+                                  title={`ดูสกิลและค่าสเตตัส ${h.nameThai}`}
                                 >
                                   <PixelHeroSprite heroId={h.id} size={56} facing="right" animated />
                                   <span className="mt-1 max-w-[82px] truncate font-display text-[10px] font-bold text-amber-100">
                                     {h.nameThai}
                                   </span>
-                                </div>
+                                  <span className="mt-0.5 inline-flex items-center gap-0.5 text-[9px] text-amber-300/85 group-hover:text-amber-200">
+                                    <Eye className="h-2.5 w-2.5" />
+                                    <span>ดูสกิล</span>
+                                  </span>
+                                </button>
                               ))}
                             </div>
 
@@ -1689,7 +1821,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                   <div className="truncate text-[10.5px] font-semibold text-amber-200">
                                     ท่าไม้ตาย: {featuredHourlyHero.ultimateNameThai}
                                   </div>
-                                  <div className="text-[10.5px] font-semibold">
+                                  <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10.5px] font-semibold">
                                     <span
                                       className={
                                         profile.rateUpGuaranteeNextUr
@@ -1701,6 +1833,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                         ? `การันตีหน้าตู้: UR ถัดไปได้ ${featuredHourlyHero.nameThai} 100%!`
                                         : 'โอกาสหน้าตู้ 50% เมื่อได้ UR (หลุดเรทการันตี 100% รอบถัดไป)'}
                                     </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        soundFX.playUiClick();
+                                        setPreviewGachaHeroId(featuredHourlyHero.id);
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-cyan-300/60 bg-slate-950/75 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/20"
+                                    >
+                                      <Eye className="h-3 w-3" />
+                                      <span>ดูสกิล &amp; สเตตัส</span>
+                                    </button>
                                   </div>
                                 </div>
                               </div>
@@ -1713,7 +1856,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                     รอบถัดไป ({hourlyBanner.rotationIndex + 1}/{hourlyBanner.allUrHeroes.length})
                                   </span>
                                 </div>
-                                <div className="flex min-w-0 items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playUiClick();
+                                    setPreviewGachaHeroId(nextHourlyHero.id);
+                                  }}
+                                  className="flex min-w-0 w-full items-center gap-2.5 text-left hover:opacity-90"
+                                  title={`ดูสกิล ${nextHourlyHero.nameThai}`}
+                                >
                                   <div className="shrink-0 [image-rendering:pixelated]">
                                     <HeroPortraitFrame
                                       heroId={nextHourlyHero.id}
@@ -1732,7 +1883,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                       </span>
                                     </div>
                                   </div>
-                                </div>
+                                </button>
                               </div>
                             </div>
 
@@ -1762,127 +1913,148 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         </div>
                       )}
 
-                      {/* Bottom Action Buttons Row: 1x (Limited Ticket x1 or 150 Gems), 10x (Limited Ticket x10 or 1,500 Gems) */}
-                      {(() => {
-                        const limitedTicketQty = profile.limitedTickets ?? 0;
-                        const canUseTicket1 = summonBanner === 'limited' && limitedTicketQty >= 1;
-                        const canUseTicket10 = summonBanner === 'limited' && limitedTicketQty >= 10;
-                        const canAfford1 = canUseTicket1 || profile.gems >= SUMMON_COST_SINGLE;
-                        const canAfford10 = canUseTicket10 || profile.gems >= SUMMON_COST_TEN;
-
-                        return (
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                            <div className="sm:col-span-5">
-                              <ChamferButton
-                                variant="cancel"
-                                disabled={!canAfford1 || isLimitedClosed}
-                                className="w-full"
-                                innerClassName="w-full justify-between px-3 py-2.5 text-left"
-                                onClick={() => {
-                                  soundFX.playConfirmChime();
-                                  handleSummonClick(1);
-                                }}
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  {canUseTicket1 ? (
-                                    <img
-                                      src={ITEM_ICON_URLS.limitedTicket}
-                                      alt="ตั๋วลิมิเต็ด"
-                                      referrerPolicy="no-referrer"
-                                      className="h-6 w-6 shrink-0 object-contain"
-                                      style={{ imageRendering: 'pixelated' }}
-                                    />
-                                  ) : (
-                                    <SummonTicketIcon size={24} />
-                                  )}
-                                  <div className="min-w-0">
-                                    <div className="truncate font-display text-xs font-extrabold text-[#FFF2CC] sm:text-sm">
-                                      อัญเชิญ 1 ครั้ง
-                                    </div>
-                                    <div className="truncate text-[10px] font-normal text-slate-300">
-                                      {canUseTicket1
-                                        ? '(ใช้ตั๋วอัญเชิญลิมิเต็ด ×1)'
-                                        : `(${SUMMON_COST_SINGLE.toLocaleString()} เพชร)`}
-                                    </div>
-                                  </div>
-                                </div>
-                                {canUseTicket1 ? (
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-rose-400/60 bg-rose-600/30 px-1.5 py-0.5 font-mono text-xs font-black text-rose-100 tabular-nums">
-                                    ×1 ใบ
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-black text-[#E6C786] tabular-nums">
-                                    <CurrencyKitIcon kind="gem" size={14} />
-                                    {SUMMON_COST_SINGLE}
-                                  </span>
-                                )}
-                              </ChamferButton>
-                            </div>
-
-                            <div className="sm:col-span-5">
-                              <ChamferButton
-                                variant="confirm"
-                                shimmer={canAfford10 && !isLimitedClosed}
-                                disabled={!canAfford10 || isLimitedClosed}
-                                className="w-full"
-                                innerClassName="w-full justify-between px-3 py-2.5 text-left"
-                                onClick={() => {
-                                  soundFX.playConfirmChime();
-                                  handleSummonClick(10);
-                                }}
-                              >
-                                <div className="flex min-w-0 items-center gap-2">
-                                  {canUseTicket10 ? (
-                                    <img
-                                      src={ITEM_ICON_URLS.limitedTicket}
-                                      alt="ตั๋วลิมิเต็ด"
-                                      referrerPolicy="no-referrer"
-                                      className="h-6 w-6 shrink-0 object-contain"
-                                      style={{ imageRendering: 'pixelated' }}
-                                    />
-                                  ) : (
-                                    <SummonTicketIcon size={24} />
-                                  )}
-                                  <div className="min-w-0">
-                                    <div className="truncate font-display text-xs font-extrabold text-[#FFF2CC] sm:text-sm">
-                                      อัญเชิญ 10 ครั้ง
-                                    </div>
-                                    <div className="truncate text-[10px] font-normal text-amber-100/90">
-                                      {canUseTicket10
-                                        ? '(ใช้ตั๋วลิมิเต็ด ×10 · การันตี SR+)'
-                                        : `(${SUMMON_COST_TEN.toLocaleString()} เพชร · การันตี SR+)`}
-                                    </div>
-                                  </div>
-                                </div>
-                                {canUseTicket10 ? (
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-300/75 bg-rose-600/45 px-1.5 py-0.5 font-mono text-xs font-black text-amber-100 tabular-nums">
-                                    ×10 ใบ
-                                  </span>
-                                ) : (
-                                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-black text-[#FFF2CC] tabular-nums">
-                                    <CurrencyKitIcon kind="gem" size={14} />
-                                    {SUMMON_COST_TEN.toLocaleString()}
-                                  </span>
-                                )}
-                              </ChamferButton>
-                            </div>
-
-                        <div className="flex gap-1.5 sm:col-span-2 sm:flex-col">
-                          <button
-                            type="button"
+                      {/* Bottom Action Buttons Row: Ticket (Standard/RateUp -> Summon Ticket, Limited -> Limited Ticket) or Gems */}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                        <div className="sm:col-span-4">
+                          <ChamferButton
+                            variant="cancel"
+                            disabled={!pull1Cost.canAfford || isLimitedClosed}
+                            className="w-full"
+                            innerClassName="w-full justify-between px-3 py-2.5 text-left"
                             onClick={() => {
-                              soundFX.playUiClick();
-                              setShowGachaRateInfo(true);
+                              soundFX.playConfirmChime();
+                              handleSummonClick(1);
                             }}
-                            className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2 py-1.5 text-[10.5px] font-bold text-amber-200 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
                           >
-                            <Info className="h-3.5 w-3.5 shrink-0" />
-                            <span>ดูเรต / รายละเอียดตู้</span>
-                          </button>
+                            <div className="flex min-w-0 items-center gap-2">
+                              {pull1Cost.useTicket ? (
+                                pull1Cost.ticketCurrency === 'limitedTickets' ? (
+                                  <img
+                                    src={ITEM_ICON_URLS.limitedTicket}
+                                    alt="ตั๋วลิมิเต็ด"
+                                    referrerPolicy="no-referrer"
+                                    className="h-6 w-6 shrink-0 object-contain"
+                                    style={{ imageRendering: 'pixelated' }}
+                                  />
+                                ) : (
+                                  <Ticket className="h-5 w-5 shrink-0 text-violet-300" />
+                                )
+                              ) : (
+                                <SummonTicketIcon size={24} />
+                              )}
+                              <div className="min-w-0">
+                                <div className="truncate font-display text-xs font-extrabold text-[#FFF2CC] sm:text-sm">
+                                  อัญเชิญ 1 ครั้ง
+                                </div>
+                                <div className="truncate text-[10px] font-normal text-slate-300">
+                                  {pull1Cost.costLabelThai} · +1 ไมล์
+                                </div>
+                              </div>
+                            </div>
+                            {pull1Cost.useTicket ? (
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs font-black tabular-nums ${
+                                  pull1Cost.ticketCurrency === 'limitedTickets'
+                                    ? 'border-rose-400/60 bg-rose-600/30 text-rose-100'
+                                    : 'border-violet-400/60 bg-violet-600/30 text-violet-100'
+                                }`}
+                              >
+                                ×1 ใบ
+                              </span>
+                            ) : (
+                              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-black text-[#E6C786] tabular-nums">
+                                <CurrencyKitIcon kind="gem" size={14} />
+                                {SUMMON_COST_SINGLE}
+                              </span>
+                            )}
+                          </ChamferButton>
+                        </div>
+
+                        <div className="sm:col-span-5">
+                          <ChamferButton
+                            variant="confirm"
+                            shimmer={pull10Cost.canAfford && !isLimitedClosed}
+                            disabled={!pull10Cost.canAfford || isLimitedClosed}
+                            className="w-full"
+                            innerClassName="w-full justify-between px-3 py-2.5 text-left"
+                            onClick={() => {
+                              soundFX.playConfirmChime();
+                              handleSummonClick(10);
+                            }}
+                          >
+                            <div className="flex min-w-0 items-center gap-2">
+                              {pull10Cost.useTicket ? (
+                                pull10Cost.ticketCurrency === 'limitedTickets' ? (
+                                  <img
+                                    src={ITEM_ICON_URLS.limitedTicket}
+                                    alt="ตั๋วลิมิเต็ด"
+                                    referrerPolicy="no-referrer"
+                                    className="h-6 w-6 shrink-0 object-contain"
+                                    style={{ imageRendering: 'pixelated' }}
+                                  />
+                                ) : (
+                                  <Ticket className="h-5 w-5 shrink-0 text-violet-200" />
+                                )
+                              ) : (
+                                <SummonTicketIcon size={24} />
+                              )}
+                              <div className="min-w-0">
+                                <div className="truncate font-display text-xs font-extrabold text-[#FFF2CC] sm:text-sm">
+                                  อัญเชิญ 10 ครั้ง
+                                </div>
+                                <div className="truncate text-[10px] font-normal text-amber-100/90">
+                                  {pull10Cost.costLabelThai} · การันตี SR+ · +10 ไมล์
+                                </div>
+                              </div>
+                            </div>
+                            {pull10Cost.useTicket ? (
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs font-black tabular-nums ${
+                                  pull10Cost.ticketCurrency === 'limitedTickets'
+                                    ? 'border-amber-300/75 bg-rose-600/45 text-amber-100'
+                                    : 'border-violet-300/75 bg-violet-600/45 text-violet-100'
+                                }`}
+                              >
+                                ×10 ใบ
+                              </span>
+                            ) : (
+                              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-black text-[#FFF2CC] tabular-nums">
+                                <CurrencyKitIcon kind="gem" size={14} />
+                                {SUMMON_COST_TEN.toLocaleString()}
+                              </span>
+                            )}
+                          </ChamferButton>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1.5 sm:col-span-3 sm:grid-cols-1">
+                          <div className="col-span-2 grid grid-cols-2 gap-1.5 sm:col-span-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFX.playUiClick();
+                                setShowGachaRateInfo(true);
+                              }}
+                              className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10.5px] font-bold text-amber-200 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
+                            >
+                              <Info className="h-3.5 w-3.5 shrink-0" />
+                              <span>เรต / พูล</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundFX.playUiClick();
+                                setShowSummonHistory(true);
+                              }}
+                              className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2 py-1 text-[10.5px] font-bold text-sky-200 transition-colors hover:bg-sky-500/25 whitespace-nowrap"
+                            >
+                              <History className="h-3.5 w-3.5 shrink-0" />
+                              <span>ประวัติ ({summonHistoryList.length})</span>
+                            </button>
+                          </div>
                           <button
                             type="button"
                             onClick={onToggleAutoSalvage}
-                            className={`flex flex-1 items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap ${
+                            className={`flex min-h-[30px] items-center justify-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold whitespace-nowrap ${
                               profile.settings.autoSalvageRSR
                                 ? 'border-emerald-400/70 bg-emerald-600/25 text-emerald-200'
                                 : 'border-slate-700 bg-[#151A2E] text-slate-300 hover:border-slate-500'
@@ -1893,26 +2065,34 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           </button>
                         </div>
                       </div>
-                        );
-                      })()}
 
-                      {/* Quiet Resource Metadata Strip */}
+                      {/* Mileage, Shards & Pity Metadata Strip */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 font-mono text-[10.5px] text-slate-300 tabular-nums">
                         <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundFX.playUiClick();
+                              onSwitchTab?.('Shop');
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-yellow-400/45 bg-yellow-950/35 px-2 py-0.5 text-yellow-200 hover:bg-yellow-900/45"
+                          >
+                            <ShoppingBag className="h-3 w-3 text-yellow-300" />
+                            <span>
+                              ไมล์เลจ <strong className="text-yellow-100">{(profile.mileage ?? 0).toLocaleString()}</strong> · แลกตัวละคร
+                            </span>
+                          </button>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
                           <span>
-                            เศษดาว <strong className="text-amber-300">{profile.starFragments.toLocaleString()}</strong>
+                            เศษสากล <strong className="text-amber-300">{(profile.heroShards ?? 0).toLocaleString()}</strong>
                           </span>
                           <span aria-hidden="true" className="text-slate-600">·</span>
                           <span>
-                            เศษวิญญาณ <strong className="text-purple-300">{profile.soulShards.toLocaleString()}</strong>
-                          </span>
-                          <span aria-hidden="true" className="text-slate-600">·</span>
-                          <span>
-                            สุ่มสะสม <strong className="text-white">{profile.totalPulls.toLocaleString()}</strong> ครั้ง
+                            สุ่มสะสม <strong className="text-white">{profile.totalPulls.toLocaleString()}</strong>
                           </span>
                         </div>
                         <span className="text-slate-400">
-                          การันตี UR ร่วมกันทุกตู้ที่ {UR_PITY_THRESHOLD} สุ่ม
+                          ซอฟต์พิตี้ {activeBannerSpec.softPityStart}+ · การันตี UR {UR_PITY_THRESHOLD} สุ่ม
                         </span>
                       </div>
                     </div>
@@ -2007,10 +2187,129 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         </div>
 
                         <div className="mt-3 rounded-xl border border-rose-500/35 bg-rose-950/25 p-2.5 text-[10.5px] leading-relaxed text-rose-100/90">
-                          <strong>กฎตู้ลิมิเต็ด & ตู้เรทอัพ UR หมุนเวียน:</strong>{' '}
-                          <span className="font-bold text-amber-300">เฟิ่งหวง (Limited UR ธาตุไฟ)</span>{' '}
-                          สุ่มได้เฉพาะในตู้ลิมิเต็ด 7 วันเท่านั้น (ไม่อยู่ในตู้ถาวร) · ตู้เรทอัพ UR หมุนเวียนสลับตัวหน้าตู้ทุก 1 ชั่วโมง พร้อมโอกาสหน้าตู้ 50% (หากหลุดเรท การันตีตัวหน้าตู้ 100% ใน UR ถัดไป) และแชร์ยอดการันตี UR {UR_PITY_THRESHOLD} สุ่มร่วมกันทุกตู้
+                          <strong>กฎตู้ลิมิเต็ด, ซอฟต์พิตี้ &amp; ไมล์เลจ:</strong>{' '}
+                          ทุกการสุ่ม 1 ครั้งรับ <span className="font-bold text-yellow-300">+1 แต้มไมล์เลจ (ไม่มีวันหมดอายุ)</span> สำหรับแลกฮีโร่ในร้านค้า · ซอฟต์พิตี้เรท UR เริ่มเพิ่มตั้งแต่สุ่มที่ {activeBannerSpec.softPityStart} และ{' '}
+                          <span className="font-bold text-amber-300">การันตี UR 100% ที่ {UR_PITY_THRESHOLD} สุ่ม</span> · หน้าตู้ 50/50 หากหลุดเรท UR ถัดไปการันตีตัวหน้าตู้ 100%!
                         </div>
+
+                        <div className="mt-3">
+                          <div className="mb-1.5 text-[11px] font-bold text-slate-300">
+                            รายชื่อฮีโร่ UR ในตู้ (คลิกเพื่อดูสกิล &amp; สเตตัส)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(summonBanner === 'limited'
+                              ? [HEROES[LIMITED_BANNER_HERO_ID], ...standardUrHeroes]
+                              : standardUrHeroes
+                            )
+                              .filter(Boolean)
+                              .map((h) => (
+                                <button
+                                  key={h.id}
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playUiClick();
+                                    setPreviewGachaHeroId(h.id);
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-slate-900/90 px-2 py-1 text-[10.5px] font-bold text-amber-100 hover:border-amber-300"
+                                >
+                                  <Eye className="h-3 w-3 text-amber-300" />
+                                  <span>{h.nameThai}</span>
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Summon History Modal (Last 50 Pulls) */}
+                  {showSummonHistory && (
+                    <div
+                      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
+                      onClick={() => setShowSummonHistory(false)}
+                    >
+                      <div
+                        className="flex max-h-[86dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-sky-400/45 bg-slate-950/95 p-4 shadow-[0_0_40px_rgba(0,0,0,0.85)]"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="mb-3 flex shrink-0 items-center justify-between border-b border-white/10 pb-2">
+                          <div className="flex items-center gap-2">
+                            <History className="h-4 w-4 text-sky-300" />
+                            <h4 className="font-display text-sm font-bold text-sky-100">
+                              ประวัติการสุ่มล่าสุด ({summonHistoryList.length}/50 ครั้ง)
+                            </h4>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowSummonHistory(false)}
+                            className="rounded-lg border border-white/10 bg-slate-900 p-1 text-slate-300 hover:bg-slate-800 hover:text-white"
+                          >
+                            <X className="h-4 w-4" />
+                          </button>
+                        </div>
+
+                        {summonHistoryList.length === 0 ? (
+                          <div className="flex flex-col items-center justify-center py-10 text-center text-xs text-slate-400">
+                            <History className="mb-2 h-7 w-7 text-slate-600" />
+                            <p>ยังไม่มีประวัติการสุ่มในบัญชีนี้</p>
+                          </div>
+                        ) : (
+                          <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+                            {summonHistoryList.map((entry) => {
+                              const rInfo = RARITY_INFO[entry.rarity];
+                              const d = new Date(entry.timestamp);
+                              const timeLabel = `${d.toLocaleDateString('th-TH', {
+                                day: '2-digit',
+                                month: '2-digit',
+                              })} ${d.toLocaleTimeString('th-TH', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}`;
+                              return (
+                                <button
+                                  key={entry.id}
+                                  type="button"
+                                  onClick={() => {
+                                    soundFX.playUiClick();
+                                    setPreviewGachaHeroId(entry.heroId);
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/80 px-2.5 py-1.5 text-left hover:border-amber-400/50"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <HeroPortraitFrame heroId={entry.heroId} size={32} showRarityTag={false} />
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <RarityBadge rarity={entry.rarity} compact />
+                                        <span className={`truncate font-display text-xs font-bold ${rInfo.textClass}`}>
+                                          {HEROES[entry.heroId]?.nameThai ?? entry.heroId}
+                                        </span>
+                                        {entry.isNew ? (
+                                          <span className="rounded bg-emerald-500/20 px-1 font-mono text-[9px] font-bold text-emerald-300">
+                                            NEW
+                                          </span>
+                                        ) : (
+                                          <span className="rounded bg-amber-500/20 px-1 font-mono text-[9px] font-bold text-amber-200">
+                                            +{entry.shardsGained} เศษ
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="mt-0.5 text-[10px] text-slate-400">
+                                        {entry.bannerType === 'limited'
+                                          ? 'ตู้ลิมิเต็ด'
+                                          : entry.bannerType === 'rateup'
+                                            ? 'ตู้เรทอัพ'
+                                            : 'ตู้ถาวร'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+                                    {timeLabel}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -4780,10 +5079,144 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   </div>
                 );
               })()}
+
+              {/* ================= SHOP TAB (MILEAGE EXCHANGE & DAILY GOLD SHOP) ================= */}
+              {activeTab === 'Shop' && (
+                <ShopModal
+                  profile={profile}
+                  onBuyDailyShopItem={onBuyDailyShopItem}
+                  onExchangeMileageItem={onExchangeMileageItem}
+                  onPreviewHero={(heroId) => setPreviewGachaHeroId(heroId)}
+                />
+              )}
             </div>
           </ChamferedModalFrame>
         </div>
       )}
+
+      {/* Gacha / Shop Hero 5-Slot Skill & Stat Preview Modal */}
+      {previewGachaHeroId && HEROES[previewGachaHeroId] && (() => {
+        const legacyHero = HEROES[previewGachaHeroId];
+        const rpgHero = HERO_CHARACTER_DATA[previewGachaHeroId];
+        const rInfo = RARITY_INFO[legacyHero.rarity];
+        const classMeta = rpgHero ? RPG_CLASS_META[rpgHero.rpgClass] : null;
+        const baseSkills = rpgHero
+          ? [
+              { label: 'โจมตีปกติ', data: rpgHero.skills.basicAttack, tone: 'border-slate-500/40 bg-slate-900/75 text-slate-200' },
+              { label: 'สกิล 1', data: rpgHero.skills.activeSkill1, tone: 'border-sky-400/45 bg-sky-950/35 text-sky-200' },
+              { label: 'สกิล 2', data: rpgHero.skills.activeSkill2, tone: 'border-violet-400/45 bg-violet-950/35 text-violet-200' },
+              { label: 'อัลติเมท', data: rpgHero.skills.ultimate, tone: 'border-amber-400/60 bg-amber-950/40 text-amber-200' },
+              { label: 'ติดตัว (Passive)', data: rpgHero.skills.passive, tone: 'border-emerald-400/45 bg-emerald-950/35 text-emerald-200' },
+            ]
+          : [];
+
+        return (
+          <div
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-3 backdrop-blur-sm"
+            onClick={() => setPreviewGachaHeroId(null)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div
+              className="flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-amber-400/55 bg-[#090E1E] p-4 shadow-[0_0_48px_rgba(0,0,0,0.9)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="shrink-0 rounded-xl border border-amber-400/50 bg-slate-950/90 p-1.5">
+                    <PixelHeroSprite heroId={legacyHero.id} size={74} facing="right" animated />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <RarityBadge rarity={legacyHero.rarity} compact />
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-200">
+                        <GlowingElementOrb element={legacyHero.element} size={13} />
+                        ธาตุ{ELEMENT_INFO[legacyHero.element].nameThai}
+                      </span>
+                      <span className="rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
+                        {classMeta?.labelThai ?? legacyHero.roleThai}
+                      </span>
+                    </div>
+                    <h3 className={`mt-1 truncate font-display text-lg font-black ${rInfo.textClass}`}>
+                      {legacyHero.nameThai}
+                    </h3>
+                    <div className="text-[11px] text-slate-300">{legacyHero.titleThai}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewGachaHeroId(null)}
+                  className="rounded-lg border border-white/15 bg-slate-900 p-1 text-slate-300 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pt-3">
+                {rpgHero && (
+                  <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+                    {[
+                      { k: 'HP', v: rpgHero.stats.hp },
+                      { k: 'ATK', v: rpgHero.stats.atk },
+                      { k: 'DEF', v: rpgHero.stats.def },
+                      { k: 'SPD', v: rpgHero.stats.spd },
+                      { k: 'CRIT', v: `${Math.round(rpgHero.stats.critRate * 100)}%` },
+                      { k: 'CDMG', v: `${Math.round(rpgHero.stats.critDmg * 100)}%` },
+                    ].map((st) => (
+                      <div key={st.k} className="rounded-xl border border-white/10 bg-slate-950/75 px-2 py-1.5 text-center">
+                        <div className="font-mono text-[9.5px] font-bold text-slate-400">{st.k}</div>
+                        <div className="font-mono text-xs font-black text-amber-200 tabular-nums">
+                          {typeof st.v === 'number' ? st.v.toLocaleString() : st.v}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="font-display text-xs font-bold text-[#FFF2CC]">
+                    ชุดสกิล 5 ช่อง (ตัวอย่าง Lv.1)
+                  </div>
+                  {baseSkills.length > 0 ? (
+                    baseSkills.map((sk) => {
+                      const mult = 'multiplier' in sk.data ? sk.data.multiplier : 0;
+                      const cd = 'cooldown' in sk.data ? (sk.data.cooldown ?? 0) : 0;
+                      const eng = 'energyCost' in sk.data ? (sk.data.energyCost ?? 0) : 0;
+                      return (
+                        <div key={sk.label} className={`rounded-xl border px-3 py-2 ${sk.tone}`}>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="rounded bg-black/45 px-1.5 py-0.5 font-mono text-[9.5px] font-bold">
+                                {sk.label}
+                              </span>
+                              <span className="font-display text-xs font-bold text-white">
+                                {sk.data.nameThai}
+                              </span>
+                            </div>
+                            <span className="font-mono text-[10px] font-bold text-amber-200">
+                              {mult > 0 ? `${mult.toFixed(2)}x` : 'บัพ/ติดตัว'}
+                              {cd > 0 ? ` · CD ${cd}` : ''}
+                              {eng > 0 ? ` · ENG ${eng}` : ''}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[11px] leading-snug text-slate-300">
+                            {sk.data.descriptionThai}
+                          </p>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="rounded-xl border border-white/10 bg-slate-900/75 p-3 text-xs text-slate-300">
+                      <div className="font-bold text-amber-200">{legacyHero.ultimateNameThai}</div>
+                      <p className="mt-1">{legacyHero.ultimateDescThai}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Day 7 Free Random SSR Hero Celebration Popup */}
       {ssrCelebration && HEROES[ssrCelebration.heroId] && (() => {

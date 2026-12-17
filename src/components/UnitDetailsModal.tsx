@@ -72,6 +72,7 @@ import {
   type PlayerProfile,
   type TraitRarity,
 } from '../game/data';
+import type { TeamPreset } from '../game/rpg';
 import {
   ElementCrest,
   HeroPortraitFrame,
@@ -135,6 +136,9 @@ interface UnitDetailsModalProps {
   onBuyEvoKey: () => boolean;
   onOpenEvoDungeon: () => void;
   onOpenHeroDetail?: (heroId: string) => void;
+  teamPresets?: TeamPreset[];
+  onSaveTeamPreset?: (slotIdx: number) => void;
+  onApplyTeamPreset?: (presetId: string) => void;
   shakingGearUid: string | null;
   enhanceFeedback: { uid: string; ok: boolean; msg: string } | null;
 }
@@ -159,6 +163,9 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   onBuyEvoKey,
   onOpenEvoDungeon,
   onOpenHeroDetail,
+  teamPresets,
+  onSaveTeamPreset,
+  onApplyTeamPreset,
   shakingGearUid,
   enhanceFeedback,
 }) => {
@@ -311,7 +318,11 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   const starCount = Math.max(0, Math.min(MAX_HERO_STARS, owned.stars ?? 0));
   const starReq = getStarUpgradeRequirement(starCount, heroDef.rarity);
   const curShards = owned.shards ?? 0;
-  const canStarUp = Boolean(starReq && curShards >= starReq.shardsNeeded && profile.gold >= starReq.goldCost);
+  const universalShards = Math.max(0, profile.heroShards ?? 0);
+  const totalShardsForStar = curShards + universalShards;
+  const canStarUp = Boolean(
+    starReq && totalShardsForStar >= starReq.shardsNeeded && profile.gold >= starReq.goldCost
+  );
 
   const trait = owned.traitId ? TRAITS[owned.traitId] : null;
   const traitRInfo = trait ? TRAIT_RARITY_INFO[trait.rarity] : null;
@@ -805,8 +816,11 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 </div>
                 <div className="font-mono text-[10px] text-amber-200 tabular-nums">
                   {starCount > 0 ? `+${starCount * 15}%` : '0%'} · เศษ{' '}
-                  <strong className="text-white">{curShards}</strong>
+                  <strong className="text-white">{totalShardsForStar}</strong>
                   {starReq ? `/${starReq.shardsNeeded}` : ''}
+                  {universalShards > 0 && (
+                    <span className="ml-1 text-emerald-300">(สากล +{universalShards})</span>
+                  )}
                 </div>
               </div>
 
@@ -981,6 +995,53 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 <span>จัดทีมอัตโนมัติ</span>
               </ChamferButton>
             </div>
+
+            {onSaveTeamPreset && onApplyTeamPreset && (
+              <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
+                <span className="font-display text-[10px] font-bold text-slate-300">
+                  พรีเซ็ตทีม:
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {[0, 1, 2].map((slotIdx) => {
+                    const presetId = `preset_${slotIdx + 1}`;
+                    const saved = teamPresets?.find((p) => p.id === presetId);
+                    return (
+                      <div key={presetId} className="inline-flex items-center overflow-hidden rounded-lg border border-white/15 bg-slate-900/90">
+                        <button
+                          type="button"
+                          disabled={!saved}
+                          onClick={() => {
+                            if (saved) {
+                              soundFX.playUiClick();
+                              onApplyTeamPreset(saved.id);
+                            }
+                          }}
+                          className={`px-2 py-1 font-mono text-[10px] font-bold transition ${
+                            saved
+                              ? 'text-sky-200 hover:bg-sky-500/20'
+                              : 'cursor-not-allowed text-slate-600'
+                          }`}
+                          title={saved ? `ใช้ทีม ${slotIdx + 1} (${saved.heroIds.length} ตัว)` : `ช่อง ${slotIdx + 1} ว่าง`}
+                        >
+                          T{slotIdx + 1}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playConfirmChime();
+                            onSaveTeamPreset(slotIdx);
+                          }}
+                          className="border-l border-white/10 bg-amber-500/15 px-1.5 py-1 font-mono text-[9.5px] font-bold text-amber-200 hover:bg-amber-500/30"
+                          title={`บันทึกทีมปัจจุบันลงช่อง ${slotIdx + 1}`}
+                        >
+                          บันทึก
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
