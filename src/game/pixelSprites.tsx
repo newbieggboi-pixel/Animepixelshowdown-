@@ -202,6 +202,23 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
               ? `drop-shadow(0 0 5px ${accent}99)`
               : 'drop-shadow(0 3px 2px rgba(5,7,14,0.75))';
 
+    if (zoomPortrait && hero.portraitUrl && !silhouette && !hitFlash && !animated) {
+      return (
+        <img
+          src={hero.portraitUrl}
+          alt={hero.nameThai}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          className={`block h-full w-full object-cover object-top select-none ${className}`}
+          style={{
+            width: size,
+            height: size,
+            objectPosition: hero.portraitObjectPosition ?? '48% 10%',
+          }}
+        />
+      );
+    }
+
     return (
       <MasterSheetCanvas
         row={hero.spriteRow}
@@ -450,13 +467,26 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
             style={{ backgroundColor: frame.rivet }}
           />
 
-          <PixelHeroSprite
-            heroId={hero.id}
-            size={Math.round(size * 1.06)}
-            facing={facing}
-            frameCol={resolvedCol}
-            zoomPortrait={resolvedCol === SPRITE_COL.IDLE}
-          />
+          {hero.portraitUrl && resolvedCol === SPRITE_COL.IDLE ? (
+            <img
+              src={hero.portraitUrl}
+              alt={hero.nameThai}
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="block h-full w-full object-cover object-top select-none"
+              style={{
+                objectPosition: hero.portraitObjectPosition ?? '48% 10%',
+              }}
+            />
+          ) : (
+            <PixelHeroSprite
+              heroId={hero.id}
+              size={Math.round(size * 1.06)}
+              facing={facing}
+              frameCol={resolvedCol}
+              zoomPortrait={resolvedCol === SPRITE_COL.IDLE}
+            />
+          )}
 
           {showRarityTag && (
             <div className="pointer-events-none absolute bottom-0.5 left-0.5 z-10">

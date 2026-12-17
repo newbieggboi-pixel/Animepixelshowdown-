@@ -146,6 +146,93 @@ interface HeroKitOverride {
 }
 
 const SIGNATURE_HERO_OVERRIDES: Record<string, HeroKitOverride> = {
+  // ==================== STARTER HERO (SR · DARK · FIGHTER) ====================
+  kaelth: {
+    element: 'Dark',
+    role: 'Main DPS',
+    rpgClass: 'Warrior',
+    skills: {
+      basicAttack: {
+        id: 'kaelth_basic',
+        name: 'Void Edge',
+        nameThai: 'คมดาบสูญญากาศ',
+        descriptionThai: 'ฟันดาบธาตุมืดใส่ศัตรู 1 ตัว (100% ATK) และฟื้นฟูพลังงาน +20',
+        descriptionEn: 'Strikes a single enemy with a dark void slash (100% ATK) and restores +20 Energy.',
+        scalingStat: 'ATK',
+        multiplier: 1.0,
+        targetType: 'SINGLE_ENEMY',
+        energyGain: 20,
+        statusEffects: [],
+      },
+      activeSkill: {
+        id: 'kaelth_void_slash',
+        name: 'Void Slash',
+        nameThai: 'ฟันสูญญากาศ',
+        descriptionThai: 'ฟันดาบสูญญากาศระยะประชิดธาตุมืดอย่างรุนแรงใส่ศัตรูเดี่ยว (175% ATK) และติดสถานะลดเกราะ (DEF_DOWN -25%) 2 เทิร์น',
+        descriptionEn: 'Single-target Dark melee strike (175% ATK) that inflicts DEF_DOWN (-25%) for 2 turns.',
+        scalingStat: 'ATK',
+        multiplier: 1.75,
+        targetType: 'SINGLE_ENEMY',
+        cooldown: 2,
+        energyGain: 25,
+        statusEffects: [
+          { type: 'DEF_DOWN', duration: 2, value: 0.25, chance: 1.0, applyTo: 'TARGET' },
+        ],
+      },
+      activeSkill2: {
+        id: 'kaelth_phantom_cleave',
+        name: 'Phantom Cleave',
+        nameThai: 'คลื่นดาบมายา',
+        descriptionThai: 'ปลดปล่อยคลื่นดาบธาตุมืดกวาดศัตรูทั้งหมด (135% ATK) และมอบบัพเพิ่มพลังโจมตีให้ตนเอง (ATK_UP +25%) 2 เทิร์น',
+        descriptionEn: 'Unleashes a multi-target Dark sword wave (135% ATK) and grants self ATK_UP (+25%) for 2 turns.',
+        scalingStat: 'ATK',
+        multiplier: 1.35,
+        targetType: 'ALL_ENEMIES',
+        cooldown: 3,
+        energyGain: 28,
+        statusEffects: [
+          { type: 'ATK_UP', duration: 2, value: 0.25, chance: 1.0, applyTo: 'SELF' },
+        ],
+      },
+      ultimate: {
+        id: 'kaelth_eclipse_severance',
+        name: 'Eclipse Severance',
+        nameThai: 'ดาบสะบั้นสุริยคราส',
+        descriptionThai:
+          'ฟาดฟันดาบปิดฉากธาตุมืด 285% ATK (เจาะเกราะ 15%) สร้างความเสียหายเพิ่ม +35% หากเป้าหมายติดสถานะดีบัฟใดก็ได้',
+        descriptionEn:
+          'High-impact Dark finisher slash (285% ATK, 15% DEF Ignore). Deals +35% bonus damage if the target has any active debuff.',
+        scalingStat: 'ATK',
+        multiplier: 2.85,
+        targetType: 'SINGLE_ENEMY',
+        energyCost: 100,
+        defIgnore: 0.15,
+        hitCount: 3,
+        statusEffects: [],
+        synergyCondition: {
+          subject: 'TARGET',
+          requiredStatus: 'DEF_DOWN',
+          anyDebuff: true,
+          bonusDamagePct: 0.35,
+          labelThai: 'สุริยคราสขยี้เป้าหมายติดดีบัฟ +35%',
+          labelEn: 'Eclipse Finisher +35%',
+        },
+      },
+      passive: {
+        id: 'kaelth_amnesiacs_resolve',
+        name: "Amnesiac's Resolve",
+        nameThai: 'ปณิธานผู้ไร้ความทรงจำ',
+        descriptionThai: 'เมื่อสร้างความเสียหาย เพิ่มอัตราคริติคอลตนเอง (CRIT_UP +15% · 2 เทิร์น) และฟื้นฟูพลังงานโบนัส +8',
+        descriptionEn: 'When dealing damage, grants self CRIT_UP (+15% for 2 turns) and restores +8 bonus Energy.',
+        trigger: 'onAttack',
+        energyBonus: 8,
+        statusEffects: [
+          { type: 'CRIT_UP', duration: 2, value: 0.15, chance: 1.0, applyTo: 'SELF' },
+        ],
+      },
+    },
+  },
+
   // ==================== SECRET TIER ====================
   GokuUI: {
     element: 'Light',

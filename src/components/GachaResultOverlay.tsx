@@ -245,6 +245,28 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
                   </div>
                 )}
 
+                {/* Official Full-Art Gacha Splash Background (e.g. Kaelth) */}
+                {def?.splashUrl && (
+                  <>
+                    <img
+                      src={def.splashUrl}
+                      alt={item.nameThai}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="pointer-events-none absolute inset-0 z-[2] h-full w-full object-cover object-top select-none"
+                      style={{ objectPosition: isSingle ? '50% 12%' : '48% 12%' }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 z-[3]"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(2,6,23,0.72) 0%, rgba(2,6,23,0.12) 28%, rgba(2,6,23,0.08) 64%, rgba(2,6,23,0.9) 100%)',
+                      }}
+                    />
+                  </>
+                )}
+
                 {/* Top Section: Rarity Badge + Pixel-Art Element & Role Emblems */}
                 <div className="relative z-10 flex w-full flex-col items-center gap-1">
                   <RarityBadge rarity={item.rarity} compact={!isSingle} />
@@ -263,18 +285,20 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
                   </div>
                 </div>
 
-                {/* Center Section: Hero Pixel Sprite */}
+                {/* Center Section: Hero Pixel Sprite (or transparent spacer when Splash Art fills strip) */}
                 <div
                   className="relative z-10 flex flex-1 items-center justify-center py-1"
-                  style={{ filter: theme.spriteGlow }}
+                  style={def?.splashUrl ? undefined : { filter: theme.spriteGlow }}
                 >
-                  <PixelHeroSprite
-                    heroId={item.heroId}
-                    size={isSingle ? 112 : 58}
-                    facing="right"
-                    frameCol={SPRITE_COL.IDLE}
-                    className="animate-sprite-idle"
-                  />
+                  {!def?.splashUrl && (
+                    <PixelHeroSprite
+                      heroId={item.heroId}
+                      size={isSingle ? 112 : 58}
+                      facing="right"
+                      frameCol={SPRITE_COL.IDLE}
+                      className="animate-sprite-idle"
+                    />
+                  )}
                 </div>
 
                 {/* Bottom Section: Hero Name + NEW / Duplicate Shard Badge */}

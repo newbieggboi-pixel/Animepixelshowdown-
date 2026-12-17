@@ -61,6 +61,7 @@ import {
   Swords,
   Zap,
 } from 'lucide-react';
+import { useLanguage, getElementLabel, getDifficultyLabel } from '../i18n';
 
 export type BattleSelectorTab = 'Adventure' | 'BossRaid' | 'ElementDungeon' | 'InfiniteTower' | 'LegacyModes';
 
@@ -176,6 +177,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   onResetSave,
   onClose,
 }) => {
+  const { lang, L } = useLanguage();
   const [activeSubTab, setActiveSubTab] = useState<BattleSelectorTab>(() => {
     if (currentMode === 'BossRaid') return 'BossRaid';
     if (currentMode === 'ElementDungeon') return 'ElementDungeon';
@@ -251,7 +253,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
               className="h-2 w-2 shrink-0 rounded-full"
               style={{ backgroundColor: cfg.accentHex }}
             />
-            <span>{cfg.shortThai}</span>
+            <span>{getDifficultyLabel(tier, lang)}</span>
             <span className="font-mono text-[10px] text-slate-400 tabular-nums">
               x{cfg.rewardMult}
             </span>
@@ -353,7 +355,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
         }`}
       >
         {isDanger && <AlertTriangle className="h-3 w-3 shrink-0" />}
-        CP แนะนำ {recommendedCP.toLocaleString()}
+        {L('CP แนะนำ', 'Rec. CP')} {recommendedCP.toLocaleString()}
       </span>
     );
   };
@@ -394,10 +396,10 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                 <GlowingElementOrb element={ch.element} size={16} />
                 <div>
                   <div className="font-mono text-[11px] font-extrabold whitespace-nowrap tabular-nums">
-                    บท {ch.chapter}
+                    {L(`บท ${ch.chapter}`, `Ch. ${ch.chapter}`)}
                   </div>
                   <div className="text-[9.5px] text-slate-400 whitespace-nowrap">
-                    {ELEMENT_INFO[ch.element].nameThai}
+                    {getElementLabel(ch.element, lang)}
                   </div>
                 </div>
               </button>
@@ -411,17 +413,18 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
             <GlowingElementOrb element={chDef.element} size={22} />
             <div className="min-w-0">
               <div className="truncate font-display text-xs font-extrabold text-amber-100 sm:text-sm">
-                {chDef.titleThai} · {DIFFICULTY_CONFIGS[selectedDifficulty].shortThai}
+                {L(chDef.titleThai, `Chapter ${chDef.chapter}`)} · {getDifficultyLabel(selectedDifficulty, lang)}
               </div>
               <div className="text-[10.5px] text-slate-400">
-                บอสประจำบท: <span className="font-bold text-rose-300">{chDef.bossNameThai}</span>
+                {L('บอสประจำบท:', 'Chapter Boss:')}{' '}
+                <span className="font-bold text-rose-300">{chDef.bossNameThai}</span>
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2 font-mono text-xs font-bold text-amber-200 tabular-nums">
             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-300" />
             <span>
-              {chapterStars}/{STORY_STAGES_PER_CHAPTER * 3} ดาว
+              {chapterStars}/{STORY_STAGES_PER_CHAPTER * 3} {L('ดาว', 'Stars')}
             </span>
           </div>
         </div>
@@ -563,15 +566,15 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                     {unlocked ? (
                       <>
                         <Swords className="h-3.5 w-3.5 shrink-0" />
-                        <span>เข้าด่าน {selectedChapter}-{stageNum}</span>
+                        <span>{L(`เข้าด่าน ${selectedChapter}-${stageNum}`, `Battle ${selectedChapter}-${stageNum}`)}</span>
                       </>
                     ) : (
                       <>
                         <Lock className="h-3.5 w-3.5 shrink-0" />
                         <span>
                           {selectedDifficulty === 'Normal'
-                            ? 'ผ่านด่านก่อนหน้า'
-                            : 'เคลียร์ระดับปกติก่อน'}
+                            ? L('ผ่านด่านก่อนหน้า', 'Clear previous stage')
+                            : L('เคลียร์ระดับปกติก่อน', 'Clear Normal first')}
                         </span>
                       </>
                     )}
@@ -587,7 +590,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                         }}
                         className="min-h-[44px] rounded-lg border border-sky-400/60 bg-sky-950/60 px-3 text-xs font-extrabold text-sky-100 whitespace-nowrap hover:bg-sky-900/80"
                       >
-                        กวาด x1
+                        {L('กวาด x1', 'Sweep x1')}
                       </button>
                       <button
                         type="button"
@@ -597,12 +600,12 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
                         }}
                         className="min-h-[44px] rounded-lg border border-amber-400/60 bg-amber-950/60 px-3 text-xs font-extrabold text-amber-100 whitespace-nowrap hover:bg-amber-900/80"
                       >
-                        กวาด x5
+                        {L('กวาด x5', 'Sweep x5')}
                       </button>
                     </>
                   ) : unlocked ? (
                     <span className="text-[10px] text-slate-400">
-                      เคลียร์ 3★ เพื่อปลดล็อกกวาดล้าง
+                      {L('เคลียร์ 3★ เพื่อปลดล็อกกวาดล้าง', '3★ Clear to unlock Sweep')}
                     </span>
                   ) : null}
                 </div>
@@ -1294,11 +1297,11 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   };
 
   const tabItems: { id: BattleSelectorTab; label: string; icon: React.ReactNode }[] = [
-    { id: 'Adventure', label: 'ผจญภัย', icon: <BookOpen className="h-4 w-4" /> },
-    { id: 'BossRaid', label: 'เรดบอส', icon: <ShieldAlert className="h-4 w-4" /> },
-    { id: 'ElementDungeon', label: 'ดันเจี้ยนธาตุ', icon: <Flame className="h-4 w-4" /> },
-    { id: 'InfiniteTower', label: 'หอคอยไร้สิ้นสุด', icon: <Crown className="h-4 w-4" /> },
-    { id: 'LegacyModes', label: 'โหมดเสริม', icon: <Zap className="h-4 w-4" /> },
+    { id: 'Adventure', label: L('ผจญภัย', 'Adventure'), icon: <BookOpen className="h-4 w-4" /> },
+    { id: 'BossRaid', label: L('เรดบอส', 'Boss Raid'), icon: <ShieldAlert className="h-4 w-4" /> },
+    { id: 'ElementDungeon', label: L('ดันเจี้ยนธาตุ', 'Element Dungeon'), icon: <Flame className="h-4 w-4" /> },
+    { id: 'InfiniteTower', label: L('หอคอยไร้สิ้นสุด', 'Infinite Tower'), icon: <Crown className="h-4 w-4" /> },
+    { id: 'LegacyModes', label: L('โหมดเสริม', 'Extra Modes'), icon: <Zap className="h-4 w-4" /> },
   ];
 
   return (
@@ -1309,14 +1312,16 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-[#0D1120] px-3 py-2 text-xs">
         <div className="flex items-center gap-2">
           <Swords className="h-4 w-4 text-amber-300" />
-          <span className="font-display font-extrabold text-amber-100">ศูนย์บัญชาการการรบ (PvE)</span>
+          <span className="font-display font-extrabold text-amber-100">
+            {L('ศูนย์บัญชาการการรบ (PvE)', 'Battle Command Center (PvE)')}
+          </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-amber-200 tabular-nums">
-          <span>CP ทีม {totalSquadCP.toLocaleString()}</span>
+          <span>{L('CP ทีม', 'Squad CP')} {totalSquadCP.toLocaleString()}</span>
           <span className="text-slate-600">·</span>
-          <span>ผจญภัย {maxCh}-{maxSt}</span>
+          <span>{L('ผจญภัย', 'Story')} {maxCh}-{maxSt}</span>
           <span className="text-slate-600">·</span>
-          <span>หอคอยชั้น {activeTowerFloor}</span>
+          <span>{L('หอคอยชั้น', 'Tower F.')} {activeTowerFloor}</span>
         </div>
       </div>
 

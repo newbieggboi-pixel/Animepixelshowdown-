@@ -114,6 +114,8 @@ export interface SynergyCondition {
   /** Which unit is checked for the required status effect */
   subject: 'TARGET' | 'ATTACKER';
   requiredStatus: StatusEffectType;
+  /** When true, triggers whenever the subject has ANY active debuff */
+  anyDebuff?: boolean;
   /** Extra damage multiplier bonus (e.g., 0.40 = +40% bonus damage) */
   bonusDamagePct?: number;
   /** Extra flat crit rate added when synergy triggers (e.g., 0.25 = +25% crit rate) */
@@ -124,6 +126,8 @@ export interface SynergyCondition {
   bonusStatus?: StatusEffectApplication;
   /** Short Thai callout displayed in combat popups */
   labelThai: string;
+  /** Optional English callout */
+  labelEn?: string;
 }
 
 export interface SkillDefinition {
@@ -131,6 +135,7 @@ export interface SkillDefinition {
   name: string;
   nameThai: string;
   descriptionThai: string;
+  descriptionEn?: string;
   scalingStat: ScalingStat;
   multiplier: number;
   targetType: SkillTargetType;
@@ -155,6 +160,7 @@ export interface PassiveDefinition {
   name: string;
   nameThai: string;
   descriptionThai: string;
+  descriptionEn?: string;
   trigger: PassiveTriggerHook;
   statusEffects?: StatusEffectApplication[];
   synergyCondition?: SynergyCondition;

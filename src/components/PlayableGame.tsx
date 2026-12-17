@@ -43,9 +43,15 @@ import {
   Cloud,
   CloudOff,
   Loader2,
+  Lock,
   Settings,
   Activity,
 } from 'lucide-react';
+import {
+  LanguageToggleButton,
+  getHeroDisplayName,
+  useLanguage,
+} from '../i18n';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
 import { HeroDetailModal } from './HeroDetailModal';
@@ -159,6 +165,7 @@ import {
   rollWorldBossKillChestHero,
   COLLECTION_REWARD_GEMS,
   getUnclaimedCollectionHeroIds,
+  isAutoAndSpeedUnlocked,
   type GachaBannerType,
   type PlayerProfile,
   type OwnedHeroData,
@@ -477,9 +484,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   initialProfile = null,
   onReturnToTitle,
 }) => {
+  const { lang, setLang, L } = useLanguage();
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const [profile, setProfile] = useState<PlayerProfile>(
     () => initialProfile ?? createStarterProfile()
   );
+  const autoSpeedUnlocked = isAutoAndSpeedUnlocked(profile);
   const [mode, setMode] = useState<GameMode>('Campaign');
   const [storyChapter, setStoryChapter] = useState<number>(() => profile.maxStoryChapter || 1);
   const [storyStage, setStoryStage] = useState<number>(() => profile.maxStoryStage || 1);
@@ -534,7 +545,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [leaderboardError, setLeaderboardError] = useState<string | null>(null);
   const [devDrawerOpen, setDevDrawerOpen] = useState(false);
   const [spritePanelOpen, setSpritePanelOpen] = useState(false);
-  const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('GoldenWarrior');
+  const [previewRowHeroId, setPreviewRowHeroId] = useState<string>('kaelth');
   const [dateKeyTick, setDateKeyTick] = useState<string>(() => getLocalDateKey());
   const [isLandscape, setIsLandscape] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -1016,6 +1027,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           skipNextCloudDebounceRef.current = true;
           setProfile(cloudRes.profile);
           profileRef.current = cloudRes.profile;
+          if (cloudRes.profile.settings?.language === 'th' || cloudRes.profile.settings?.language === 'en') {
+            setLang(cloudRes.profile.settings.language);
+          }
           const restoredInf = Math.max(1, cloudRes.profile.currentInfiniteWave || 1);
           setCurrentInfiniteWave(restoredInf);
           currentInfiniteWaveRef.current = restoredInf;
@@ -1520,6 +1534,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
   const handleToggleBattleSpeed = useCallback(() => {
     soundFX.playUiClick();
+    if (!isAutoAndSpeedUnlocked(profileRef.current)) {
+      showToast(
+        langRef.current === 'en'
+          ? 'Unlocks after clearing Story Stage 3-6'
+          : 'ปลดล็อกเมื่อผ่านด่านสตอรี่ 3-6'
+      );
+      return;
+    }
     setProfile((prev) => {
       const nextSpeed: 1 | 2 = prev.settings.speed === 1 ? 2 : 1;
       const updated: PlayerProfile = {
@@ -1527,10 +1549,29 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         settings: { ...prev.settings, speed: nextSpeed },
       };
       profileRef.current = updated;
-      setProfile(updated);
       return updated;
     });
-  }, []);
+  }, [showToast]);
+
+  const handleToggleAutoBattle = useCallback(() => {
+    soundFX.playUiClick();
+    if (!isAutoAndSpeedUnlocked(profileRef.current)) {
+      showToast(
+        langRef.current === 'en'
+          ? 'Unlocks after clearing Story Stage 3-6'
+          : 'ปลดล็อกเมื่อผ่านด่านสตอรี่ 3-6'
+      );
+      return;
+    }
+    setProfile((prev) => {
+      const updated: PlayerProfile = {
+        ...prev,
+        settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
+      };
+      profileRef.current = updated;
+      return updated;
+    });
+  }, [showToast]);
 
   const handleSelectFormation = useCallback(
     (nextFormation: FormationId) => {
@@ -1549,7 +1590,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         syncSquadHudNow();
       }
       const cfg = FORMATION_CONFIGS[normalized];
-      showToast(`จัดทัพ ${cfg.label} · ${cfg.shortDescThai}`);
+      showToast(
+        langRef.current === 'en'
+          ? `Formation ${cfg.label}`
+          : `จัดทัพ ${cfg.label} · ${cfg.shortDescThai}`
+      );
     },
     [showToast, syncSquadHudNow]
   );
@@ -2299,11 +2344,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         { wavesCleared: 1 }
       );
 
+      const wasAutoSpeedUnlocked = isAutoAndSpeedUnlocked(prevProfile);
+      const nowAutoSpeedUnlocked = isAutoAndSpeedUnlocked(updatedStoryProfile);
+
       skipNextCloudDebounceRef.current = true;
       profileRef.current = updatedStoryProfile;
       setProfile(updatedStoryProfile);
       void saveToCloudNow(updatedStoryProfile, true);
       void syncLeaderboardRecord(updatedStoryProfile);
+      if (!wasAutoSpeedUnlocked && nowAutoSpeedUnlocked) {
+        showToast(
+          langRef.current === 'en'
+            ? 'AUTO Skill & 2x Speed permanently unlocked!'
+            : 'ปลดล็อกโหมด AUTO และความเร็ว 2x ถาวรแล้ว!'
+        );
+      }
       if (activeAfkModeRef.current) {
         setAfkSessionGold((prev) => prev + bundle.gold);
         if (totalGemsAwarded > 0) setAfkSessionGems((prev) => prev + totalGemsAwarded);
@@ -2864,12 +2919,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         worldRef.current
       ) {
         const curProfile = profileRef.current;
-        const speed = curProfile.settings.speed;
+        const unlocked = isAutoAndSpeedUnlocked(curProfile);
+        const speed = unlocked ? curProfile.settings.speed : 1;
         const scaledDt = rawDt * speed;
 
         stepCombatWorld(worldRef.current, {
           dt: scaledDt,
-          autoBattle: curProfile.settings.autoBattle,
+          autoBattle: unlocked ? curProfile.settings.autoBattle : false,
           onCutIn: showCutInBanner,
           onBossWarning: showBossWarningBanner,
           onEnemyKilled: handleEnemyKilled,
@@ -3674,13 +3730,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       setAfkSessionGems(0);
 
       const cur = profileRef.current;
+      const unlocked = isAutoAndSpeedUnlocked(cur);
       const shouldEnableAutoNext = !cur.settings.autoNextStage && !cur.settings.autoRepeatStage;
-      if (!cur.settings.autoBattle || shouldEnableAutoNext) {
+      if ((unlocked && !cur.settings.autoBattle) || shouldEnableAutoNext) {
         const updated: PlayerProfile = {
           ...cur,
           settings: {
             ...cur.settings,
-            autoBattle: true,
+            autoBattle: unlocked ? true : false,
             autoNextStage: shouldEnableAutoNext ? true : cur.settings.autoNextStage,
           },
         };
@@ -5622,18 +5679,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   };
 
   const sidebarItems: { key: GameTab; label: string; iconUrl: string; badge?: number }[] = [
-    { key: 'Play', label: 'เล่น', iconUrl: UI_ICON_URLS.battle },
-    { key: 'Heroes', label: 'ฮีโร่', iconUrl: UI_ICON_URLS.heroes },
+    { key: 'Play', label: L('เล่น', 'Battle'), iconUrl: UI_ICON_URLS.battle },
+    { key: 'Heroes', label: L('ฮีโร่', 'Heroes'), iconUrl: UI_ICON_URLS.heroes },
     {
       key: 'Bag',
-      label: 'กระเป๋า',
+      label: L('กระเป๋า', 'Bag'),
       iconUrl: UI_ICON_URLS.bag,
       badge: unequippedGearBadge,
     },
     ...(isLandscape
       ? []
-      : [{ key: 'Summon' as GameTab, label: 'อัญเชิญ', iconUrl: UI_ICON_URLS.summon, badge: summonBadge }]),
-    { key: 'Modes', label: 'โหมดด่าน', iconUrl: UI_ICON_URLS.stage },
+      : [{ key: 'Summon' as GameTab, label: L('อัญเชิญ', 'Summon'), iconUrl: UI_ICON_URLS.summon, badge: summonBadge }]),
+    { key: 'Modes', label: L('โหมดด่าน', 'Modes'), iconUrl: UI_ICON_URLS.stage },
   ];
 
   const renderSquadCard = (slot: number, compactLandscapeCard: boolean) => {
@@ -5920,15 +5977,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }`}
             >
               {isStoryMode
-                ? `ด่าน ${storyChapter}-${storyStage}`
+                ? L(`ด่าน ${storyChapter}-${storyStage}`, `STAGE ${storyChapter}-${storyStage}`)
                 : isRaidMode
                   ? `RAID W.${wave}`
                   : isEvoDungeonMode
-                    ? `ดันอีโวแสง ${wave}/${EVO_DUNGEON_WAVES}`
+                    ? L(`ดันอีโวแสง ${wave}/${EVO_DUNGEON_WAVES}`, `EVO ${wave}/${EVO_DUNGEON_WAVES}`)
                     : isGearDungeonMode
-                      ? `คลังแสง Lv.${gearDungeonTier} · ${wave}/${GEAR_DUNGEON_WAVES}`
+                      ? L(`คลังแสง Lv.${gearDungeonTier} · ${wave}/${GEAR_DUNGEON_WAVES}`, `ARMORY Lv.${gearDungeonTier} · ${wave}/${GEAR_DUNGEON_WAVES}`)
                       : mode === 'InfiniteTower'
-                        ? `หอคอย ชั้น ${wave}`
+                        ? L(`หอคอย ชั้น ${wave}`, `TOWER FL.${wave}`)
                         : `WAVE ${wave}`}
             </span>
             <span
@@ -5939,23 +5996,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               {isBossWave && <AlertTriangle className="h-3 w-3 shrink-0 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />}
               {isStoryMode
                 ? isBossWave
-                  ? `BOSS · ${activeStoryChapterDef.titleThai}`
-                  : activeStoryChapterDef.titleThai
+                  ? L(`BOSS · ${activeStoryChapterDef.titleThai}`, `BOSS · CH.${storyChapter}`)
+                  : L(activeStoryChapterDef.titleThai, `Chapter ${storyChapter}`)
                 : isRaidMode
                   ? raidEnrageTier > 0
                     ? `Enrage ${raidEnrageTier}`
-                    : ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai
+                    : L(ELEMENTAL_RAID_BOSSES[raidElement].bossNameThai, `${raidElement} Raid Boss`)
                   : isEvoDungeonMode
                     ? isBossWave
-                      ? 'BOSS แสงสวรรค์ · +40 หินอีโว'
-                      : `แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`
+                      ? L('BOSS แสงสวรรค์ · +40 หินอีโว', 'LIGHT BOSS · +40 Evo Stones')
+                      : L(`แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`, `No key lost on defeat (${profile.evoKeys}/${EVO_KEY_MAX})`)
                     : isGearDungeonMode
                       ? isBossWave
-                        ? `BOSS · ดรอป ${activeGearDungeonTierDef.rarityLabel}`
-                        : `แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`
+                        ? L(`BOSS · ดรอป ${activeGearDungeonTierDef.rarityLabel}`, `BOSS · Drops ${activeGearDungeonTierDef.rarityLabel}`)
+                        : L(`แพ้ไม่เสียกุญแจ (${profile.evoKeys}/${EVO_KEY_MAX})`, `No key lost on defeat (${profile.evoKeys}/${EVO_KEY_MAX})`)
                       : isBossWave
-                        ? 'คลื่นบอส!'
-                        : `บอสอีก ${bossIn}`}
+                        ? L('คลื่นบอส!', 'BOSS WAVE!')
+                        : L(`บอสอีก ${bossIn}`, `Boss in ${bossIn}`)}
             </span>
             {mode === 'Endless' && wave > 1 && (
               <button
@@ -5964,7 +6021,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   soundFX.playUiClick();
                   handleRestartInfiniteFromWave1();
                 }}
-                title="เริ่มโหมดอินฟินิตใหม่จาก Wave 1 (ไม่รับเพชรซ้ำในเวฟที่ผ่านแล้ว)"
+                title={L('เริ่มโหมดอินฟินิตใหม่จาก Wave 1 (ไม่รับเพชรซ้ำในเวฟที่ผ่านแล้ว)', 'Restart Endless from Wave 1')}
                 className="gui-float-btn rounded border border-sky-400/40 bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-sky-200 hover:border-amber-400 hover:text-amber-200"
               >
                 ↻ W.1
@@ -5978,7 +6035,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 soundFX.playUiClick();
                 setSynergyPopoverOpen((prev) => !prev);
               }}
-              title="ดูบัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุที่ทำงานอยู่"
+              title={L('ดูบัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุที่ทำงานอยู่', 'Inspect active team synergies & resonance')}
               className={`gui-float-btn inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold whitespace-nowrap transition-all ${
                 teamSynergy.allActive.length > 0
                   ? 'border-emerald-300/80 bg-emerald-950/80 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
@@ -5986,7 +6043,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }`}
             >
               <Sparkles className="h-3 w-3 text-emerald-300" />
-              <span>บัพทีม</span>
+              <span>{L('บัพทีม', 'Synergy')}</span>
               <span className="rounded-full bg-black/50 px-1 font-mono text-[9.5px] text-amber-200 tabular-nums">
                 {teamSynergy.allActive.length}
               </span>
@@ -6034,7 +6091,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               <Pause className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             )}
             <span className="gui-float-text hidden text-[11px] font-bold whitespace-nowrap lg:inline">
-              {isPaused ? 'เล่นต่อ' : 'หยุด'}
+              {isPaused ? L('เล่นต่อ', 'Resume') : L('หยุด', 'Pause')}
             </span>
           </button>
 
@@ -6047,7 +6104,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                 setOledSlidePct(0);
                 setOledDimmerOpen(true);
               }}
-              title="เปิดโหมดประหยัดจอ OLED (พักหน้าจอดำขณะฟาร์ม AFK)"
+              title={L('เปิดโหมดประหยัดจอ OLED (พักหน้าจอดำขณะฟาร์ม AFK)', 'Enable OLED Battery Saver')}
               className="gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[10.5px] font-bold text-indigo-200 whitespace-nowrap shadow-none hover:text-amber-200"
             >
               <Moon className="h-3.5 w-3.5 text-indigo-300 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
@@ -6059,8 +6116,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           <button
             type="button"
             onClick={handleToggleFullscreenLandscape}
-            title="เต็มจอแนวนอน"
-            aria-label="เต็มจอแนวนอน"
+            title={L('เต็มจอแนวนอน', 'Fullscreen Landscape')}
+            aria-label={L('เต็มจอแนวนอน', 'Fullscreen Landscape')}
             className={`gui-float-btn flex shrink-0 items-center gap-0.5 border-none bg-transparent px-0.5 text-[11px] font-bold whitespace-nowrap shadow-none ${
               isFullscreen ? 'text-emerald-300' : 'text-amber-200'
             }`}
@@ -6071,7 +6128,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               <Maximize2 className="h-4 w-4 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
             )}
             <span className="gui-float-text hidden xl:inline">
-              {isFullscreen ? 'ออกเต็มจอ' : 'เต็มจอ'}
+              {isFullscreen ? L('ออกเต็มจอ', 'Exit Full') : L('เต็มจอ', 'Full')}
             </span>
           </button>
 
@@ -6088,14 +6145,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               }}
               title={
                 cloudSaveStatus === 'saved'
-                  ? 'บันทึกเซฟบน Supabase Cloud แล้ว (คลิกเพื่อซิงค์ทันที)'
+                  ? L('บันทึกเซฟบน Supabase Cloud แล้ว (คลิกเพื่อซิงค์ทันที)', 'Saved to Supabase Cloud (Click to sync now)')
                   : cloudSaveStatus === 'saving'
-                    ? 'กำลังบันทึกขึ้นคลาวด์...'
+                    ? L('กำลังบันทึกขึ้นคลาวด์...', 'Saving to cloud...')
                     : cloudSaveStatus === 'loading'
-                      ? 'กำลังโหลดเซฟจากคลาวด์...'
+                      ? L('กำลังโหลดเซฟจากคลาวด์...', 'Loading from cloud...')
                       : cloudSaveStatus === 'error'
-                        ? 'ซิงค์คลาวด์ไม่สำเร็จ คลิกเพื่อลองใหม่'
-                        : 'ยังไม่ได้เข้าสู่ระบบคลาวด์'
+                        ? L('ซิงค์คลาวด์ไม่สำเร็จ คลิกเพื่อลองใหม่', 'Sync failed. Click to retry')
+                        : L('ยังไม่ได้เข้าสู่ระบบคลาวด์', 'Not signed in')
               }
               className={`gui-float-btn hidden shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap lg:inline-flex ${
                 cloudSaveStatus === 'saved'
@@ -6116,14 +6173,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               )}
               <span>
                 {cloudSaveStatus === 'loading'
-                  ? 'กำลังโหลด...'
+                  ? L('กำลังโหลด...', 'Loading...')
                   : cloudSaveStatus === 'saving'
-                    ? 'กำลังบันทึก...'
+                    ? L('กำลังบันทึก...', 'Saving...')
                     : cloudSaveStatus === 'saved'
                       ? 'Cloud Saved'
                       : cloudSaveStatus === 'error'
-                        ? 'ซิงค์พลาด'
-                        : 'ยังไม่ล็อกอิน'}
+                        ? L('ซิงค์พลาด', 'Sync Error')
+                        : L('ยังไม่ล็อกอิน', 'Signed Out')}
               </span>
             </button>
           )}
@@ -6137,8 +6194,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             }}
             title={
               authSession
-                ? `บัญชี: ${authSession.username} (Cloud Save)`
-                : 'เข้าสู่ระบบ / สมัครบัญชีเพื่อบันทึกเซฟบนคลาวด์'
+                ? L(`บัญชี: ${authSession.username} (Cloud Save)`, `Account: ${authSession.username} (Cloud Save)`)
+                : L('เข้าสู่ระบบ / สมัครบัญชีเพื่อบันทึกเซฟบนคลาวด์', 'Sign In / Sign Up for Cloud Save')
             }
             className={`gui-float-btn flex shrink-0 items-center gap-1 border-none bg-transparent px-0.5 text-[11px] font-bold whitespace-nowrap shadow-none ${
               authSession ? 'text-emerald-300' : 'text-amber-100'
@@ -6152,7 +6209,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             ) : (
               <>
                 <User className="h-4 w-4 shrink-0 text-amber-300 drop-shadow-[0_2px_0_rgba(0,0,0,0.95)]" />
-                <span className="gui-float-text hidden sm:inline">บัญชี</span>
+                <span className="gui-float-text hidden sm:inline">{L('บัญชี', 'Account')}</span>
               </>
             )}
           </button>
@@ -6748,8 +6805,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               claimableQuestCount > 0 ||
               canClaimLoginToday;
 
-            const leftBottomGuard =
-              activeTab === 'Play' && bottomSkillDockOpen ? 'bottom-[94px] sm:bottom-[96px]' : 'bottom-2';
+            const leftMaxHeight =
+              activeTab === 'Play' && bottomSkillDockOpen
+                ? isShortLandscape
+                  ? 'max-h-[calc(100%-148px)]'
+                  : 'max-h-[calc(100%-156px)]'
+                : 'max-h-[calc(100%-64px)]';
 
             if (leftMenuCollapsed) {
               return (
@@ -6779,10 +6840,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             return (
               <nav
                 aria-label="เมนูหลักและกิจกรรม"
-                className={`pointer-events-none absolute top-[52px] ${leftBottomGuard} left-1.5 z-30 flex items-stretch gap-1 border-none bg-transparent shadow-none sm:left-2`}
+                className={`pointer-events-none absolute top-[52px] left-1.5 z-30 flex h-fit ${leftMaxHeight} items-start gap-1 border-none bg-transparent shadow-none sm:left-2`}
               >
                 {/* Column 1: Main Vertical Menu (เล่น, ฮีโร่, กระเป๋า, โหมดด่าน, สถิติต่อสู้, เสียง) */}
-                <div className="pointer-events-auto flex max-h-full w-[44px] flex-col items-center justify-between overflow-y-auto no-scrollbar py-0.5 sm:w-[48px]">
+                <div className="pointer-events-auto flex h-fit max-h-full w-[44px] flex-col items-center justify-start gap-1.5 overflow-y-auto no-scrollbar py-0.5 sm:w-[48px]">
                   <div className={`flex flex-col items-center ${isShortLandscape ? 'gap-1' : 'gap-2'}`}>
                     {sidebarItems.map((item) => {
                       const active = activeTab === item.key;
@@ -6861,7 +6922,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           isShortLandscape ? 'text-[8.5px]' : 'text-[9px]'
                         } ${battleLogOpen ? 'text-amber-200' : 'text-white'}`}
                       >
-                        สถิติต่อสู้
+                        {L('สถิติต่อสู้', 'DPS Log')}
                       </span>
                     </button>
                   </div>
@@ -6871,14 +6932,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     type="button"
                     data-mute-toggle="true"
                     onClick={() => soundEngine.toggleMute()}
-                    aria-label={muted ? 'เปิดเสียงและเพลงประกอบ' : 'ปิดเสียงและเพลงประกอบ'}
-                    title={muted ? 'เปิดเสียง SFX & BGM' : 'ปิดเสียง SFX & BGM'}
+                    aria-label={muted ? L('เปิดเสียงและเพลงประกอบ', 'Unmute Audio') : L('ปิดเสียงและเพลงประกอบ', 'Mute Audio')}
+                    title={muted ? L('เปิดเสียง SFX & BGM', 'Unmute SFX & BGM') : L('ปิดเสียง SFX & BGM', 'Mute SFX & BGM')}
                     className="gui-float-btn relative mt-1 flex shrink-0 flex-col items-center justify-center gap-0.5 border-none bg-transparent p-0.5 shadow-none"
                   >
                     <span className="relative inline-flex items-center justify-center">
                       <PixelUiIcon
                         src={UI_ICON_URLS.audio}
-                        alt={muted ? 'ปิดเสียง' : 'เสียง'}
+                        alt={muted ? L('ปิดเสียง', 'Muted') : L('เสียง', 'Audio')}
                         size={isLandscape ? (isShortLandscape ? 20 : 24) : 26}
                         className={muted ? 'opacity-55 grayscale' : ''}
                       />
@@ -6894,14 +6955,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           muted ? 'text-rose-300' : 'text-amber-200'
                         }`}
                       >
-                        {muted ? 'ปิดเสียง' : 'เสียง'}
+                        {muted ? L('ปิดเสียง', 'Muted') : L('เสียง', 'Audio')}
                       </span>
                     )}
                   </button>
                 </div>
 
                 {/* Column 2: Scrollable Vertical Utility & Events Column */}
-                <div className="pointer-events-auto flex max-h-full w-[50px] flex-col items-center gap-1.5 overflow-y-auto no-scrollbar rounded-xl border border-white/15 bg-slate-950/78 px-1 py-1.5 shadow-[0_10px_26px_rgba(0,0,0,0.72)] backdrop-blur-md sm:w-[54px]">
+                <div className="pointer-events-auto flex h-fit max-h-full w-[50px] flex-col items-center gap-1.5 overflow-y-auto no-scrollbar rounded-xl border border-white/15 bg-slate-950/78 px-1 py-1.5 shadow-[0_10px_26px_rgba(0,0,0,0.72)] backdrop-blur-md sm:w-[54px]">
                   {/* AFK Chest */}
                   <button
                     type="button"
@@ -6910,7 +6971,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       setAfkNowMs(Date.now());
                       setActiveTab('AFK');
                     }}
-                    title={`หีบฟาร์ม AFK (สะสมสูงสุด 12 ชม. · ปัจจุบัน ${afkChestShortLabel})`}
+                    title={L(`หีบฟาร์ม AFK (สะสมสูงสุด 12 ชม. · ปัจจุบัน ${afkChestShortLabel})`, `AFK Chest (Max 12h · ${afkChestShortLabel})`)}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'AFK'
                         ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
@@ -6919,7 +6980,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   >
                     <Gift className="h-4 w-4 text-amber-300" />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      หีบ AFK
+                      {L('หีบ AFK', 'AFK')}
                     </span>
                     {hasAfkChestBadge && (
                       <span className="absolute -top-0.5 right-0 rounded-full bg-rose-600 px-1 font-mono text-[7.5px] font-black text-white tabular-nums">
@@ -6935,7 +6996,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Collection');
                     }}
-                    title="คอลเล็กชันฮีโร่ทั้งหมดในเกม & รับเพชรสะสมรายตัว"
+                    title={L('คอลเล็กชันฮีโร่ทั้งหมดในเกม & รับเพชรสะสมรายตัว', 'Hero Codex & Collection Rewards')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Collection'
                         ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
@@ -6944,7 +7005,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   >
                     <BookOpen className="h-4 w-4 text-amber-300" />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      คอลเล็กชัน
+                      {L('คอลเล็กชัน', 'Codex')}
                     </span>
                     {unclaimedCollectionCount > 0 && (
                       <span className="absolute -top-0.5 right-0 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white tabular-nums">
@@ -6960,7 +7021,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Shop');
                     }}
-                    title="ร้านค้าแลกไมล์เลจ & สินค้ารายวัน"
+                    title={L('ร้านค้าแลกไมล์เลจ & สินค้ารายวัน', 'Mileage & Daily Shop')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Shop'
                         ? 'bg-yellow-500/25 text-yellow-100 ring-1 ring-yellow-300/70'
@@ -6969,7 +7030,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   >
                     <ShoppingBag className="h-4 w-4 text-yellow-300" />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      ร้านค้า
+                      {L('ร้านค้า', 'Shop')}
                     </span>
                     {(profile.mileage ?? 0) >= 200 && (
                       <span className="absolute -top-0.5 right-0 rounded-full bg-yellow-400 px-1 font-mono text-[7px] font-black text-slate-950 tabular-nums">
@@ -6985,16 +7046,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Events');
                     }}
-                    title="ศูนย์กิจกรรม: ล็อกอิน 7 วันแจกตั๋วลิมิเต็ด, บอสโลก, อีเวนท์ GOKU และลูลูช"
+                    title={L('ศูนย์กิจกรรม: ล็อกอิน 7 วัน, บอสโลก และอีเวนท์พิเศษ', 'Events Hub: World Boss & Special Rewards')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Events'
                         ? 'bg-rose-500/25 text-rose-100 ring-1 ring-rose-300/70'
                         : 'text-rose-200 hover:bg-white/8'
                     }`}
                   >
-                    <PixelUiIcon src={UI_ICON_URLS.event} alt="อีเวนท์" size={18} />
+                    <PixelUiIcon src={UI_ICON_URLS.event} alt={L('อีเวนท์', 'Events')} size={18} />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      อีเวนท์
+                      {L('อีเวนท์', 'Events')}
                     </span>
                     {hasClaimableEvent && (
                       <span className="absolute -top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white">
@@ -7010,16 +7071,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Quests');
                     }}
-                    title="เควสรายวันและเควสสัปดาห์"
+                    title={L('เควสรายวันและเควสสัปดาห์', 'Daily & Weekly Missions')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Quests'
                         ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
                         : 'text-slate-100 hover:bg-white/8'
                     }`}
                   >
-                    <PixelUiIcon src={UI_ICON_URLS.quest} alt="เควส" size={18} />
+                    <PixelUiIcon src={UI_ICON_URLS.quest} alt={L('เควส', 'Missions')} size={18} />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      เควส
+                      {L('เควส', 'Quests')}
                     </span>
                     {claimableQuestCount > 0 && (
                       <span className="absolute -top-0.5 right-0 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white tabular-nums">
@@ -7035,16 +7096,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Login7');
                     }}
-                    title="รางวัลล็อกอิน 7 วัน (รีเซ็ต 00:00 น.)"
+                    title={L('รางวัลล็อกอิน 7 วัน (รีเซ็ต 00:00 น.)', '7-Day Login Rewards')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Login7'
                         ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
                         : 'text-slate-100 hover:bg-white/8'
                     }`}
                   >
-                    <PixelUiIcon src={UI_ICON_URLS.login7} alt="ล็อกอิน 7 วัน" size={18} />
+                    <PixelUiIcon src={UI_ICON_URLS.login7} alt={L('ล็อกอิน 7 วัน', '7-Day')} size={18} />
                     <span className="whitespace-nowrap text-[8px] font-bold leading-none">
-                      ล็อกอิน 7 วัน
+                      {L('ล็อกอิน 7 วัน', '7-Day')}
                     </span>
                     {canClaimLoginToday && (
                       <span className="absolute -top-0.5 right-0.5 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-rose-600 px-0.5 font-mono text-[7.5px] font-black text-white">
@@ -7060,16 +7121,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Leaderboard');
                     }}
-                    title="ลีดเดอร์บอร์ดจัดอันดับ Wave สูงสุด"
+                    title={L('ลีดเดอร์บอร์ดจัดอันดับ Wave สูงสุด', 'Global Leaderboard')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Leaderboard'
                         ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
                         : 'text-slate-100 hover:bg-white/8'
                     }`}
                   >
-                    <PixelUiIcon src={UI_ICON_URLS.rank} alt="อันดับ" size={18} />
+                    <PixelUiIcon src={UI_ICON_URLS.rank} alt={L('อันดับ', 'Rank')} size={18} />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      อันดับ
+                      {L('อันดับ', 'Rank')}
                     </span>
                   </button>
 
@@ -7080,16 +7141,16 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setActiveTab('Redeem');
                     }}
-                    title="ใส่รหัสแลกรับของรางวัล"
+                    title={L('ใส่รหัสแลกรับของรางวัล', 'Redeem Gift Codes')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       activeTab === 'Redeem'
                         ? 'bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/70'
                         : 'text-slate-100 hover:bg-white/8'
                     }`}
                   >
-                    <PixelUiIcon src={UI_ICON_URLS.redeem} alt="แลกโค้ด" size={18} />
+                    <PixelUiIcon src={UI_ICON_URLS.redeem} alt={L('แลกโค้ด', 'Code')} size={18} />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      แลกโค้ด
+                      {L('แลกโค้ด', 'Code')}
                     </span>
                   </button>
 
@@ -7100,7 +7161,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       setUpdateLogOpen(true);
                     }}
-                    title="ข่าวสาร / ประกาศอัปเดตเวอร์ชันใหม่"
+                    title={L('ข่าวสาร / ประกาศอัปเดตเวอร์ชันใหม่', 'News & Patch Notes')}
                     className={`relative flex w-full shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg py-1 transition ${
                       updateLogOpen
                         ? 'bg-rose-500/25 text-rose-100 ring-1 ring-rose-300/70'
@@ -7109,7 +7170,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   >
                     <Megaphone className="h-3.5 w-3.5 text-amber-300" />
                     <span className="whitespace-nowrap text-[8.5px] font-bold leading-none">
-                      ข่าวสาร
+                      {L('ข่าวสาร', 'News')}
                     </span>
                   </button>
                 </div>
@@ -7352,7 +7413,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             worldRef={worldRef as React.MutableRefObject<CombatWorldState>}
             stageBgUrl={stageBg.url}
             stageIsBright={stageBg.isBrightBackdrop}
-            battleSpeed={profile.settings.speed}
+            battleSpeed={autoSpeedUnlocked ? profile.settings.speed : 1}
           />
 
           {/* ==================== NEW RIGHT-SIDE VERTICAL TURN ORDER TIMELINE (Transparent & Sleek) ==================== */}
@@ -7518,7 +7579,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                               {entry.isStunned ? 'STUN' : badgeLabel}
                             </span>
                             <span className="mt-0.5 max-w-full truncate text-[8px] font-bold text-white/85">
-                              {entry.nameThai}
+                              {isHero && entry.heroId
+                                ? getHeroDisplayName(HEROES[entry.heroId], lang)
+                                : entry.nameThai}
                             </span>
                           </div>
                         </div>
@@ -7550,7 +7613,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
           {/* ==================== FRAMELESS SEVEN KNIGHTS (7K) BOTTOM HERO+SKILL+ULT BAR & CONTROL PILLS ==================== */}
           {activeTab === 'Play' && profile.equippedSquad.length > 0 && (() => {
-            const isManualMode = !profile.settings.autoBattle;
+            const isManualMode = !autoSpeedUnlocked || !profile.settings.autoBattle;
             const curFormation = normalizeFormationId(profile.settings.formation);
             const cycleFormation = () => {
               const curIdx = ALL_FORMATION_IDS.indexOf(curFormation);
@@ -7572,11 +7635,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           soundFX.playUiClick();
                           setBottomSkillDockOpen(false);
                         }}
-                        title="ย่อแถบฮีโร่ด้านล่าง"
+                        title={L('ย่อแถบฮีโร่ด้านล่าง', 'Collapse party bar')}
                         className="mb-1 inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-950/45 px-2 py-0.5 text-[9px] font-bold text-slate-200 backdrop-blur-xs transition hover:border-amber-300/50 hover:text-amber-200"
                       >
                         <ChevronDown className="h-2.5 w-2.5" />
-                        <span>ซ่อนทีม</span>
+                        <span>{L('ซ่อนทีม', 'Hide')}</span>
                       </button>
 
                       <div className="flex max-w-full items-end gap-1.5 overflow-x-auto bg-transparent px-0.5 pt-3 pb-0.5 no-scrollbar sm:gap-2 md:gap-2.5">
@@ -7912,18 +7975,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       className="pointer-events-auto inline-flex min-h-[36px] items-center gap-1 rounded-full border border-amber-300/45 bg-slate-950/65 px-3 py-1 text-[10.5px] font-extrabold text-amber-100 shadow-lg backdrop-blur-xs hover:border-amber-300"
                     >
                       <ChevronUp className="h-3.5 w-3.5" />
-                      <span>แสดงทีม ({profile.equippedSquad.length})</span>
+                      <span>{L(`แสดงทีม (${profile.equippedSquad.length})`, `Party (${profile.equippedSquad.length})`)}</span>
                     </button>
                   )}
                 </div>
 
-                {/* 2. BOTTOM-RIGHT COMPACT CONTROL BAR (AUTO/MANUAL, Speed, Formation, Settings) */}
+                {/* 2. BOTTOM-RIGHT COMPACT CONTROL BAR (AUTO/MANUAL, Speed, Formation, Battle Info, Settings) */}
                 <div className="pointer-events-auto relative flex shrink-0 items-center gap-1 rounded-full border border-white/15 bg-slate-950/86 px-1.5 py-1 shadow-[0_10px_28px_rgba(0,0,0,0.82)] backdrop-blur-md">
                   {/* Upward Expandable Battle Settings Popover */}
                   {extraBattleControlsOpen && (
-                    <div className="absolute right-0 bottom-full mb-2 w-48 rounded-2xl border border-white/15 bg-slate-950/95 p-2 shadow-[0_12px_32px_rgba(0,0,0,0.9)] backdrop-blur-md">
-                      <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1 text-[10px] font-bold text-slate-300">
-                        <span>ตั้งค่าการต่อสู้</span>
+                    <div className="absolute right-0 bottom-full mb-2 w-52 rounded-2xl border border-white/15 bg-slate-950/95 p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.9)] backdrop-blur-md">
+                      <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5 text-[10px] font-bold text-slate-300">
+                        <span>{L('ตั้งค่าการต่อสู้', 'Battle Settings')}</span>
                         <button
                           type="button"
                           onClick={() => setExtraBattleControlsOpen(false)}
@@ -7932,6 +7995,28 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
+
+                      {/* Language Selector inside Settings */}
+                      <div className="mb-2 flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/80 px-2 py-1">
+                        <span className="text-[10px] font-bold text-slate-300">
+                          {L('ภาษา / Lang', 'Language')}
+                        </span>
+                        <LanguageToggleButton
+                          size="sm"
+                          onChange={(nextLang) => {
+                            setLang(nextLang);
+                            setProfile((prev) => {
+                              const updated: PlayerProfile = {
+                                ...prev,
+                                settings: { ...prev.settings, language: nextLang },
+                              };
+                              profileRef.current = updated;
+                              return updated;
+                            });
+                          }}
+                        />
+                      </div>
+
                       <div className="grid grid-cols-2 gap-1 text-[10px] font-bold">
                         <button
                           type="button"
@@ -7949,7 +8034,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           }`}
                         >
                           <Clapperboard className="h-3 w-3 shrink-0" />
-                          <span>คัตอิน</span>
+                          <span>{L('คัตอิน', 'Cut-In')}</span>
                         </button>
 
                         <button
@@ -7962,7 +8047,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           }`}
                         >
                           <SkipForward className="h-3 w-3 shrink-0" />
-                          <span>ด่านถัดไป</span>
+                          <span>{L('ด่านถัดไป', 'Auto Next')}</span>
                         </button>
 
                         <button
@@ -7975,7 +8060,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           }`}
                         >
                           <Repeat className="h-3 w-3 shrink-0" />
-                          <span>เล่นซ้ำ</span>
+                          <span>{L('เล่นซ้ำ', 'Repeat')}</span>
                         </button>
 
                         <button
@@ -8003,54 +8088,68 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                             className="col-span-2 flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-indigo-400/70 bg-indigo-950/75 text-indigo-100"
                           >
                             <Moon className="h-3 w-3 shrink-0" />
-                            <span>โหมดจอดำ OLED</span>
+                            <span>{L('โหมดจอดำ OLED', 'OLED Saver')}</span>
                           </button>
                         )}
                       </div>
                     </div>
                   )}
 
-                  {/* AUTO / MANUAL Toggle */}
+                  {/* AUTO / MANUAL Toggle (Locked until Story Stage 3-6) */}
                   <button
                     type="button"
-                    onClick={() => {
-                      soundFX.playUiClick();
-                      setProfile((prev) => ({
-                        ...prev,
-                        settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
-                      }));
-                    }}
-                    title="สลับโหมด AUTO / MANUAL"
+                    onClick={handleToggleAutoBattle}
+                    title={
+                      autoSpeedUnlocked
+                        ? L('สลับโหมด AUTO / MANUAL', 'Toggle AUTO / MANUAL')
+                        : L('ปลดล็อกเมื่อผ่านด่านสตอรี่ 3-6', 'Unlocks after clearing Story Stage 3-6')
+                    }
                     className={`flex min-h-[36px] items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-black transition sm:min-h-[38px] sm:px-2.5 sm:text-[10.5px] ${
-                      profile.settings.autoBattle
-                        ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
-                        : 'border-amber-400/75 bg-amber-500/25 text-amber-100'
+                      !autoSpeedUnlocked
+                        ? 'border-slate-600/70 bg-slate-900/90 text-slate-400 hover:border-amber-400/50'
+                        : profile.settings.autoBattle
+                          ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                          : 'border-amber-400/75 bg-amber-500/25 text-amber-100'
                     }`}
                   >
-                    <Bot className="h-3.5 w-3.5 shrink-0" />
-                    <span>{profile.settings.autoBattle ? 'AUTO' : 'MANUAL'}</span>
+                    {!autoSpeedUnlocked ? (
+                      <Lock className="h-3 w-3 shrink-0 text-amber-300/90" />
+                    ) : (
+                      <Bot className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{autoSpeedUnlocked && profile.settings.autoBattle ? 'AUTO' : 'MANUAL'}</span>
                   </button>
 
-                  {/* 1x / 2x Speed */}
+                  {/* 1x / 2x Speed (Locked at 1x until Story Stage 3-6) */}
                   <button
                     type="button"
                     onClick={handleToggleBattleSpeed}
-                    title="สลับความเร็ว 1x / 2x"
+                    title={
+                      autoSpeedUnlocked
+                        ? L('สลับความเร็ว 1x / 2x', 'Toggle 1x / 2x Speed')
+                        : L('ปลดล็อกเมื่อผ่านด่านสตอรี่ 3-6', 'Unlocks after clearing Story Stage 3-6')
+                    }
                     className={`flex min-h-[36px] items-center justify-center gap-0.5 rounded-full border px-2 font-mono text-[10px] font-black tabular-nums transition sm:min-h-[38px] sm:px-2.5 sm:text-[10.5px] ${
-                      profile.settings.speed >= 2
-                        ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
-                        : 'border-white/20 bg-slate-900 text-slate-200'
+                      !autoSpeedUnlocked
+                        ? 'border-slate-600/70 bg-slate-900/90 text-slate-400 hover:border-amber-400/50'
+                        : profile.settings.speed >= 2
+                          ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                          : 'border-white/20 bg-slate-900 text-slate-200'
                     }`}
                   >
-                    <FastForward className="h-3.5 w-3.5 shrink-0" />
-                    <span>{profile.settings.speed >= 2 ? '2x' : '1x'}</span>
+                    {!autoSpeedUnlocked ? (
+                      <Lock className="h-3 w-3 shrink-0 text-amber-300/90" />
+                    ) : (
+                      <FastForward className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{autoSpeedUnlocked && profile.settings.speed >= 2 ? '2x' : '1x'}</span>
                   </button>
 
                   {/* Formation */}
                   <button
                     type="button"
                     onClick={cycleFormation}
-                    title="สลับรูปแบบการจัดทัพ (2-3 / 3-2 / 1-4 / 4-1)"
+                    title={L('สลับรูปแบบการจัดทัพ (2-3 / 3-2 / 1-4 / 4-1)', 'Cycle Formation (2-3 / 3-2 / 1-4 / 4-1)')}
                     className="flex min-h-[36px] items-center justify-center gap-1 rounded-full border border-indigo-400/50 bg-indigo-950/60 px-2 font-mono text-[10px] font-black text-indigo-200 transition hover:bg-indigo-900/60 sm:min-h-[38px] sm:px-2.5"
                   >
                     <Shield className="h-3.5 w-3.5 shrink-0" />
@@ -8064,8 +8163,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       soundFX.playModalOpen();
                       handleOpenBattleInfo();
                     }}
-                    title="ข้อมูลต่อสู้ (ตรวจสอบค่าพลังและบัพ/ดีบัพแบบเรียลไทม์)"
-                    aria-label="เปิดหน้าต่างข้อมูลต่อสู้"
+                    title={L('ข้อมูลต่อสู้ (ตรวจสอบค่าพลังและบัพ/ดีบัพแบบเรียลไทม์)', 'Battle Info (Live Stats & Buffs/Debuffs)')}
+                    aria-label={L('เปิดหน้าต่างข้อมูลต่อสู้', 'Open Battle Info')}
                     className={`flex min-h-[36px] items-center justify-center gap-1 rounded-full border px-2 text-[10px] font-black transition sm:min-h-[38px] sm:px-2.5 ${
                       battleInfoOpen
                         ? 'border-sky-300/85 bg-sky-500/25 text-sky-100'
@@ -8073,7 +8172,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     }`}
                   >
                     <Activity className="h-3.5 w-3.5 shrink-0" />
-                    <span className="hidden md:inline">ข้อมูล</span>
+                    <span className="hidden md:inline">{L('ข้อมูล', 'Info')}</span>
                   </button>
 
                   {/* Settings Popover Trigger */}
@@ -9069,8 +9168,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   <div className="mt-2 flex items-center justify-center gap-2">
                     <span className="animate-pulse font-display text-xs font-extrabold text-emerald-300">
                       {storyOutcomeModal.autoCountdownKind === 'repeat'
-                        ? `กำลังเล่นซ้ำด่าน ${storyOutcomeModal.stageId} ใน 1.5 วิ...`
-                        : `กำลังไปด่าน ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage} ใน 1.5 วิ...`}
+                        ? L(
+                            `กำลังเล่นซ้ำด่าน ${storyOutcomeModal.stageId} ใน 1.5 วิ...`,
+                            `Repeating Stage ${storyOutcomeModal.stageId} in 1.5s...`
+                          )
+                        : L(
+                            `กำลังไปด่าน ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage} ใน 1.5 วิ...`,
+                            `Advancing to ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage} in 1.5s...`
+                          )}
                     </span>
                     <button
                       type="button"
@@ -9083,7 +9188,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       }}
                       className="rounded-full border border-white/20 bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:border-amber-300"
                     >
-                      หยุดอัตโนมัติ
+                      {L('หยุดอัตโนมัติ', 'Stop Auto')}
                     </button>
                   </div>
                 </div>
@@ -9094,7 +9199,10 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   {storyOutcomeModal.kind === 'victory' ? (
                     <>
                       <WingedVictoryBanner
-                        subtitle={`ด่าน ${storyOutcomeModal.stageId} (${DIFFICULTY_CONFIGS[storyOutcomeModal.difficulty].shortThai}) · ${storyOutcomeModal.chapterTitleThai}`}
+                        subtitle={L(
+                          `ด่าน ${storyOutcomeModal.stageId} (${DIFFICULTY_CONFIGS[storyOutcomeModal.difficulty].shortThai}) · ${storyOutcomeModal.chapterTitleThai}`,
+                          `Stage ${storyOutcomeModal.stageId} (${storyOutcomeModal.difficulty}) · Ch. ${storyOutcomeModal.chapter}`
+                        )}
                       />
                       {storyOutcomeModal.starsEarned && (
                         <div className="mt-2 flex items-center justify-center gap-1.5">
@@ -9114,7 +9222,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
                           <div className="flex items-center gap-1 text-[10px] text-slate-300">
                             <CurrencyKitIcon kind="gold" size={14} />
-                            <span>ทอง</span>
+                            <span>{L('ทอง', 'Gold')}</span>
                           </div>
                           <div className="mt-0.5 font-mono text-sm font-bold text-[#E6C786] tabular-nums">
                             +{storyOutcomeModal.gold.toLocaleString()}
@@ -9123,14 +9231,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
                           <div className="flex items-center gap-1 text-[10px] text-slate-300">
                             <CurrencyKitIcon kind="gem" size={14} />
-                            <span>เพชร</span>
+                            <span>{L('เพชร', 'Gems')}</span>
                           </div>
                           <div className="mt-0.5 font-mono text-sm font-bold text-sky-200 tabular-nums">
                             +{storyOutcomeModal.gems.toLocaleString()}
                           </div>
                         </div>
                         <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
-                          <div className="text-[10px] text-slate-300">EXP ทีม</div>
+                          <div className="text-[10px] text-slate-300">{L('EXP ทีม', 'Squad EXP')}</div>
                           <div className="mt-0.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
                             +{storyOutcomeModal.exp.toLocaleString()}
                           </div>
@@ -9138,14 +9246,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       </div>
                       {(storyOutcomeModal.limitedTickets ?? 0) > 0 && (
                         <div className="mt-2 rounded-lg border border-fuchsia-400/40 bg-fuchsia-950/35 px-3 py-1 text-center text-xs font-bold text-fuchsia-200">
-                          โบนัสเคลียร์ครั้งแรก: ตั๋วอัญเชิญลิมิเต็ด +{storyOutcomeModal.limitedTickets}
+                          {L(
+                            `โบนัสเคลียร์ครั้งแรก: ตั๋วอัญเชิญลิมิเต็ด +${storyOutcomeModal.limitedTickets}`,
+                            `First Clear Bonus: Limited Summon Ticket +${storyOutcomeModal.limitedTickets}`
+                          )}
                         </div>
                       )}
                       {storyOutcomeModal.droppedRpgEquipment &&
                         storyOutcomeModal.droppedRpgEquipment.length > 0 && (
                           <div className="mt-2 space-y-1 rounded-lg border border-sky-400/40 bg-slate-900/85 px-2.5 py-2 text-xs">
                             <div className="text-[10px] font-bold text-sky-200">
-                              อุปกรณ์ 6 ช่องที่ได้รับ:
+                              {L('อุปกรณ์ 6 ช่องที่ได้รับ:', 'Equipment Drops:')}
                             </div>
                             {storyOutcomeModal.droppedRpgEquipment.map((eq) => (
                               <div key={eq.id} className="truncate font-bold text-white">
@@ -9161,10 +9272,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         <AlertTriangle className="h-6 w-6 text-rose-300" />
                       </div>
                       <h3 className="mt-2 font-display text-lg font-black text-rose-200">
-                        พ่ายแพ้ · ด่าน {storyOutcomeModal.stageId}
+                        {L(`พ่ายแพ้ · ด่าน ${storyOutcomeModal.stageId}`, `DEFEAT · Stage ${storyOutcomeModal.stageId}`)}
                       </h3>
                       <p className="mt-1 text-xs text-slate-300">
-                        {storyOutcomeModal.chapterTitleThai} — อัปเกรดฮีโร่ จัดทีมชนะทางธาตุ หรือลองใหม่อีกครั้ง
+                        {L(
+                          `${storyOutcomeModal.chapterTitleThai} — อัปเกรดฮีโร่ จัดทีมชนะทางธาตุ หรือลองใหม่อีกครั้ง`,
+                          'Upgrade your heroes, counter enemy elements, or try again.'
+                        )}
                       </p>
                     </div>
                   )}
@@ -9181,7 +9295,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       }`}
                     >
                       <SkipForward className="h-3 w-3" />
-                      <span>ด่านถัดไปอัตโนมัติ</span>
+                      <span>{L('ด่านถัดไปอัตโนมัติ', 'Auto Next Stage')}</span>
                     </button>
                     <button
                       type="button"
@@ -9193,7 +9307,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       }`}
                     >
                       <Repeat className="h-3 w-3" />
-                      <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                      <span>{L('เล่นซ้ำด่านนี้อัตโนมัติ', 'Auto Repeat')}</span>
                     </button>
                   </div>
 
@@ -9215,8 +9329,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       >
                         <span className="truncate">
                           {storyOutcomeModal.isFinalCleared
-                            ? 'จบ 10-6!'
-                            : `ด่านถัดไป ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage}`}
+                            ? L('จบ 10-6!', '10-6 Cleared!')
+                            : L(
+                                `ด่านถัดไป ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage}`,
+                                `Next ${storyOutcomeModal.nextChapter}-${storyOutcomeModal.nextStage}`
+                              )}
                         </span>
                         <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#FFF2CC]" />
                       </ChamferButton>
@@ -9232,7 +9349,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           setActiveTab('Heroes');
                         }}
                       >
-                        <span className="truncate">อัปเกรดทีม</span>
+                        <span className="truncate">{L('อัปเกรดทีม', 'Upgrade Squad')}</span>
                       </ChamferButton>
                     )}
 
@@ -9250,7 +9367,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       }}
                     >
                       <RefreshCw className="h-3 w-3 shrink-0 text-sky-300" />
-                      <span className="truncate">เล่นซ้ำ</span>
+                      <span className="truncate">{L('เล่นซ้ำ', 'Retry')}</span>
                     </ChamferButton>
 
                     <ChamferButton
@@ -9265,7 +9382,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       }}
                     >
                       <Flag className="h-3 w-3 shrink-0 text-[#E6C786]" />
-                      <span className="truncate">เลือกด่าน</span>
+                      <span className="truncate">{L('เลือกด่าน', 'Stages')}</span>
                     </ChamferButton>
                   </div>
                 </ChamferedModalFrame>

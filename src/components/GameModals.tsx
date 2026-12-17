@@ -38,6 +38,10 @@ import {
   type WorldBossSnapshot,
 } from '../lib/supabase';
 import {
+  useLanguage,
+  getHeroDisplayName,
+} from '../i18n';
+import {
   HEROES,
   HERO_LIST,
   GACHA_BANNER_RATES,
@@ -465,8 +469,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onSaveTeamPreset,
   onApplyTeamPreset,
 }) => {
+  const { lang, L } = useLanguage();
   const [selectedTraitHeroId, setSelectedTraitHeroId] = useState<string>(
-    () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'GoldenWarrior'
+    () => profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'kaelth'
   );
   const [activeEventId, setActiveEventId] = useState<
     'limited_login' | 'world_boss' | 'goku_awake' | 'lelouch'
@@ -712,20 +717,20 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   />
                 )}
                 <h2 className="gui-float-text font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
-                  {activeTab === 'Bag' && 'กระเป๋าอุปกรณ์ & ไอเทม'}
-                  {activeTab === 'Summon' && 'แท่นอัญเชิญจันทราทมิฬ'}
-                  {activeTab === 'Modes' && 'เลือกโหมดด่าน & บอสเรด'}
-                  {activeTab === 'Quests' && 'ภารกิจรายวัน & รายสัปดาห์'}
-                  {activeTab === 'Redeem' && 'แลกรหัสรับของรางวัล'}
-                  {activeTab === 'Login7' && 'รางวัลล็อกอิน 7 วัน'}
-                  {activeTab === 'Leaderboard' && 'ลีดเดอร์บอร์ดจัดอันดับ Wave'}
-                  {activeTab === 'Events' && 'อีเวนท์พิเศษ (EVENTS)'}
-                  {activeTab === 'Collection' && 'คอลเล็กชันฮีโร่ (HERO COLLECTION)'}
-                  {activeTab === 'Shop' && 'ร้านค้าไมล์เลจ & สินค้ารายวัน'}
+                  {activeTab === 'Bag' && L('กระเป๋าอุปกรณ์ & ไอเทม', 'Bag & Equipment')}
+                  {activeTab === 'Summon' && L('แท่นอัญเชิญจันทราทมิฬ', 'Eclipse Summon Altar')}
+                  {activeTab === 'Modes' && L('เลือกโหมดด่าน & บอสเรด', 'Battle Modes & Boss Raid')}
+                  {activeTab === 'Quests' && L('ภารกิจรายวัน & รายสัปดาห์', 'Daily & Weekly Quests')}
+                  {activeTab === 'Redeem' && L('แลกรหัสรับของรางวัล', 'Redeem Gift Code')}
+                  {activeTab === 'Login7' && L('รางวัลล็อกอิน 7 วัน', '7-Day Login Rewards')}
+                  {activeTab === 'Leaderboard' && L('ลีดเดอร์บอร์ดจัดอันดับ Wave', 'Global Leaderboard')}
+                  {activeTab === 'Events' && L('อีเวนท์พิเศษ (EVENTS)', 'Special Events')}
+                  {activeTab === 'Collection' && L('คอลเล็กชันฮีโร่ (HERO COLLECTION)', 'Hero Collection Codex')}
+                  {activeTab === 'Shop' && L('ร้านค้าไมล์เลจ & สินค้ารายวัน', 'Mileage & Daily Shop')}
                 </h2>
                 {activeTab === 'Bag' && (
                   <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 tabular-nums">
-                    <span>{profile.gearInventory.length} ชิ้น</span>
+                    <span>{profile.gearInventory.length} {L('ชิ้น', 'items')}</span>
                     <span className="text-[#E6C786]/40">·</span>
                     <span className="inline-flex items-center gap-1 text-sky-200">
                       <CurrencyKitIcon kind="gem" size={14} />
@@ -737,17 +742,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   <span className="inline-flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-purple-200 tabular-nums">
                     <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/50 bg-violet-950/55 px-1.5 py-0.5 text-violet-200">
                       <Ticket className="h-3.5 w-3.5 text-violet-300" />
-                      <span>ตั๋วสุ่ม {(profile.summonTickets ?? 0).toLocaleString()}</span>
+                      <span>{L('ตั๋วสุ่ม', 'Tickets')} {(profile.summonTickets ?? 0).toLocaleString()}</span>
                     </span>
                     <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/50 bg-rose-950/55 px-1.5 py-0.5 text-rose-200">
                       <img
                         src={ITEM_ICON_URLS.limitedTicket}
-                        alt="ตั๋วลิมิเต็ด"
+                        alt={L('ตั๋วลิมิเต็ด', 'Limited Tickets')}
                         referrerPolicy="no-referrer"
                         className="h-4 w-4 object-contain"
                         style={{ imageRendering: 'pixelated' }}
                       />
-                      <span>ตั๋วลิมิเต็ด {(profile.limitedTickets ?? 0).toLocaleString()}</span>
+                      <span>{L('ตั๋วลิมิเต็ด', 'Limited')} {(profile.limitedTickets ?? 0).toLocaleString()}</span>
                     </span>
                     <span className="inline-flex items-center gap-1 text-sky-200">
                       <CurrencyKitIcon kind="gem" size={14} />
@@ -761,10 +766,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                         onSwitchTab?.('Shop');
                       }}
                       className="inline-flex items-center gap-1 rounded-md border border-yellow-400/50 bg-yellow-950/45 px-1.5 py-0.5 text-yellow-200 hover:bg-yellow-900/55"
-                      title="ไปร้านค้าแลกไมล์เลจ"
+                      title={L('ไปร้านค้าแลกไมล์เลจ', 'Open Mileage Shop')}
                     >
                       <ShoppingBag className="h-3 w-3 text-yellow-300" />
-                      <span>ไมล์ {(profile.mileage ?? 0).toLocaleString()}</span>
+                      <span>{L('ไมล์', 'Mileage')} {(profile.mileage ?? 0).toLocaleString()}</span>
                     </button>
                     <span className="text-[#E6C786]/40">·</span>
                     <span>
@@ -780,7 +785,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 {activeTab === 'Quests' && (
                   <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
                     <Clock className="h-3 w-3 text-[#E6C786]" />
-                    รายวัน 00:00 · สัปดาห์ จันทร์ 00:00
+                    {L('รายวัน 00:00 · สัปดาห์ จันทร์ 00:00', 'Daily 00:00 · Weekly Mon 00:00')}
                   </span>
                 )}
                 {activeTab === 'Redeem' && (
@@ -794,7 +799,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 )}
                 {activeTab === 'Login7' && (
                   <span className="font-mono text-[11px] text-[#E6C786] tabular-nums">
-                    เช็คอินแล้ว {profile.loginDayCount}/7 วัน · รีเซ็ต 00:00 น.
+                    {L(
+                      `เช็คอินแล้ว ${profile.loginDayCount}/7 วัน · รีเซ็ต 00:00 น.`,
+                      `Checked in ${profile.loginDayCount}/7 days · Resets 00:00`
+                    )}
                   </span>
                 )}
                 {activeTab === 'Leaderboard' && (
@@ -802,13 +810,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     {leaderboardSource === 'online' && isSupabaseConfigured ? (
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/55 bg-emerald-950/70 px-2.5 py-0.5 font-mono text-[10.5px] font-extrabold text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.28)] tabular-nums">
                         <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-                        <span>ออนไลน์ (ONLINE)</span>
-                        <span className="text-emerald-200/75">· {leaderboardTotalCount.toLocaleString()} ผู้เล่น</span>
+                        <span>{L('ออนไลน์ (ONLINE)', 'ONLINE')}</span>
+                        <span className="text-emerald-200/75">
+                          · {leaderboardTotalCount.toLocaleString()} {L('ผู้เล่น', 'players')}
+                        </span>
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-950/60 px-2.5 py-0.5 font-mono text-[10.5px] font-bold text-amber-200">
                         <WifiOff className="h-3 w-3 text-amber-300" />
-                        <span>ไม่ได้เชื่อมต่อ Supabase</span>
+                        <span>{L('ไม่ได้เชื่อมต่อ Supabase', 'Supabase Disconnected')}</span>
                       </span>
                     )}
                   </div>
@@ -818,12 +828,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
                     <span className="inline-flex items-center gap-1 rounded-md border border-rose-400/45 bg-rose-950/55 px-2 py-0.5">
                       <img
                         src={ITEM_ICON_URLS.limitedTicket}
-                        alt="ตั๋วลิมิเต็ด"
+                        alt={L('ตั๋วลิมิเต็ด', 'Limited Tickets')}
                         referrerPolicy="no-referrer"
                         className="h-4 w-4 object-contain"
                         style={{ imageRendering: 'pixelated' }}
                       />
-                      <span>ตั๋วลิมิเต็ด {(profile.limitedTickets ?? 0).toLocaleString()} ใบ</span>
+                      <span>
+                        {L(
+                          `ตั๋วลิมิเต็ด ${(profile.limitedTickets ?? 0).toLocaleString()} ใบ`,
+                          `Limited Tickets: ${(profile.limitedTickets ?? 0).toLocaleString()}`
+                        )}
+                      </span>
                     </span>
                   </span>
                 )}
@@ -832,7 +847,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   return (
                     <span className="inline-flex items-center gap-2 font-mono text-[11px] font-bold text-amber-200 tabular-nums">
                       <span>
-                        สะสมแล้ว {ownedCount} / {HERO_LIST.length} ตัว
+                        {L(
+                          `สะสมแล้ว ${ownedCount} / ${HERO_LIST.length} ตัว`,
+                          `Collected ${ownedCount} / ${HERO_LIST.length}`
+                        )}
                       </span>
                       <span className="text-[#E6C786]/40">·</span>
                       <span className="inline-flex items-center gap-1 text-sky-200">
@@ -844,7 +862,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 })()}
                 {activeTab === 'Shop' && (
                   <span className="inline-flex items-center gap-2 font-mono text-[11px] font-bold text-yellow-200 tabular-nums">
-                    <span>ไมล์เลจ {(profile.mileage ?? 0).toLocaleString()}</span>
+                    <span>{L('ไมล์เลจ', 'Mileage')} {(profile.mileage ?? 0).toLocaleString()}</span>
                     <span className="text-[#E6C786]/40">·</span>
                     <span className="inline-flex items-center gap-1 text-[#FFF2CC]">
                       <CurrencyKitIcon kind="gold" size={14} />
@@ -864,11 +882,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   soundFX.playModalClose();
                   onClose();
                 }}
-                aria-label="ปิดหน้าต่าง"
+                aria-label={L('ปิดหน้าต่าง', 'Close')}
                 className="gui-float-btn flex items-center gap-1 border-none bg-transparent px-1.5 py-0.5 text-xs font-bold text-slate-300 shadow-none hover:text-amber-200"
               >
                 <X className="h-4 w-4 text-amber-300" />
-                <span className="gui-float-text">ปิด</span>
+                <span className="gui-float-text">{L('ปิด', 'Close')}</span>
               </button>
             </div>
 
@@ -1480,14 +1498,14 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             </span>
                             <span className="text-white/25">·</span>
                             <span className="font-mono text-[9.5px] font-bold text-amber-300 tabular-nums">
-                              {countdown.isActive ? `${countdown.days}d ${String(countdown.hours).padStart(2, '0')}h` : 'หมดเวลา'}
+                              {countdown.isActive ? `${countdown.days}d ${String(countdown.hours).padStart(2, '0')}h` : L('หมดเวลา', 'Ended')}
                             </span>
                           </div>
                           <div className="truncate font-display text-xs font-extrabold text-white">
-                            เฟิ่งหวง (Fenghuang)
+                            {L('เฟิ่งหวง (Fenghuang)', 'Fenghuang')}
                           </div>
                           <div className="truncate text-[10px] text-rose-200/80">
-                            ตู้ลิมิเต็ดจักรพรรดินีฟีนิกซ์
+                            {L('ตู้ลิมิเต็ดจักรพรรดินีฟีนิกซ์', 'Limited Phoenix Empress')}
                           </div>
                         </div>
                       </button>
@@ -1513,10 +1531,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             STANDARD
                           </div>
                           <div className="truncate font-display text-xs font-extrabold text-white">
-                            ตู้ถาวร (Permanent)
+                            {L('ตู้ถาวร (Permanent)', 'Standard Summon')}
                           </div>
                           <div className="truncate text-[10px] text-slate-300/80">
-                            รวมฮีโร่ UR / SSR ทั่วไป
+                            {L('รวมฮีโร่ UR / SSR ทั่วไป', 'Permanent UR / SSR Pool')}
                           </div>
                         </div>
                       </button>
@@ -1548,10 +1566,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             </span>
                           </div>
                           <div className="truncate font-display text-xs font-extrabold text-white">
-                            ตู้เรทอัพ UR หมุนเวียน
+                            {L('ตู้เรทอัพ UR หมุนเวียน', 'Rotating UR Rate-Up')}
                           </div>
                           <div className="truncate text-[10px] text-cyan-200/85">
-                            {featuredHourlyHero.nameThai}
+                            {getHeroDisplayName(featuredHourlyHero, lang)}
                           </div>
                         </div>
                       </button>
@@ -1559,7 +1577,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       {/* Compact Shared Pity Summary Card on Desktop Sidebar */}
                       <div className="hidden flex-1 flex-col justify-end rounded-xl border border-white/10 bg-[#0C1020]/90 p-2.5 md:flex">
                         <div className="flex items-center justify-between text-[10px] font-bold text-slate-300">
-                          <span>นับการันตีร่วมกัน</span>
+                          <span>{L('นับการันตีร่วมกัน', 'Shared UR Pity')}</span>
                           <span className="font-mono text-amber-300 tabular-nums">
                             {profile.urPityCount} / {UR_PITY_THRESHOLD}
                           </span>
@@ -1571,20 +1589,26 @@ export const GameModals: React.FC<GameModalsProps> = ({
                           />
                         </div>
                         <div className="mt-1.5 text-[10px] leading-snug text-slate-400">
-                          ทุกตู้สุ่มแชร์จำนวนการันตี UR ที่ <strong className="text-amber-200">{UR_PITY_THRESHOLD} สุ่ม</strong> ร่วมกัน
+                          {L(
+                            <>ทุกตู้สุ่มแชร์จำนวนการันตี UR ที่ <strong className="text-amber-200">{UR_PITY_THRESHOLD} สุ่ม</strong> ร่วมกัน</>,
+                            <>All banners share hard UR pity at <strong className="text-amber-200">{UR_PITY_THRESHOLD} pulls</strong>.</>
+                          )}
                         </div>
                         {summonBanner === 'limited' && (
                           <div className="mt-1.5 border-t border-white/10 pt-1.5 text-[10px] font-semibold text-rose-200">
                             {profile.limitedGuaranteeNextUr
-                              ? 'การันตีหน้าตู้: UR ถัดไปได้เฟิ่งหวง 100%!'
-                              : 'หน้าตู้ 50/50 · หากหลุดเรท UR ถัดไปการันตีเฟิ่งหวง'}
+                              ? L('การันตีหน้าตู้: UR ถัดไปได้เฟิ่งหวง 100%!', 'Guaranteed: Next UR is 100% Fenghuang!')
+                              : L('หน้าตู้ 50/50 · หากหลุดเรท UR ถัดไปการันตีเฟิ่งหวง', '50/50 Featured · Next UR guaranteed if off-banner')}
                           </div>
                         )}
                         {summonBanner === 'rateup' && (
                           <div className="mt-1.5 border-t border-white/10 pt-1.5 text-[10px] font-semibold text-cyan-200">
                             {profile.rateUpGuaranteeNextUr
-                              ? `การันตีหน้าตู้: UR ถัดไปได้ ${featuredHourlyHero.nameThai} 100%!`
-                              : 'หน้าตู้ 50/50 · หากหลุดเรท UR ถัดไปการันตีตัวหน้าตู้'}
+                              ? L(
+                                  `การันตีหน้าตู้: UR ถัดไปได้ ${featuredHourlyHero.nameThai} 100%!`,
+                                  `Guaranteed: Next UR is 100% ${getHeroDisplayName(featuredHourlyHero, lang)}!`
+                                )
+                              : L('หน้าตู้ 50/50 · หากหลุดเรท UR ถัดไปการันตีตัวหน้าตู้', '50/50 Featured · Next UR guaranteed if off-banner')}
                           </div>
                         )}
                       </div>
@@ -1957,10 +1981,10 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               )}
                               <div className="min-w-0">
                                 <div className="truncate font-display text-xs font-extrabold text-[#FFF2CC] sm:text-sm">
-                                  อัญเชิญ 1 ครั้ง
+                                  {L('อัญเชิญ 1 ครั้ง', 'Summon x1')}
                                 </div>
                                 <div className="truncate text-[10px] font-normal text-slate-300">
-                                  {pull1Cost.costLabelThai} · +1 ไมล์
+                                  {L(`${pull1Cost.costLabelThai} · +1 ไมล์`, `${pull1Cost.useTicket ? '1 Ticket' : `${SUMMON_COST_SINGLE} Gems`} · +1 Mileage`)}
                                 </div>
                               </div>
                             </div>
@@ -1972,7 +1996,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                     : 'border-violet-400/60 bg-violet-600/30 text-violet-100'
                                 }`}
                               >
-                                ×1 ใบ
+                                {L('×1 ใบ', '×1')}
                               </span>
                             ) : (
                               <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-black text-[#E6C786] tabular-nums">
@@ -2000,7 +2024,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                 pull10Cost.ticketCurrency === 'limitedTickets' ? (
                                   <img
                                     src={ITEM_ICON_URLS.limitedTicket}
-                                    alt="ตั๋วลิมิเต็ด"
+                                    alt={L('ตั๋วลิมิเต็ด', 'Limited Tickets')}
                                     referrerPolicy="no-referrer"
                                     className="h-6 w-6 shrink-0 object-contain"
                                     style={{ imageRendering: 'pixelated' }}
@@ -2013,10 +2037,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               )}
                               <div className="min-w-0">
                                 <div className="truncate font-display text-xs font-extrabold text-[#FFF2CC] sm:text-sm">
-                                  อัญเชิญ 10 ครั้ง
+                                  {L('อัญเชิญ 10 ครั้ง', 'Summon x10')}
                                 </div>
                                 <div className="truncate text-[10px] font-normal text-amber-100/90">
-                                  {pull10Cost.costLabelThai} · การันตี SR+ · +10 ไมล์
+                                  {L(
+                                    `${pull10Cost.costLabelThai} · การันตี SR+ · +10 ไมล์`,
+                                    `${pull10Cost.useTicket ? '10 Tickets' : `${SUMMON_COST_TEN.toLocaleString()} Gems`} · SR+ Guaranteed · +10 Mileage`
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -2028,7 +2055,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                                     : 'border-violet-300/75 bg-violet-600/45 text-violet-100'
                                 }`}
                               >
-                                ×10 ใบ
+                                {L('×10 ใบ', '×10')}
                               </span>
                             ) : (
                               <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-black text-[#FFF2CC] tabular-nums">
@@ -2050,7 +2077,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2 py-1 text-[10.5px] font-bold text-amber-200 transition-colors hover:bg-amber-500/25 whitespace-nowrap"
                             >
                               <Info className="h-3.5 w-3.5 shrink-0" />
-                              <span>เรต / พูล</span>
+                              <span>{L('เรต / พูล', 'Rates')}</span>
                             </button>
                             <button
                               type="button"
@@ -2061,7 +2088,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                               className="flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-sky-400/50 bg-sky-500/15 px-2 py-1 text-[10.5px] font-bold text-sky-200 transition-colors hover:bg-sky-500/25 whitespace-nowrap"
                             >
                               <History className="h-3.5 w-3.5 shrink-0" />
-                              <span>ประวัติ ({summonHistoryList.length})</span>
+                              <span>{L('ประวัติ', 'History')} ({summonHistoryList.length})</span>
                             </button>
                           </div>
                           <button
@@ -2074,7 +2101,12 @@ export const GameModals: React.FC<GameModalsProps> = ({
                             }`}
                           >
                             <Recycle className="h-3 w-3 shrink-0" />
-                            <span>ย่อย R/SR: {profile.settings.autoSalvageRSR ? 'เปิด' : 'ปิด'}</span>
+                            <span>
+                              {L(
+                                `ย่อย R/SR: ${profile.settings.autoSalvageRSR ? 'เปิด' : 'ปิด'}`,
+                                `Auto-Salvage: ${profile.settings.autoSalvageRSR ? 'ON' : 'OFF'}`
+                              )}
+                            </span>
                           </button>
                         </div>
                       </div>
@@ -5136,8 +5168,14 @@ export const GameModals: React.FC<GameModalsProps> = ({
             >
               <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="shrink-0 rounded-xl border border-amber-400/50 bg-slate-950/90 p-1.5">
-                    <PixelHeroSprite heroId={legacyHero.id} size={74} facing="right" animated />
+                  <div className={`shrink-0 overflow-hidden rounded-xl border border-amber-400/50 bg-slate-950/90 ${legacyHero.portraitUrl ? 'h-[74px] w-[74px]' : 'p-1.5'}`}>
+                    <PixelHeroSprite
+                      heroId={legacyHero.id}
+                      size={74}
+                      facing="right"
+                      animated={!legacyHero.portraitUrl}
+                      zoomPortrait={Boolean(legacyHero.portraitUrl)}
+                    />
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -5166,6 +5204,27 @@ export const GameModals: React.FC<GameModalsProps> = ({
               </div>
 
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pt-3">
+                {legacyHero.splashUrl && (
+                  <div className="relative overflow-hidden rounded-2xl border border-purple-400/40 bg-slate-950 shadow-[0_10px_28px_rgba(0,0,0,0.65)]">
+                    <img
+                      src={legacyHero.splashUrl}
+                      alt={legacyHero.nameThai}
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="block h-52 w-full object-cover object-top select-none sm:h-60"
+                      style={{ objectPosition: '50% 14%' }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-slate-950 via-slate-950/60 to-transparent"
+                    />
+                    {legacyHero.loreThai && (
+                      <div className="absolute inset-x-0 bottom-0 px-3 py-2 text-[11px] italic text-purple-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+                        &ldquo;{legacyHero.loreThai}&rdquo;
+                      </div>
+                    )}
+                  </div>
+                )}
                 {rpgHero && (
                   <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                     {[

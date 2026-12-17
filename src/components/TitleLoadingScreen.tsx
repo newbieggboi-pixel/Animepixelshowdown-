@@ -16,6 +16,7 @@ import type { Session, User as SupabaseUser } from '@supabase/supabase-js';
 import { createStarterProfile, type PlayerProfile } from '../game/data';
 import { preloadAllGameAssets } from '../game/pixiAssets';
 import { soundFX } from '../game/sound';
+import { LanguageToggleButton, useLanguage } from '../i18n';
 import { CloudSaveService } from '../lib/cloudSaveService';
 import {
   checkSupabaseOAuthUrlError,
@@ -61,6 +62,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
   onEnterGame,
   skipBootAnimation = false,
 }) => {
+  const { lang, L } = useLanguage();
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   // Entry state machine: 'loading' -> ('auth' | 'ready')
@@ -70,7 +72,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
 
   // Stage 1: Smooth progress state
   const [displayPercent, setDisplayPercent] = useState<number>(skipBootAnimation ? 100 : 0);
-  const [statusLabel, setStatusLabel] = useState<string>('กำลังเชื่อมต่อระบบและโหลดทรัพยากรเกม...');
+  const [statusKey, setStatusKey] = useState<'boot' | 'assets' | 'cloud' | 'google' | 'ready' | 'needAuth'>('boot');
 
   // Authenticated player state hydrated from Supabase
   const [cloudSession, setCloudSession] = useState<CloudPlayerSession | null>(null);
@@ -186,7 +188,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
       if (cancelled) return;
       assetPct = next.percent;
       if (!authDone) {
-        setStatusLabel(next.categoryLabelThai || 'กำลังโหลดทรัพยากรเกม...');
+        setStatusKey('assets');
       }
       if (next.done) {
         assetsDone = true;
@@ -208,7 +210,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
 
         if (data.session?.user) {
           detectedSession = data.session;
-          setStatusLabel('กำลังโหลดข้อมูลเซฟจาก Supabase Cloud...');
+          setStatusKey('cloud');
           await hydrateUserSession(data.session.user);
           if (!cancelled) authDone = true;
           return;
@@ -219,11 +221,11 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
           const params = new URLSearchParams(window.location.search);
           const code = params.get('code');
           if (code) {
-            setStatusLabel('กำลังยืนยันบัญชี Google...');
+            setStatusKey('google');
             const { data: exchanged, error: exchangeErr } =
               await client.auth.exchangeCodeForSession(code);
             if (!cancelled && exchangeErr) {
-              setErrorMsg(`ยืนยันบัญชี Google ไม่สำเร็จ: ${exchangeErr.message}`);
+              setErrorMsg(`Google Sign-In failed: ${exchangeErr.message}`);
             } else if (!cancelled && exchanged.session?.user) {
               try {
                 window.history.replaceState(null, '', window.location.pathname);
@@ -231,7 +233,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                 // Ignore history errors
               }
               detectedSession = exchanged.session;
-              setStatusLabel('กำลังโหลดข้อมูลเซฟจาก Supabase Cloud...');
+              setStatusKey('cloud');
               await hydrateUserSession(exchanged.session.user);
               if (!cancelled) authDone = true;
               return;
@@ -268,9 +270,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
       if (bothReady && !bootSettled) {
         bootSettled = true;
         setDisplayPercent(100);
-        setStatusLabel(
-          detectedSession?.user ? 'พร้อมออกผจญภัยแล้ว!' : 'กรุณาเข้าสู่ระบบเพื่อเชื่อมต่อเซฟคลาวด์'
-        );
+        setStatusKey(detectedSession?.user ? 'ready' : 'needAuth');
         setLoadingBarFading(true);
         window.setTimeout(() => {
           if (cancelled) return;
@@ -554,10 +554,14 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
         className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[42%] bg-gradient-to-t from-black/88 via-black/42 to-transparent"
       />
 
-      {/* ==================== TOP BAR: PLAYER BADGE (LEFT) + PIXEL SHOWDOWN LOGO (UPPER-CENTER / TOP-RIGHT) ==================== */}
+      {/* ==================== TOP BAR: LANGUAGE + PLAYER BADGE (LEFT) & PIXEL SHOWDOWN LOGO (RIGHT) ==================== */}
       <div className="relative z-20 flex w-full items-start justify-between gap-3 px-4 pt-4 sm:px-7 sm:pt-6">
-        {/* Minimal Logged-In Player Badge (Stage 2B) */}
-        <div className="min-w-0">
+        {/* Left Controls: Prominent Language Toggle + Minimal Logged-In Player Badge */}
+        <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-center">
+          <div className="pointer-events-auto shrink-0">
+            <LanguageToggleButton size="md" />
+          </div>
+
           {stage === 'ready' && cloudSession && (
             <div
               onClick={(e) => e.stopPropagation()}
@@ -579,7 +583,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                 type="button"
                 disabled={signingOut}
                 onClick={(e) => void handleSwitchAccountLogout(e)}
-                title="สลับบัญชี / ออกจากระบบ"
+                title={L('สลับบัญชี / ออกจากระบบ', 'Switch Account / Sign Out')}
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2 py-1 text-[10px] font-semibold text-slate-200 whitespace-nowrap transition hover:border-amber-300/55 hover:bg-amber-400/15 hover:text-amber-100 disabled:opacity-50"
               >
                 {signingOut ? (
@@ -587,7 +591,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                 ) : (
                   <LogOut className="h-3 w-3" />
                 )}
-                <span>สลับบัญชี</span>
+                <span>{L('สลับบัญชี', 'Switch')}</span>
               </button>
             </div>
           )}
@@ -618,7 +622,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
             <div className="mt-1 flex items-center gap-2 text-[11px] font-bold tracking-wider text-amber-100/95 sm:text-xs">
               <span className="h-px w-6 bg-gradient-to-r from-transparent to-amber-300/80 sm:w-10" />
               <span className="drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-                ตำนานพิกเซลจันทราทมิฬ
+                {L('ตำนานพิกเซลจันทราทมิฬ', 'ANIME PIXEL TURN-BASED RPG')}
               </span>
               <span className="h-1.5 w-1.5 rotate-45 bg-amber-300 shadow-[0_0_8px_#FDE047]" />
             </div>
@@ -647,7 +651,9 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                   <span>Supabase Cloud Save</span>
                 </div>
                 <h2 className="mt-0.5 font-display text-lg font-extrabold tracking-wide text-[#FFF7DF] sm:text-xl">
-                  {authTab === 'login' ? 'เข้าสู่ระบบผจญภัย' : 'สร้างบัญชีผู้กล้าใหม่'}
+                  {authTab === 'login'
+                    ? L('เข้าสู่ระบบผจญภัย', 'Sign In to Adventure')
+                    : L('สร้างบัญชีผู้กล้าใหม่', 'Create New Account')}
                 </h2>
               </div>
 
@@ -656,7 +662,10 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                   <div className="flex items-start gap-2 rounded-xl border border-rose-400/40 bg-rose-950/45 p-3 text-xs text-rose-100">
                     <CloudOff className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
                     <div>
-                      ยังไม่ได้ตั้งค่าคีย์ Supabase Cloud ในระบบ — คุณสามารถทดลองเล่นในโหมดออฟไลน์ชั่วคราวได้
+                      {L(
+                        'ยังไม่ได้ตั้งค่าคีย์ Supabase Cloud ในระบบ — คุณสามารถทดลองเล่นในโหมดออฟไลน์ชั่วคราวได้',
+                        'Supabase Cloud keys are not configured yet — you can continue in temporary offline demo mode.'
+                      )}
                     </div>
                   </div>
                   <button
@@ -664,7 +673,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                     onClick={handleContinueOfflineDemo}
                     className="flex min-h-[42px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-amber-300/75 bg-gradient-to-r from-amber-600 via-amber-500 to-yellow-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-[0_0_18px_rgba(245,158,11,0.35)] transition hover:brightness-110"
                   >
-                    <span>เข้าสู่เกม (โหมดทดลอง)</span>
+                    <span>{L('เข้าสู่เกม (โหมดทดลอง)', 'Enter Game (Demo Mode)')}</span>
                   </button>
                 </div>
               ) : (
@@ -694,13 +703,13 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                         d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                       />
                     </svg>
-                    <span>เข้าสู่ระบบด้วย Google</span>
+                    <span>{L('เข้าสู่ระบบด้วย Google', 'Continue with Google')}</span>
                   </button>
 
                   {/* Divider */}
                   <div className="flex items-center gap-2.5 text-[10.5px] font-medium text-slate-300/80">
                     <span className="h-px flex-1 bg-white/15" />
-                    <span>หรือใช้อีเมลและรหัสผ่าน</span>
+                    <span>{L('หรือใช้อีเมลและรหัสผ่าน', 'or sign in with email & password')}</span>
                     <span className="h-px flex-1 bg-white/15" />
                   </div>
 
@@ -721,7 +730,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                       }`}
                     >
                       <LogIn className="h-3.5 w-3.5" />
-                      <span>เข้าสู่ระบบ</span>
+                      <span>{L('เข้าสู่ระบบ', 'Sign In')}</span>
                     </button>
                     <button
                       type="button"
@@ -738,7 +747,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                       }`}
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      <span>สร้างบัญชีใหม่</span>
+                      <span>{L('สร้างบัญชีใหม่', 'Sign Up')}</span>
                     </button>
                   </div>
 
@@ -750,7 +759,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                           htmlFor="title-auth-displayname"
                           className="mb-1 block text-[11px] font-semibold text-amber-100/90"
                         >
-                          ชื่อตัวละคร (ไม่บังคับ)
+                          {L('ชื่อตัวละคร (ไม่บังคับ)', 'Commander Name (Optional)')}
                         </label>
                         <div className="relative">
                           <User className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -760,7 +769,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                             maxLength={20}
                             value={displayName}
                             onChange={(e) => setDisplayName(e.target.value)}
-                            placeholder="เช่น KnightLuna"
+                            placeholder={L('เช่น KnightLuna', 'e.g. KnightLuna')}
                             className="w-full rounded-xl border border-amber-300/25 bg-[#090617]/80 py-2 pr-3 pl-9 text-xs text-white placeholder-slate-400/80 outline-none transition focus:border-amber-300/80 select-text"
                           />
                         </div>
@@ -772,7 +781,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                         htmlFor="title-auth-email"
                         className="mb-1 flex items-center justify-between text-[11px] font-semibold text-amber-100/90"
                       >
-                        <span>อีเมล (หรือชื่อผู้ใช้เดิม)</span>
+                        <span>{L('อีเมล (หรือชื่อผู้ใช้เดิม)', 'Email (or Username)')}</span>
                       </label>
                       <div className="relative">
                         <Mail className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -786,7 +795,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                           spellCheck={false}
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
-                          placeholder="hero@example.com หรือชื่อผู้ใช้"
+                          placeholder={L('hero@example.com หรือชื่อผู้ใช้', 'hero@example.com or username')}
                           className="w-full rounded-xl border border-amber-300/25 bg-[#090617]/80 py-2 pr-3 pl-9 text-xs text-white placeholder-slate-400/80 outline-none transition focus:border-amber-300/80 select-text"
                         />
                       </div>
@@ -797,8 +806,10 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                         htmlFor="title-auth-password"
                         className="mb-1 flex items-center justify-between text-[11px] font-semibold text-amber-100/90"
                       >
-                        <span>รหัสผ่าน</span>
-                        <span className="font-mono text-[10px] text-slate-400">อย่างน้อย 6 ตัว</span>
+                        <span>{L('รหัสผ่าน', 'Password')}</span>
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {L('อย่างน้อย 6 ตัว', 'Min 6 chars')}
+                        </span>
                       </label>
                       <div className="relative">
                         <input
@@ -813,7 +824,7 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                         <button
                           type="button"
                           onClick={() => setShowPassword((v) => !v)}
-                          aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                          aria-label={showPassword ? L('ซ่อนรหัสผ่าน', 'Hide password') : L('แสดงรหัสผ่าน', 'Show password')}
                           className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 transition hover:text-amber-200"
                         >
                           {showPassword ? (
@@ -849,18 +860,20 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                         <>
                           <Loader2 className="h-4 w-4 animate-spin" />
                           <span>
-                            {authTab === 'login' ? 'กำลังเข้าสู่ระบบ...' : 'กำลังสร้างบัญชี...'}
+                            {authTab === 'login'
+                              ? L('กำลังเข้าสู่ระบบ...', 'Signing in...')
+                              : L('กำลังสร้างบัญชี...', 'Creating account...')}
                           </span>
                         </>
                       ) : authTab === 'login' ? (
                         <>
                           <LogIn className="h-4 w-4" />
-                          <span>เข้าสู่ระบบและโหลดเซฟ</span>
+                          <span>{L('เข้าสู่ระบบและโหลดเซฟ', 'Sign In & Load Cloud Save')}</span>
                         </>
                       ) : (
                         <>
                           <UserPlus className="h-4 w-4" />
-                          <span>สร้างบัญชีและเริ่มผจญภัย</span>
+                          <span>{L('สร้างบัญชีและเริ่มผจญภัย', 'Create Account & Start')}</span>
                         </>
                       )}
                     </button>
@@ -883,7 +896,17 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
           >
             <div className="mb-1.5 flex items-center justify-between gap-3 px-0.5 text-xs">
               <span className="truncate font-semibold text-amber-50/95 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
-                {statusLabel}
+                {statusKey === 'boot'
+                  ? L('กำลังเชื่อมต่อระบบและโหลดทรัพยากรเกม...', 'Initializing game systems...')
+                  : statusKey === 'assets'
+                    ? L('กำลังโหลดทรัพยากรสนามรบและสไปรต์...', 'Preloading battlefield sprites & VFX...')
+                    : statusKey === 'cloud'
+                      ? L('กำลังโหลดข้อมูลเซฟจาก Supabase Cloud...', 'Loading Supabase Cloud Save...')
+                      : statusKey === 'google'
+                        ? L('กำลังยืนยันบัญชี Google...', 'Verifying Google account...')
+                        : statusKey === 'ready'
+                          ? L('พร้อมออกผจญภัยแล้ว!', 'Ready for adventure!')
+                          : L('กรุณาเข้าสู่ระบบเพื่อเชื่อมต่อเซฟคลาวด์', 'Please sign in to connect Cloud Save')}
               </span>
               <span className="shrink-0 font-mono text-sm font-black text-amber-200 tabular-nums drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
                 {displayPercent}%
@@ -914,14 +937,17 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
                     '0 2px 0 rgba(15,8,30,0.98), 0 0 18px rgba(251,191,36,0.85), 0 0 32px rgba(168,85,247,0.65)',
                 }}
               >
-                TAP TO START
+                {lang === 'th' ? 'แตะหน้าจอเพื่อเข้าสู่เกม' : 'TAP TO START'}
               </span>
               <span className="h-px w-10 bg-gradient-to-l from-transparent via-amber-300/80 to-amber-200 sm:w-16" />
             </div>
             <p className="mt-1.5 text-xs font-semibold tracking-wide text-amber-100/90 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
               {hydratingSave
-                ? 'กำลังซิงค์ข้อมูลเซฟคลาวด์...'
-                : 'แตะที่ใดก็ได้บนหน้าจอเพื่อเข้าสู่โลกแห่งการต่อสู้'}
+                ? L('กำลังซิงค์ข้อมูลเซฟคลาวด์...', 'Syncing cloud save data...')
+                : L(
+                    'แตะที่ใดก็ได้บนหน้าจอเพื่อเข้าสู่โลกแห่งการต่อสู้',
+                    'Tap anywhere on the screen to enter the battlefield'
+                  )}
             </p>
           </div>
         )}

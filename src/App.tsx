@@ -5,12 +5,14 @@ import { TitleLoadingScreen, type TitleBootResult } from './components/TitleLoad
 import { LuauExplorer } from './components/LuauExplorer';
 import { SetupGuide } from './components/SetupGuide';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { LanguageToggleButton, useLanguage } from './i18n';
 import { checkSupabaseOAuthUrlError } from './lib/supabase';
 import { downloadRojoZip } from './luau';
 
 type WorkspaceView = 'arena' | 'code' | 'guide';
 
 export default function App() {
+  const { L } = useLanguage();
   const [view, setView] = useState<WorkspaceView>('arena');
   const [exporting, setExporting] = useState(false);
   const [enteredGame, setEnteredGame] = useState<boolean>(false);
@@ -62,7 +64,7 @@ export default function App() {
       >
         {/* Zone 1: Single-line Brand Wordmark */}
         <span className="font-display text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 sm:text-lg">
-          ตำนานพิกเซลจันทราทมิฬ
+          {L('ตำนานพิกเซลจันทราทมิฬ', 'PIXEL SHOWDOWN')}
         </span>
 
         {/* Zone 2: Clean Single-line Navigation Links */}
@@ -76,7 +78,7 @@ export default function App() {
                 : 'border-transparent text-slate-400 hover:text-slate-100'
             }`}
           >
-            สนามรบ 2D
+            {L('สนามรบ 2D', '2D Arena')}
           </button>
           <button
             type="button"
@@ -87,7 +89,7 @@ export default function App() {
                 : 'border-transparent text-slate-400 hover:text-slate-100'
             }`}
           >
-            โค้ด Roblox Luau
+            {L('โค้ด Roblox Luau', 'Roblox Luau')}
           </button>
           <button
             type="button"
@@ -98,12 +100,13 @@ export default function App() {
                 : 'border-transparent text-slate-400 hover:text-slate-100'
             }`}
           >
-            คู่มือติดตั้ง
+            {L('คู่มือติดตั้ง', 'Setup Guide')}
           </button>
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Language Toggle & Single Primary Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          <LanguageToggleButton size="sm" />
           <button
             type="button"
             disabled={exporting}
@@ -111,7 +114,9 @@ export default function App() {
             className="flex items-center gap-2 rounded-lg bg-purple-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-purple-500 whitespace-nowrap shrink-0 sm:px-4 sm:py-2"
           >
             <Archive className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{exporting ? 'กำลังบีบอัด...' : 'ดาวน์โหลด Rojo ZIP'}</span>
+            <span className="hidden sm:inline">
+              {exporting ? L('กำลังบีบอัด...', 'Packing...') : L('ดาวน์โหลด Rojo ZIP', 'Download Rojo ZIP')}
+            </span>
             <span className="sm:hidden">{exporting ? '...' : 'ZIP'}</span>
           </button>
         </div>

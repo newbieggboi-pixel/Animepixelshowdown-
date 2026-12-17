@@ -12,6 +12,12 @@ import { SPRITE_COL } from '../game/spriteSheet';
 import { soundFX } from '../game/sound';
 import { RPG_CLASS_META, StatusEffectManager } from '../game/rpg';
 import {
+  getHeroDisplayName,
+  getRoleLabel,
+  getStatusLabel,
+  useLanguage,
+} from '../i18n';
+import {
   StatusEffectIcon,
   describeStatusEffect,
   getExtendedStatusMeta,
@@ -38,13 +44,21 @@ function formatSignedDelta(delta: number, isPct = false): string {
 }
 
 const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
+  const { lang, L } = useLanguage();
   const elInfo = ELEMENT_INFO[unit.element];
   const heroDef = unit.heroId ? HEROES[unit.heroId] : undefined;
   const rInfo = RARITY_INFO[unit.rarity];
   const classMeta = unit.characterData ? RPG_CLASS_META[unit.characterData.rpgClass] : null;
-  const roleLabel =
-    classMeta?.labelThai ??
-    (heroDef ? HERO_ROLE_INFO[heroDef.role].nameThai : unit.isBoss ? 'บอส' : 'ศัตรู');
+  const roleLabel = classMeta
+    ? lang === 'en'
+      ? classMeta.labelEn
+      : classMeta.labelThai
+    : heroDef
+      ? getRoleLabel(heroDef.role, lang)
+      : unit.isBoss
+        ? L('บอส', 'Boss')
+        : L('ศัตรู', 'Enemy');
+  const displayName = heroDef ? getHeroDisplayName(heroDef, lang) : unit.nameThai;
 
   const isDead = unit.hp <= 0;
   const hpPct = Math.max(0, Math.min(100, (unit.hp / Math.max(1, unit.maxHP)) * 100));
@@ -113,7 +127,7 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
             <div className="flex min-w-0 items-center gap-1.5">
               <ElementCrest element={unit.element} size={14} />
               <span className="truncate font-display text-sm font-black text-white">
-                {unit.nameThai}
+                {displayName}
               </span>
               <span
                 className="rounded border px-1.5 py-[1px] font-mono text-[9.5px] font-black"
@@ -200,7 +214,7 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
                 {s.isPct ? formatPct(s.current) : Math.round(s.current).toLocaleString()}
               </div>
               <div className="font-mono text-[9px] text-slate-400 tabular-nums">
-                เดิม {s.isPct ? formatPct(s.base) : Math.round(s.base).toLocaleString()}
+                {L('เดิม', 'Base')} {s.isPct ? formatPct(s.base) : Math.round(s.base).toLocaleString()}
                 {(isBuffed || isDebuffed) && (
                   <span
                     className={`ml-1 font-bold ${
@@ -219,7 +233,9 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
       {/* Active Buffs & Debuffs Breakdown */}
       <div className="mt-2.5 border-t border-white/10 pt-2">
         {activeStatuses.length === 0 ? (
-          <div className="text-[11px] text-slate-500">ไม่มีบัพหรือดีบัพที่กำลังทำงานอยู่</div>
+          <div className="text-[11px] text-slate-500">
+            {L('ไม่มีบัพหรือดีบัพที่กำลังทำงานอยู่', 'No active buffs or debuffs')}
+          </div>
         ) : (
           <div className="flex flex-wrap gap-1.5">
             {activeStatuses.map((st, idx) => {
@@ -242,7 +258,7 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
                     showTurn={false}
                   />
                   <div className="leading-tight">
-                    <span className="font-bold">{meta.labelThai}</span>
+                    <span className="font-bold">{getStatusLabel(st.type, lang)}</span>
                     {st.stacks > 1 && (
                       <span className="ml-1 font-mono text-[9.5px] text-amber-300">
                         x{st.stacks}
@@ -252,7 +268,7 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
                     <span className="text-slate-200">{describeStatusEffect(st)}</span>
                   </div>
                   <span className="ml-1 rounded bg-slate-950/85 px-1.5 py-0.5 font-mono text-[9.5px] font-black text-amber-200 tabular-nums">
-                    {st.duration} เทิร์น
+                    {st.duration} {L('เทิร์น', 'T')}
                   </span>
                 </div>
               );
@@ -270,6 +286,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
   allies,
   enemies,
 }) => {
+  const { L } = useLanguage();
   const [tab, setTab] = useState<'ALLIES' | 'ENEMIES'>('ALLIES');
 
   const sortedAllies = useMemo(
@@ -294,7 +311,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-2 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="ข้อมูลการต่อสู้แบบเรียลไทม์"
+      aria-label={L('ข้อมูลการต่อสู้แบบเรียลไทม์', 'Live Battle Info')}
       onClick={onClose}
     >
       <div
@@ -307,10 +324,13 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             <Activity className="h-4 w-4 text-amber-300" />
             <div>
               <h2 className="font-display text-sm font-black text-[#FFF2CC] sm:text-base">
-                ข้อมูลการต่อสู้ (Battle Info)
+                {L('ข้อมูลการต่อสู้', 'Battle Info')}
               </h2>
               <p className="text-[10.5px] text-slate-400">
-                หยุดการต่อสู้ชั่วคราว · ตรวจสอบค่าพลังจริงและสถานะบัพ/ดีบัพ
+                {L(
+                  'หยุดการต่อสู้ชั่วคราว · ตรวจสอบค่าพลังจริงและสถานะบัพ/ดีบัพ',
+                  'Battle paused · Inspect live modified stats & active buffs/debuffs'
+                )}
               </p>
             </div>
           </div>
@@ -321,7 +341,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
               soundFX.playModalClose();
               onClose();
             }}
-            aria-label="ปิดหน้าต่างข้อมูลการต่อสู้"
+            aria-label={L('ปิดหน้าต่างข้อมูลการต่อสู้', 'Close Battle Info')}
             className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-white/15 bg-slate-900/85 text-slate-200 transition hover:border-amber-300/60 hover:text-white"
           >
             <X className="h-4 w-4" />
@@ -343,7 +363,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             }`}
           >
             <Users className="h-3.5 w-3.5" />
-            <span>ทีมเรา ({sortedAllies.length})</span>
+            <span>{L(`ทีมเรา (${sortedAllies.length})`, `Allies (${sortedAllies.length})`)}</span>
           </button>
 
           <button
@@ -359,7 +379,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             }`}
           >
             <Skull className="h-3.5 w-3.5" />
-            <span>ศัตรู / บอส ({sortedEnemies.length})</span>
+            <span>{L(`ศัตรู / บอส (${sortedEnemies.length})`, `Enemies / Boss (${sortedEnemies.length})`)}</span>
           </button>
         </div>
 
@@ -367,7 +387,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3.5 sm:p-4">
           {displayed.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400">
-              ไม่มีข้อมูลยูนิตในฝั่งนี้ขณะนี้
+              {L('ไม่มีข้อมูลยูนิตในฝั่งนี้ขณะนี้', 'No active units on this side')}
             </div>
           ) : (
             displayed.map((unit) => <UnitBattleCard key={unit.unitId} unit={unit} />)
@@ -378,7 +398,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-white/10 bg-[#0E162B] px-4 py-2">
           <div className="flex items-center gap-2 text-[10.5px] text-slate-400">
             <Swords className="h-3.5 w-3.5 text-amber-300" />
-            <span>สีเขียว = ได้รับบัพ · สีแดง = ติดดีบัพ</span>
+            <span>{L('สีเขียว = ได้รับบัพ · สีแดง = ติดดีบัพ', 'Green = Buffed · Red = Debuffed')}</span>
           </div>
           <button
             type="button"
@@ -388,7 +408,7 @@ export const BattleInfoModal: React.FC<BattleInfoModalProps> = ({
             }}
             className="min-h-[36px] rounded-xl border border-amber-300/65 bg-amber-500/20 px-4 py-1 text-xs font-extrabold text-amber-100 hover:bg-amber-500/30"
           >
-            เล่นต่อ
+            {L('เล่นต่อ', 'Resume')}
           </button>
         </div>
       </div>

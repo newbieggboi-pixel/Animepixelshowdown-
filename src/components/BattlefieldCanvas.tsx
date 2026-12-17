@@ -1719,6 +1719,57 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             }
           }
 
+          // Kaelth dark-violet void aura particles & glowing cyan-violet slash VFX
+          if (!isDead && !unit.isEnemy && unit.heroId === 'kaelth') {
+            const t = unit.idlePhase;
+            // Subtle rising dark-violet & cyan-violet void motes
+            for (let p = 0; p < 6; p++) {
+              const cycle = (t * 0.88 + p * 0.166) % 1;
+              const px = sx + Math.sin(t * 3.4 + p * 1.8) * 15 * scale;
+              const py = footY - cycle * 38 * scale;
+              const pSize = Math.max(1.4, (2.3 - cycle * 0.9) * scale);
+              const moteColor = p % 3 === 0 ? 0x38bdf8 : p % 3 === 1 ? 0xa855f7 : 0x6d28d9;
+              vfxAddGfx
+                .beginPath()
+                .rect(px, py, pSize, pSize)
+                .fill({ color: moteColor, alpha: Math.sin(cycle * Math.PI) * 0.82 });
+            }
+
+            // Glowing cyan-violet crescent slash burst during WINDUP / STRIKE
+            if (unit.state === 'STRIKE' || unit.state === 'WINDUP') {
+              const prog =
+                unit.stateDuration > 0
+                  ? Math.max(0, Math.min(1, 1 - unit.stateTimer / unit.stateDuration))
+                  : 0.5;
+              const dir = unit.facing === 'left' ? -1 : 1;
+              const slashCx = sx + dir * (14 + prog * 18) * scale;
+              const slashCy = footY - unitPixelH * 0.52;
+              const slashR = (20 + prog * 18) * scale;
+              const slashAlpha = Math.sin(prog * Math.PI) * (unit.isUltimateStrike ? 0.98 : 0.85);
+              const startA = dir > 0 ? -1.15 : Math.PI - 1.15;
+              const endA = dir > 0 ? 1.05 : Math.PI + 1.05;
+
+              // Outer violet crescent aura
+              vfxAddGfx
+                .beginPath()
+                .arc(slashCx, slashCy, slashR, startA, endA)
+                .stroke({
+                  color: 0x8b5cf6,
+                  width: Math.max(3, (6.5 - prog * 2.5) * scale),
+                  alpha: slashAlpha * 0.72,
+                });
+              // Inner bright cyan-white void blade core
+              vfxAddGfx
+                .beginPath()
+                .arc(slashCx + dir * 2 * scale, slashCy, slashR * 0.92, startA + 0.12, endA - 0.12)
+                .stroke({
+                  color: 0x38bdf8,
+                  width: Math.max(1.8, (3.2 - prog * 1.1) * scale),
+                  alpha: slashAlpha,
+                });
+            }
+          }
+
           // World Boss cosmic flame aura & roar shockwave
           if (!isDead && unit.isWorldBoss) {
             const t = unit.idlePhase;

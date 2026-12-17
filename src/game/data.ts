@@ -169,17 +169,24 @@ export interface TraitDefinition {
 
 export interface HeroDefinition {
   id: string;
-  spriteRow: number; // Row 0-14 on the 15-Hero x 5-Frame Master Sprite Sheet
+  spriteRow: number; // Row 0-14 on the 15-Hero x 5-Frame Master Sprite Sheet, 15+ standalone sheets
   nameThai: string;
+  nameEn?: string;
   titleThai: string;
+  titleEn?: string;
+  loreThai?: string;
+  loreEn?: string;
   rarity: RarityType;
   element: ElementType;
   role: HeroRole;
   attackType: AttackType;
   projectileStyle: ProjectileStyle;
   roleThai: string;
+  roleEn?: string;
   passiveNameThai: string;
+  passiveNameEn?: string;
   passiveDescThai: string;
+  passiveDescEn?: string;
   baseHP: number;
   baseATK: number;
   baseDEF: number;
@@ -187,12 +194,20 @@ export interface HeroDefinition {
   critRate: number;
   critDamage: number;
   ultimateNameThai: string;
+  ultimateNameEn?: string;
   ultimateDescThai: string;
+  ultimateDescEn?: string;
   ultimateMultiplier: number;
   ultimateTargetType: 'Single' | 'LinePierce' | 'AllEnemies' | 'TeamHealAndStrike';
   ultimateVfx: UltimateVfxType;
   accentHex: string;
   secondaryHex: string;
+  /** Optional official high-res splash illustration URL (e.g. Kaelth, Fenghuang) */
+  splashUrl?: string;
+  /** Optional portrait image URL cropped cleanly for UI thumbnails */
+  portraitUrl?: string;
+  /** CSS object-position for face/upper-body portrait crops (default '50% 10%') */
+  portraitObjectPosition?: string;
   gachaExcluded?: boolean;
   /** True for Time-Limited UR heroes obtainable exclusively from their active Limited Banner */
   limitedExclusive?: boolean;
@@ -806,6 +821,7 @@ export interface PlayerProfile {
     autoRepeatStage: boolean; // เล่นซ้ำด่านนี้อัตโนมัติ (หยุดเมื่อกุญแจหมดหรือพ่ายแพ้)
     ultimateCutIn: boolean; // คัตอินท่าไม้ตายแบบ Anime Diagonal Split-Screen (เปิด/ปิด)
     formation?: '2-3' | '3-2' | '1-4' | '4-1'; // รูปแบบการจัดทัพ หน้า-หลัง
+    language?: 'th' | 'en'; // ภาษาแสดงผล UI (ไทย / EN)
   };
 }
 
@@ -856,6 +872,17 @@ export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
     taglineThai: 'จักรพรรดินีสุริยคราส · SOLAR ECLIPSE',
     splashObjectPosition: '50% 18%',
   },
+  kaelth: {
+    useSplashArt: true,
+    splashUrl: '/assets/aistudio/file_000000000a008211892af883bab32a64_90fbd38d.png',
+    displayNameEn: 'Kaelth',
+    primaryHex: '#6366F1',
+    secondaryHex: '#A855F7',
+    glowHex: '#38BDF8',
+    taglineThai: 'ดาบสะบั้นสุริยคราส · ECLIPSE SEVERANCE',
+    splashObjectPosition: '48% 12%',
+    splashFilter: 'contrast(1.04) saturate(1.06)',
+  },
 
   // ===== ANIME-INSPIRED HEROES (Strictly Pixel-Art Sprite Only — NO Splash Illustrations) =====
   LelouchViBritannia: {
@@ -899,6 +926,8 @@ export const SUMMON_COST_TEN = 1500;
 export const LIMITED_BANNER_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const LIMITED_BANNER_HERO_ID = 'Fenghuang';
 export const LIMITED_BANNER_ART_URL = '/assets/banners/fenghuang_banner.png';
+export const KAELTH_SPLASH_ART_URL =
+  '/assets/aistudio/file_000000000a008211892af883bab32a64_90fbd38d.png';
 export type GachaBannerType = 'limited' | 'standard' | 'rateup';
 
 export function formatBannerCountdownThai(endTimestampMs: number, nowMs: number = Date.now()): {
@@ -3981,6 +4010,48 @@ export const HEROES: Record<string, HeroDefinition> = {
     secondaryHex: '#FBBF24',
     limitedExclusive: true,
   },
+  // Row 55: Kaelth (SR | Dark | Fighter | Default Starter Hero)
+  kaelth: {
+    id: 'kaelth',
+    spriteRow: 55,
+    nameThai: 'เคลธ์ (Kaelth)',
+    nameEn: 'Kaelth',
+    titleThai: 'นักดาบสูญญากาศผู้ไร้ความทรงจำ',
+    titleEn: 'Amnesiac Void Swordsman',
+    loreThai: 'ชายหนุ่มผู้ไร้ความทรงจำ ที่เดินทางไปพร้อมกับเธอ เพื่อค้นหาความหมายของการมีอยู่',
+    loreEn: 'A young man with no memories who travels alongside her to find the meaning of his existence.',
+    rarity: 'SR',
+    element: 'Dark',
+    role: 'fighter',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ไฟท์เตอร์ธาตุมืด · ลดเกราะ + เร่งคริติคอล & พลังงาน',
+    roleEn: 'Dark Fighter · DEF Break + Crit & Energy Surge',
+    passiveNameThai: 'ปณิธานผู้ไร้ความทรงจำ (Amnesiac\'s Resolve)',
+    passiveNameEn: 'Amnesiac\'s Resolve',
+    passiveDescThai: 'เพิ่มอัตราคริติคอลตนเอง +15% และฟื้นฟูพลังงานโบนัส +8 ทุกครั้งที่สร้างความเสียหาย',
+    passiveDescEn: 'Increases own Crit Rate by +15% and grants +8 bonus Energy whenever dealing damage.',
+    baseHP: 2240,
+    baseATK: 268,
+    baseDEF: 112,
+    baseSPD: 136,
+    critRate: 0.24,
+    critDamage: 1.85,
+    ultimateNameThai: 'ดาบสะบั้นสุริยคราส (Eclipse Severance)',
+    ultimateNameEn: 'Eclipse Severance',
+    ultimateDescThai:
+      'ฟาดฟันดาบสูญญากาศธาตุมืดปิดฉากอย่างรุนแรง 285% ATK (เจาะเกราะ 15%) และสร้างความเสียหายเพิ่ม +35% หากเป้าหมายมีสถานะดีบัฟใดก็ได้',
+    ultimateDescEn:
+      'Unleashes a high-impact Dark finisher slash for 285% ATK (15% DEF Ignore), dealing +35% bonus damage if the target has any active debuff.',
+    ultimateMultiplier: 2.85,
+    ultimateTargetType: 'Single',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#A855F7',
+    secondaryHex: '#38BDF8',
+    splashUrl: KAELTH_SPLASH_ART_URL,
+    portraitUrl: KAELTH_SPLASH_ART_URL,
+    portraitObjectPosition: '48% 10%',
+  },
 };
 
 export function getUnclaimedCollectionHeroIds(profile: PlayerProfile): string[] {
@@ -5962,8 +6033,8 @@ export function createStarterProfile(): PlayerProfile {
       Dark: 0,
     },
     ownedHeroes: {
-      GoldenWarrior: {
-        id: 'GoldenWarrior',
+      kaelth: {
+        id: 'kaelth',
         level: 1,
         levelCap: 20,
         stars: 0,
@@ -5978,7 +6049,7 @@ export function createStarterProfile(): PlayerProfile {
     },
     gearInventory: [],
     rpgEquipmentInventory: EquipmentManager.createStarterEquipment(),
-    equippedSquad: ['GoldenWarrior'],
+    equippedSquad: ['kaelth'],
     quests: createInitialQuestProgress(),
     redeemedCodes: [],
     claimedCollectionIds: [],
@@ -6010,13 +6081,13 @@ export function createStarterProfile(): PlayerProfile {
       {
         id: 'preset-1',
         name: 'ทีมหลัก 1',
-        heroIds: ['GoldenWarrior'],
+        heroIds: ['kaelth'],
         formation: '2-3',
       },
     ],
     settings: {
       speed: 1,
-      autoBattle: true,
+      autoBattle: false,
       autoSalvageRSR: false,
       autoNextStage: true,
       autoRepeatStage: false,
@@ -6024,6 +6095,35 @@ export function createStarterProfile(): PlayerProfile {
       formation: '2-3',
     },
   };
+}
+
+/** 2X Speed & AUTO Skill unlock permanently once Story Stage 3-6 has been cleared. */
+export const AUTO_AND_SPEED_UNLOCK_CHAPTER = 3;
+export const AUTO_AND_SPEED_UNLOCK_STAGE = 6;
+
+export function isAutoAndSpeedUnlocked(
+  profile: Pick<
+    PlayerProfile,
+    'clearedStoryStages' | 'adventureFirstCleared' | 'maxStoryChapter' | 'maxStoryStage'
+  >
+): boolean {
+  const requiredIdx = getStoryStageIndex(AUTO_AND_SPEED_UNLOCK_CHAPTER, AUTO_AND_SPEED_UNLOCK_STAGE);
+  const maxIdx = getStoryStageIndex(profile.maxStoryChapter || 1, profile.maxStoryStage || 1);
+  if (maxIdx > requiredIdx) return true;
+  if (Array.isArray(profile.clearedStoryStages)) {
+    if (profile.clearedStoryStages.includes('3-6')) return true;
+    for (const s of profile.clearedStoryStages) {
+      const m = /^(\d+)-(\d+)$/.exec(s);
+      if (m && getStoryStageIndex(Number(m[1]), Number(m[2])) >= requiredIdx) return true;
+    }
+  }
+  if (Array.isArray(profile.adventureFirstCleared)) {
+    for (const k of profile.adventureFirstCleared) {
+      const m = /^(\d+)-(\d+):/.exec(k);
+      if (m && getStoryStageIndex(Number(m[1]), Number(m[2])) >= requiredIdx) return true;
+    }
+  }
+  return false;
 }
 
 function resolveHeroId(rawId: string): string | null {
@@ -6598,7 +6698,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       })(),
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,
-        autoBattle: parsed.settings?.autoBattle !== false,
+        autoBattle: Boolean(parsed.settings?.autoBattle),
         autoSalvageRSR: Boolean(parsed.settings?.autoSalvageRSR),
         autoRepeatStage: Boolean(parsed.settings?.autoRepeatStage),
         autoNextStage: Boolean(parsed.settings?.autoRepeatStage)
@@ -6612,8 +6712,18 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
           parsed.settings?.formation === '4-1'
             ? parsed.settings.formation
             : '2-3',
+        language: parsed.settings?.language === 'en' ? 'en' : parsed.settings?.language === 'th' ? 'th' : undefined,
       },
     };
+
+    // Enforce Story Stage 3-6 progression gate on 2X Speed & AUTO Skill
+    if (!isAutoAndSpeedUnlocked(normalized)) {
+      normalized.settings = {
+        ...normalized.settings,
+        speed: 1,
+        autoBattle: false,
+      };
+    }
 
     return syncEvoKeyRegen(refreshQuestResets(normalized));
   } catch {
@@ -6647,7 +6757,7 @@ export function resolvePlayerAvatarHeroId(profile: PlayerProfile): string {
   const firstEquipped = profile.equippedSquad.find((id) => Boolean(HEROES[id]));
   if (firstEquipped) return firstEquipped;
   const firstOwned = Object.keys(profile.ownedHeroes).find((id) => Boolean(HEROES[id]));
-  return firstOwned ?? 'GoldenWarrior';
+  return firstOwned ?? 'kaelth';
 }
 
 // ==================== TEAM SYNERGY & ELEMENTAL RESONANCE SYSTEM ====================

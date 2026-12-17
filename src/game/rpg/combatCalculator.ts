@@ -122,6 +122,9 @@ function evaluateSynergyCondition(
 ): boolean {
   if (!cond) return false;
   const subjectUnit = cond.subject === 'ATTACKER' ? attacker : target;
+  if (cond.anyDebuff) {
+    return StatusEffectManager.getModifiedStats(subjectUnit).activeDebuffCount > 0;
+  }
   return StatusEffectManager.hasStatus(subjectUnit, cond.requiredStatus);
 }
 

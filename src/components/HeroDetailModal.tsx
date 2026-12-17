@@ -41,6 +41,19 @@ import {
   type HeroSkillSlotKey,
   type SkillDefinition,
 } from '../game/rpg';
+import {
+  getElementLabel,
+  getEquipmentSetLabel,
+  getEquipmentSlotLabel,
+  getHeroDisplayName,
+  getHeroLore,
+  getPassiveDisplayDesc,
+  getPassiveDisplayName,
+  getRoleLabel,
+  getSkillDisplayDesc,
+  getSkillDisplayName,
+  useLanguage,
+} from '../i18n';
 
 export interface HeroDetailModalProps {
   profile: PlayerProfile;
@@ -85,6 +98,7 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
   onUpgradeRpgEquipment,
   onForgeRpgEquipment,
 }) => {
+  const { lang, L } = useLanguage();
   const [selectedSlot, setSelectedSlot] = useState<EquipmentSlot | null>(null);
 
   const heroDef = HEROES[heroId];
@@ -210,28 +224,40 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
       tag: 'BASIC',
       accentClass: 'text-slate-200 border-white/15 bg-slate-900/70',
       skill: charData.skills.basicAttack,
-      metaLine: `พลังงาน +${charData.skills.basicAttack.energyGain ?? 20}`,
+      metaLine: L(
+        `พลังงาน +${charData.skills.basicAttack.energyGain ?? 20}`,
+        `Energy +${charData.skills.basicAttack.energyGain ?? 20}`
+      ),
     },
     {
       slotKey: 'active1',
       tag: 'SKILL 1',
       accentClass: 'text-cyan-200 border-cyan-400/35 bg-cyan-950/25',
       skill: charData.skills.activeSkill1,
-      metaLine: `คูลดาวน์ ${charData.skills.activeSkill1.cooldown ?? 3} เทิร์น · พลังงาน +${charData.skills.activeSkill1.energyGain ?? 25}`,
+      metaLine: L(
+        `คูลดาวน์ ${charData.skills.activeSkill1.cooldown ?? 3} เทิร์น · พลังงาน +${charData.skills.activeSkill1.energyGain ?? 25}`,
+        `CD ${charData.skills.activeSkill1.cooldown ?? 3}T · Energy +${charData.skills.activeSkill1.energyGain ?? 25}`
+      ),
     },
     {
       slotKey: 'active2',
       tag: 'SKILL 2',
       accentClass: 'text-violet-200 border-violet-400/35 bg-violet-950/25',
       skill: charData.skills.activeSkill2,
-      metaLine: `คูลดาวน์ ${charData.skills.activeSkill2.cooldown ?? 3} เทิร์น · พลังงาน +${charData.skills.activeSkill2.energyGain ?? 28}`,
+      metaLine: L(
+        `คูลดาวน์ ${charData.skills.activeSkill2.cooldown ?? 3} เทิร์น · พลังงาน +${charData.skills.activeSkill2.energyGain ?? 28}`,
+        `CD ${charData.skills.activeSkill2.cooldown ?? 3}T · Energy +${charData.skills.activeSkill2.energyGain ?? 28}`
+      ),
     },
     {
       slotKey: 'ultimate',
       tag: 'ULTIMATE',
       accentClass: 'text-amber-200 border-amber-400/45 bg-amber-950/25',
       skill: charData.skills.ultimate,
-      metaLine: `พลังงาน ${charData.skills.ultimate.energyCost ?? 100}`,
+      metaLine: L(
+        `พลังงาน ${charData.skills.ultimate.energyCost ?? 100}`,
+        `Energy ${charData.skills.ultimate.energyCost ?? 100}`
+      ),
     },
   ];
 
@@ -267,20 +293,21 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
         >
           <div className="flex min-w-0 items-center gap-3">
             <div
-              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-xl border bg-slate-950/80"
+              className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-slate-950/80"
               style={{ borderColor: `${elInfo.colorHex}80` }}
             >
               <PixelHeroSprite
                 heroId={heroDef.id}
-                size={54}
+                size={heroDef.portraitUrl ? 64 : 54}
                 frameCol={SPRITE_COL.IDLE}
                 facing="right"
+                zoomPortrait={Boolean(heroDef.portraitUrl)}
               />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h2 className="truncate font-display text-base font-black text-white sm:text-lg">
-                  {heroDef.nameThai}
+                  {getHeroDisplayName(heroDef, lang)}
                 </h2>
                 <span className="shrink-0 font-mono text-xs font-black text-amber-300 tabular-nums">
                   Lv.{owned.level}/{owned.levelCap}
@@ -289,20 +316,20 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
               <p className="mt-0.5 text-[11px] font-semibold text-slate-300">
                 <span style={{ color: rarityInfo.colorHex }}>{heroDef.rarity}</span>
                 {' · '}
-                <span style={{ color: elInfo.colorHex }}>{charData.element}</span>
+                <span style={{ color: elInfo.colorHex }}>{getElementLabel(charData.element, lang)}</span>
                 {' · '}
                 <span style={{ color: classMeta.colorHex }}>
-                  {classMeta.labelThai} ({classMeta.labelEn})
+                  {getRoleLabel(heroDef.role, lang)}
                 </span>
                 {' · '}
-                <span className="text-slate-400">{charData.role}</span>
+                <span className="text-slate-400">{getRoleLabel(charData.role, lang)}</span>
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-xs tabular-nums">
                 <span className="font-black text-amber-200">
                   CP {formatCompactInt(breakdown.final.combatPower)}
                 </span>
                 <span className="text-[11px] text-slate-300">
-                  ทอง {formatCompactInt(profile.gold)} · ตำราสกิล {formatCompactInt(skillMatBalance)} · แร่อุปกรณ์ {formatCompactInt(equipMatBalance)}
+                  {L('ทอง', 'Gold')} {formatCompactInt(profile.gold)} · {L('ตำราสกิล', 'Tomes')} {formatCompactInt(skillMatBalance)} · {L('แร่อุปกรณ์', 'Ores')} {formatCompactInt(equipMatBalance)}
                 </span>
               </div>
             </div>
@@ -314,7 +341,7 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
               soundFX.playUiClick();
               onClose();
             }}
-            aria-label="ปิดหน้าต่างรายละเอียดฮีโร่"
+            aria-label={L('ปิดหน้าต่างรายละเอียดฮีโร่', 'Close Hero Details')}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-slate-900/85 text-slate-300 transition hover:border-amber-300/60 hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -323,14 +350,50 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
 
         {/* Scrollable Vertical Mobile-First Content */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5">
+          {/* Official Hero Splash Art Showcase + Lore Quote */}
+          {(() => {
+            const lore = getHeroLore(heroDef, lang);
+            if (heroDef.splashUrl) {
+              return (
+                <div className="relative overflow-hidden rounded-2xl border border-purple-400/35 bg-slate-950 shadow-[0_12px_32px_rgba(0,0,0,0.6)]">
+                  <img
+                    src={heroDef.splashUrl}
+                    alt={getHeroDisplayName(heroDef, lang)}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    className="block h-56 w-full object-cover object-top select-none sm:h-68"
+                    style={{ objectPosition: '50% 14%' }}
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950 via-slate-950/75 to-transparent"
+                  />
+                  {lore && (
+                    <div className="absolute inset-x-0 bottom-0 px-3.5 py-2.5 text-xs italic leading-relaxed text-purple-100 drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
+                      &ldquo;{lore}&rdquo;
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            if (!lore) return null;
+            return (
+              <div className="rounded-xl border border-purple-400/30 bg-gradient-to-r from-purple-950/45 via-slate-950/75 to-indigo-950/40 px-3.5 py-2.5 text-xs italic leading-relaxed text-purple-100/95">
+                &ldquo;{lore}&rdquo;
+              </div>
+            );
+          })()}
+
           {/* SECTION 1: Full Stats Breakdown (Base + Equipment Bonus) */}
           <section className="rounded-xl border border-white/10 bg-slate-950/70 p-3">
             <div className="mb-2 flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-amber-200 uppercase">
                 <Swords className="h-3.5 w-3.5" />
-                <span>ค่าพลังรวม (Base + Equipment)</span>
+                <span>{L('ค่าพลังรวม (Base + Equipment)', 'Total Stats (Base + Gear)')}</span>
               </h3>
-              <span className="font-mono text-[10px] text-slate-400">คำนวณสดเข้าสู่สนามรบ</span>
+              <span className="font-mono text-[10px] text-slate-400">
+                {L('คำนวณสดเข้าสู่สนามรบ', 'Live Combat Values')}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -393,16 +456,17 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-sky-200 uppercase">
                 <Shield className="h-3.5 w-3.5" />
-                <span>อุปกรณ์ 6 ช่อง (6-Slot Equipment)</span>
+                <span>{L('อุปกรณ์ 6 ช่อง (6-Slot Equipment)', '6-Slot Equipment')}</span>
               </h3>
-              <span className="text-[10px] text-slate-400">แตะช่องเพื่อสวมใส่ / ตีบวก / ตีเหล็ก</span>
+              <span className="text-[10px] text-slate-400">
+                {L('แตะช่องเพื่อสวมใส่ / ตีบวก / ตีเหล็ก', 'Tap a slot to equip / enhance / forge')}
+              </span>
             </div>
 
             {(() => {
               const leftSlots: EquipmentSlot[] = ['Weapon', 'Helmet', 'Armor'];
               const rightSlots: EquipmentSlot[] = ['Boots', 'Accessory1', 'Accessory2'];
               const renderSlotTile = (slot: EquipmentSlot) => {
-                const slotMeta = EQUIPMENT_SLOT_META[slot];
                 const item = breakdown.equippedSlots[slot];
                 const isSelected = selectedSlot === slot;
                 const setMeta = item ? EQUIPMENT_SETS[item.setId] : null;
@@ -446,7 +510,7 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                       />
                       {item && (
                         <span
-                          title="สวมใส่อยู่"
+                          title={L('สวมใส่อยู่', 'Equipped')}
                           className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-emerald-300/70 bg-emerald-950 text-emerald-300"
                         >
                           <Lock className="h-2 w-2" />
@@ -458,7 +522,7 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
                         <span className="truncate font-mono text-[9px] font-black tracking-wide uppercase opacity-80">
-                          {slotMeta.labelThai}
+                          {getEquipmentSlotLabel(slot, lang)}
                         </span>
                         {item && (
                           <span className="shrink-0 font-mono text-[10px] font-black text-amber-300 tabular-nums">
@@ -470,7 +534,7 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                       {item && scaledMain ? (
                         <>
                           <div className="truncate text-[10.5px] font-extrabold text-white">
-                            {item.nameThai}
+                            {lang === 'en' ? item.name : item.nameThai}
                           </div>
                           <div className="flex items-center justify-between gap-1">
                             <span className="truncate font-mono text-[9.5px] font-bold text-emerald-300 tabular-nums">
@@ -480,13 +544,13 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                               className="shrink-0 text-[8.5px] font-bold"
                               style={{ color: setMeta?.accentHex ?? '#94A3B8' }}
                             >
-                              {setMeta?.nameThai}
+                              {getEquipmentSetLabel(item.setId, lang)}
                             </span>
                           </div>
                         </>
                       ) : (
                         <div className="mt-1 text-[10px] font-semibold text-slate-500">
-                          + เลือกสวมใส่
+                          {L('+ เลือกสวมใส่', '+ Equip')}
                         </div>
                       )}
                     </div>
@@ -731,10 +795,10 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
             <div className="mb-2 flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wide text-amber-200 uppercase">
                 <Zap className="h-3.5 w-3.5" />
-                <span>ชุดสกิล 5 ช่อง (5-Slot Skill Kit)</span>
+                <span>{L('ชุดสกิล 5 ช่อง (5-Slot Skill Kit)', '5-Slot Skill Kit')}</span>
               </h3>
               <span className="font-mono text-[10px] text-slate-400">
-                +8% ตัวคูณ / เลเวล (สูงสุด Lv.{MAX_SKILL_LEVEL})
+                {L(`+8% ตัวคูณ / เลเวล (สูงสุด Lv.${MAX_SKILL_LEVEL})`, `+8% Mult / Lv (Max Lv.${MAX_SKILL_LEVEL})`)}
               </span>
             </div>
 
@@ -772,22 +836,25 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                             {tag}
                           </span>
                           <span className="text-xs font-black text-white">
-                            {skill.nameThai}
+                            {getSkillDisplayName(skill, lang)}
                           </span>
                           <span className="font-mono text-[10.5px] font-black text-amber-300 tabular-nums">
                             Lv.{lv}/{MAX_SKILL_LEVEL}
                           </span>
                         </div>
                         <div className="mt-0.5 font-mono text-[10px] text-slate-300 tabular-nums">
-                          {metaLine} · ตัวคูณ {Math.round(effMult * 100)}% {skill.scalingStat}
-                          {effHeal ? ` · ฮีล ${Math.round(effHeal * 100)}%` : ''}
+                          {metaLine} · {L('ตัวคูณ', 'Mult')} {Math.round(effMult * 100)}% {skill.scalingStat}
+                          {effHeal ? ` · ${L('ฮีล', 'Heal')} ${Math.round(effHeal * 100)}%` : ''}
                         </div>
                         <p className="mt-1 text-[11px] leading-relaxed text-slate-200">
-                          {skill.descriptionThai}
+                          {getSkillDisplayDesc(skill, lang)}
                         </p>
                         {skill.synergyCondition && (
                           <div className="mt-1 text-[10px] font-bold text-amber-300">
-                            คอมโบซินเนอร์จี: {skill.synergyCondition.labelThai}
+                            {L('คอมโบซินเนอร์จี:', 'Synergy:')}{' '}
+                            {lang === 'en'
+                              ? (skill.synergyCondition.labelEn ?? skill.synergyCondition.labelThai)
+                              : skill.synergyCondition.labelThai}
                           </div>
                         )}
                       </div>
@@ -809,12 +876,12 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                       >
                         <span className="inline-flex items-center gap-1 text-[10.5px] font-black">
                           <ArrowUpCircle className="h-3.5 w-3.5" />
-                          <span>{isMax ? 'MAX' : 'อัปสกิล'}</span>
+                          <span>{isMax ? 'MAX' : L('อัปสกิล', 'Upgrade')}</span>
                         </span>
                         {!isMax && (
                           <span className="font-mono text-[9px] tabular-nums opacity-90">
                             {cost.gold.toLocaleString()}G
-                            {cost.skillMaterials > 0 ? ` · ${cost.skillMaterials}ตำรา` : ''}
+                            {cost.skillMaterials > 0 ? ` · ${cost.skillMaterials}${L('ตำรา', 'T')}` : ''}
                           </span>
                         )}
                       </button>
@@ -840,23 +907,25 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                         PASSIVE
                       </span>
                       <span className="text-xs font-black text-white">
-                        {charData.skills.passive.nameThai}
+                        {getPassiveDisplayName(charData.skills.passive, lang)}
                       </span>
                       <span className="font-mono text-[10.5px] font-black text-amber-300 tabular-nums">
                         Lv.{passiveLevel}/{MAX_SKILL_LEVEL}
                       </span>
                     </div>
                     <div className="mt-0.5 font-mono text-[10px] text-emerald-200/80">
-                      เงื่อนไข: {charData.skills.passive.trigger}
+                      {L('เงื่อนไข:', 'Trigger:')} {charData.skills.passive.trigger}
                     </div>
                     <p className="mt-1 text-[11px] leading-relaxed text-slate-200">
-                      {charData.skills.passive.descriptionThai}
+                      {getPassiveDisplayDesc(charData.skills.passive, lang)}
                     </p>
                     {activeTrait && (
                       <div className="mt-1.5 flex items-center gap-1.5 border-t border-white/10 pt-1.5 text-[10.5px] text-amber-200">
                         <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-300" />
                         <span>
-                          นิสัยติดตัว: <strong>{activeTrait.nameThai}</strong> — {activeTrait.descThai}
+                          {L('นิสัยติดตัว:', 'Trait:')}{' '}
+                          <strong>{lang === 'en' ? activeTrait.nameEng : activeTrait.nameThai}</strong>
+                          {lang === 'th' ? ` — ${activeTrait.descThai}` : ''}
                         </span>
                       </div>
                     )}
@@ -879,13 +948,13 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
                   >
                     <span className="inline-flex items-center gap-1 text-[10.5px] font-black">
                       <ArrowUpCircle className="h-3.5 w-3.5" />
-                      <span>{passiveLevel >= MAX_SKILL_LEVEL ? 'MAX' : 'อัปสกิล'}</span>
+                      <span>{passiveLevel >= MAX_SKILL_LEVEL ? 'MAX' : L('อัปสกิล', 'Upgrade')}</span>
                     </span>
                     {passiveLevel < MAX_SKILL_LEVEL && (
                       <span className="font-mono text-[9px] tabular-nums opacity-90">
                         {passiveUpgradeCost.gold.toLocaleString()}G
                         {passiveUpgradeCost.skillMaterials > 0
-                          ? ` · ${passiveUpgradeCost.skillMaterials}ตำรา`
+                          ? ` · ${passiveUpgradeCost.skillMaterials}${L('ตำรา', 'T')}`
                           : ''}
                       </span>
                     )}

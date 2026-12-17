@@ -24,6 +24,17 @@ import {
 } from 'lucide-react';
 import { DiagonalCutInOverlay } from './DiagonalCutInOverlay';
 import {
+  useLanguage,
+  getHeroDisplayName,
+  getHeroTitle,
+  getHeroLore,
+  getElementLabel,
+  getRoleLabel,
+  getPassiveDisplayName,
+  getPassiveDisplayDesc,
+  getEquipmentSlotLabel,
+} from '../i18n';
+import {
   ELEMENT_INFO,
   EVOLUTION_RECIPES,
   EVO_DUNGEON_STONE_REWARD,
@@ -194,6 +205,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   shakingGearUid,
   enhanceFeedback,
 }) => {
+  const { lang, L } = useLanguage();
   const [sortMode, setSortMode] = useState<RosterSortMode>('rarity');
   const [filterElement, setFilterElement] = useState<ElementType | 'All'>('All');
   const [filterRole, setFilterRole] = useState<HeroRole | 'All'>('All');
@@ -216,6 +228,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   } | null>(null);
   const [evoNowMs, setEvoNowMs] = useState<number>(() => Date.now());
   const [activeEvoRecipeId, setActiveEvoRecipeId] = useState<'goku_god' | 'goku_ui'>('goku_god');
+  const [showcaseViewMode, setShowcaseViewMode] = useState<'splash' | 'sprite'>('splash');
 
   useEffect(() => {
     if (!showEvoModal) return;
@@ -248,7 +261,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
 
   const activeHeroId = profile.ownedHeroes[selectedHeroId]
     ? selectedHeroId
-    : profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'GoldenWarrior';
+    : profile.equippedSquad[0] ?? Object.keys(profile.ownedHeroes)[0] ?? 'kaelth';
 
   const owned = profile.ownedHeroes[activeHeroId];
   const heroDef = HEROES[activeHeroId];
@@ -539,11 +552,11 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             className="ui-spring-btn flex items-center gap-1.5 rounded-full border border-white/15 bg-slate-900/85 px-3 py-1 font-display text-xs font-bold text-slate-100 hover:border-amber-400/60 hover:text-amber-100 whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="h-3.5 w-3.5 text-amber-300" />
-            <span>ย้อนกลับ</span>
+            <span>{L('ย้อนกลับ', 'Back')}</span>
           </button>
 
           <span className="hidden items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 font-mono text-[11px] font-bold text-amber-200 tabular-nums md:inline-flex">
-            ทีม CP {totalSquadCP.toLocaleString()}
+            {L('ทีม CP', 'Squad CP')} {totalSquadCP.toLocaleString()}
           </span>
 
           <button
@@ -557,31 +570,31 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 ? 'border-emerald-300/80 bg-gradient-to-r from-emerald-900/80 via-teal-800/75 to-cyan-900/80 text-emerald-100 shadow-[0_0_14px_rgba(16,185,129,0.35)]'
                 : 'border-white/15 bg-slate-900/85 text-slate-300 hover:border-emerald-400/55 hover:text-emerald-100'
             }`}
-            title="ดูบัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุ"
+            title={L('ดูบัพสายสัมพันธ์ทีมและเรโซแนนซ์ธาตุ', 'View Team Bonds & Elemental Resonance')}
           >
             <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
-            <span>บัพทีม</span>
+            <span>{L('บัพทีม', 'Bonds')}</span>
             <span className="rounded-full bg-black/40 px-1.5 py-[1px] font-mono text-[10px] text-amber-200 tabular-nums">
               {teamSynergy.allActive.length}
             </span>
           </button>
 
           <span
-            title="ชนะทางธาตุ: ไฟ > ลม > น้ำ > ไฟ (+30% / -20%) · แสง ↔ มืด (+25%)"
+            title={L('ชนะทางธาตุ: ไฟ > ลม > น้ำ > ไฟ (+30% / -20%) · แสง ↔ มืด (+25%)', 'Elements: Fire > Wind > Water > Fire (+30% / -20%) · Light ↔ Dark (+25%)')}
             className="hidden items-center gap-1 rounded-full border border-white/15 bg-slate-900/85 px-2.5 py-0.5 text-[10px] font-bold text-slate-200 xl:inline-flex"
           >
-            <span className="text-orange-300">ไฟ</span>
+            <span className="text-orange-300">{getElementLabel('Fire', lang)}</span>
             <span className="text-slate-500">&gt;</span>
-            <span className="text-emerald-300">ลม</span>
+            <span className="text-emerald-300">{getElementLabel('Wind', lang)}</span>
             <span className="text-slate-500">&gt;</span>
-            <span className="text-sky-300">น้ำ</span>
+            <span className="text-sky-300">{getElementLabel('Water', lang)}</span>
             <span className="text-slate-500">&gt;</span>
-            <span className="text-orange-300">ไฟ</span>
+            <span className="text-orange-300">{getElementLabel('Fire', lang)}</span>
             <span className="text-amber-300">(+30%)</span>
             <span className="mx-0.5 text-slate-600">·</span>
-            <span className="text-yellow-200">แสง</span>
+            <span className="text-yellow-200">{getElementLabel('Light', lang)}</span>
             <span className="text-amber-300">↔</span>
-            <span className="text-purple-300">มืด</span>
+            <span className="text-purple-300">{getElementLabel('Dark', lang)}</span>
             <span className="text-amber-300">(+25%)</span>
           </span>
 
@@ -597,10 +610,10 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 ? 'border-amber-300 bg-gradient-to-r from-rose-600/80 via-amber-500/80 to-rose-600/80 text-white shadow-[0_0_16px_rgba(251,191,36,0.65)]'
                 : 'border-rose-400/60 bg-gradient-to-r from-rose-950/85 to-amber-950/75 text-amber-200 hover:border-amber-300'
             }`}
-            title="วิวัฒนาการฮีโร่: โกคู (SSR) → โกคู (God) UR"
+            title={L('วิวัฒนาการฮีโร่: โกคู (SSR) → โกคู (God) UR', 'Hero Evolution: Goku (SSR) → Goku (God) UR')}
           >
-            <PixelUiIcon src={UI_ICON_URLS.evoStoneGoku} alt="อีโวลูชั่น" size={16} />
-            <span>อีโวลูชั่น</span>
+            <PixelUiIcon src={UI_ICON_URLS.evoStoneGoku} alt="Evo" size={16} />
+            <span>{L('อีโวลูชั่น', 'Evolution')}</span>
             {canEvolveGokuGod && (
               <span className="inline-flex h-2 w-2 animate-ping rounded-full bg-amber-200" />
             )}
@@ -610,14 +623,15 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
         {/* Center Framed Title Plaque */}
         <div className="ui-modal-plaque hidden sm:block">
           <div className="ui-modal-plaque-inner flex items-center gap-2 px-4 py-1">
-            <PixelUiIcon src={UI_ICON_URLS.heroes} size={18} alt="รายละเอียดฮีโร่" />
+            <PixelUiIcon src={UI_ICON_URLS.heroes} size={18} alt="Unit Details" />
             <h1 className="font-display text-xs font-extrabold tracking-wider text-[#FFF2CC] sm:text-sm whitespace-nowrap">
-              รายละเอียดฮีโร่ <span className="font-mono text-[11px] text-amber-300/90">(UNIT DETAILS)</span>
+              {L('รายละเอียดฮีโร่', 'HERO DETAILS')}{' '}
+              <span className="font-mono text-[11px] text-amber-300/90">(UNIT)</span>
             </h1>
           </div>
         </div>
         <h1 className="font-display text-xs font-extrabold text-[#FFF2CC] sm:hidden whitespace-nowrap">
-          รายละเอียดฮีโร่
+          {L('รายละเอียดฮีโร่', 'HERO DETAILS')}
         </h1>
 
         {/* Right Currency Pills + Close */}
@@ -766,7 +780,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-0.5">
                           <span className="truncate font-mono text-[8.5px] font-black uppercase text-slate-300">
-                            {slotMeta.labelThai}
+                            {getEquipmentSlotLabel(slot, lang)}
                           </span>
                           {item && (
                             <span className="shrink-0 font-mono text-[9.5px] font-black text-amber-300 tabular-nums">
@@ -785,7 +799,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                           </>
                         ) : (
                           <div className="mt-0.5 text-[9.5px] font-semibold text-slate-500">
-                            + ใส่อุปกรณ์
+                            {L('+ ใส่อุปกรณ์', '+ Equip')}
                           </div>
                         )}
                       </div>
@@ -1057,7 +1071,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
               className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300/60 bg-amber-500/15 px-3 py-2 text-[11px] font-black text-amber-100 transition hover:bg-amber-500/25"
             >
               <Zap className="h-3.5 w-3.5 text-amber-300" />
-              <span>อัปเกรด 5 สกิล &amp; หน้าต่าง RPG เต็ม</span>
+              <span>{L('อัปเกรด 5 สกิล & หน้าต่าง RPG เต็ม', '5-Skill Kit & Full RPG Sheet')}</span>
             </button>
           )}
         </section>
@@ -1069,14 +1083,14 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             <div className="flex flex-wrap items-center justify-center gap-1.5">
               <RarityBadge rarity={heroDef.rarity} />
               <span className="font-display text-[11px] font-semibold text-slate-300">
-                {heroDef.titleThai}
+                {getHeroTitle(heroDef, lang)}
               </span>
             </div>
 
             <h2
               className={`gui-float-text mt-0.5 font-display text-xl font-black tracking-wide sm:text-2xl ${rInfo.textClass}`}
             >
-              {heroDef.nameThai}
+              {getHeroDisplayName(heroDef, lang)}
             </h2>
 
             <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5">
@@ -1084,49 +1098,107 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-display text-[10.5px] font-bold ${roleInfo.badgeClass}`}
               >
                 <RoleEmblem role={heroDef.role} size={14} />
-                <span>{roleInfo.nameThai}</span>
+                <span>{getRoleLabel(heroDef.role, lang)}</span>
               </span>
 
               <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-950/75 px-2 py-0.5 font-display text-[10.5px] font-bold text-slate-200">
                 <ElementCrest element={heroDef.element} size={14} />
-                <span className={elInfo.textClass}>ธาตุ{elInfo.nameThai}</span>
+                <span className={elInfo.textClass}>
+                  {L(`ธาตุ${getElementLabel(heroDef.element, lang)}`, getElementLabel(heroDef.element, lang))}
+                </span>
               </span>
 
               <span className="rounded-full border border-white/10 bg-slate-950/70 px-2 py-0.5 font-mono text-[10px] text-slate-300">
-                {heroDef.attackType === 'Melee' ? 'โจมตีใกล้' : 'โจมตีไกล'}
+                {heroDef.attackType === 'Melee' ? L('โจมตีใกล้', 'Melee') : L('โจมตีไกล', 'Ranged')}
               </span>
             </div>
+
+            {getHeroLore(heroDef, lang) && (
+              <p className="mt-1.5 max-w-sm rounded-lg border border-purple-400/20 bg-purple-950/25 px-2.5 py-1 text-[10.5px] italic leading-relaxed text-purple-100/90">
+                &ldquo;{getHeroLore(heroDef, lang)}&rdquo;
+              </p>
+            )}
           </div>
 
-          {/* Center Animated Hero Sprite + Glowing Golden Oval Pedestal + Deployment Pill */}
-          <div className="relative flex min-h-[168px] w-full flex-col items-center justify-center py-2">
-            {/* Deployment Status Badge */}
-            <div className="mb-1 flex items-center gap-1.5">
+          {/* Center Hero Showcase: Official Splash Art (with Sprite toggle) or Animated Sprite */}
+          <div className="relative flex min-h-[172px] w-full flex-col items-center justify-center py-1.5">
+            {/* Deployment Status Badge + Splash/Sprite Toggle */}
+            <div className="mb-1.5 flex flex-wrap items-center justify-center gap-1.5">
               {isInSquad ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/65 bg-emerald-500/20 px-2.5 py-0.5 font-display text-[10.5px] font-bold text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.25)]">
                   <Users className="h-3 w-3" />
-                  ติดตั้งแล้ว • ช่องที่ {squadIndex + 1}
+                  {L(`ติดตั้งแล้ว • ช่องที่ ${squadIndex + 1}`, `Deployed • Slot ${squadIndex + 1}`)}
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-slate-900/75 px-2.5 py-0.5 font-display text-[10.5px] font-semibold text-slate-400">
-                  ยังไม่ได้ลงทีม
+                  {L('ยังไม่ได้ลงทีม', 'Not Deployed')}
                 </span>
+              )}
+
+              {heroDef.splashUrl && (
+                <div className="inline-flex items-center rounded-full border border-white/15 bg-slate-950/85 p-0.5 text-[10px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setShowcaseViewMode('splash');
+                    }}
+                    className={`rounded-full px-2 py-0.5 transition ${
+                      showcaseViewMode === 'splash'
+                        ? 'bg-purple-500/80 text-white shadow-[0_0_8px_rgba(168,85,247,0.6)]'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {L('ภาพเต็ม', 'Splash')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundFX.playUiClick();
+                      setShowcaseViewMode('sprite');
+                    }}
+                    className={`rounded-full px-2 py-0.5 transition ${
+                      showcaseViewMode === 'sprite'
+                        ? 'bg-purple-500/80 text-white shadow-[0_0_8px_rgba(168,85,247,0.6)]'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {L('สไปรต์', 'Sprite')}
+                  </button>
+                </div>
               )}
             </div>
 
-            <div className="relative flex items-center justify-center">
-              <div
-                aria-hidden="true"
-                className="hero-pedestal-oval absolute -bottom-2 h-8 w-40 rounded-full blur-[1px] sm:w-48"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -bottom-1 h-5 w-32 rounded-full border border-amber-300/60 bg-amber-400/10"
-              />
-              <div className="relative z-10">
-                <PixelHeroSprite heroId={heroDef.id} size={134} facing="right" animated />
+            {heroDef.splashUrl && showcaseViewMode === 'splash' ? (
+              <div className="relative w-full max-w-[300px] overflow-hidden rounded-2xl border border-purple-400/45 bg-slate-950 shadow-[0_10px_28px_rgba(0,0,0,0.75)]">
+                <img
+                  src={heroDef.splashUrl}
+                  alt={getHeroDisplayName(heroDef, lang)}
+                  referrerPolicy="no-referrer"
+                  draggable={false}
+                  className="block h-56 w-full object-cover object-top select-none sm:h-64"
+                  style={{ objectPosition: '50% 10%' }}
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-slate-950/90 via-slate-950/30 to-transparent"
+                />
               </div>
-            </div>
+            ) : (
+              <div className="relative flex items-center justify-center">
+                <div
+                  aria-hidden="true"
+                  className="hero-pedestal-oval absolute -bottom-2 h-8 w-40 rounded-full blur-[1px] sm:w-48"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-1 h-5 w-32 rounded-full border border-amber-300/60 bg-amber-400/10"
+                />
+                <div className="relative z-10">
+                  <PixelHeroSprite heroId={heroDef.id} size={134} facing="right" animated />
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Bottom Showcase Controls: 6-Star Awakening + Level/Breakthrough + Squad Actions */}
@@ -1175,7 +1247,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                   }`}
                 >
                   <Star className="h-3 w-3 text-amber-200" />
-                  <span>อัปดาว ★{starReq.nextStar}</span>
+                  <span>{L(`อัปดาว ★${starReq.nextStar}`, `Star Up ★${starReq.nextStar}`)}</span>
                   <span className="font-mono text-[9.5px] tabular-nums">
                     ({starReq.goldCost.toLocaleString()})
                   </span>
@@ -1217,7 +1289,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                     }`}
                   >
                     <LockOpen className="h-3 w-3" />
-                    <span>ปลดลิมิต Lv.{breakthroughReq.toCap}</span>
+                    <span>{L(`ปลดลิมิต Lv.${breakthroughReq.toCap}`, `Limit Break Lv.${breakthroughReq.toCap}`)}</span>
                     <span className="font-mono text-[9.5px] tabular-nums">
                       ({breakthroughReq.goldCost.toLocaleString()})
                     </span>
@@ -1241,7 +1313,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                       : 'cursor-not-allowed border-white/10 bg-slate-900/70 text-slate-500'
                   }`}
                 >
-                  <span>อัปเลเวล +1</span>
+                  <span>{L('อัปเลเวล +1', 'Level Up +1')}</span>
                   <span className="inline-flex items-center gap-0.5 font-mono text-[9.5px] text-amber-200 tabular-nums">
                     <CurrencyKitIcon kind="gold" size={11} />
                     {lvGoldCost.toLocaleString()}
@@ -1314,7 +1386,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 }}
               >
                 <Users className="h-3.5 w-3.5" />
-                <span>{isInSquad ? 'ถอดออกจากทีม' : 'ลงทีมรบ'}</span>
+                <span>{isInSquad ? L('ถอดออกจากทีม', 'Remove') : L('ลงทีมรบ', 'Deploy')}</span>
               </ChamferButton>
 
               <ChamferButton
@@ -1328,14 +1400,14 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 }}
               >
                 <Sparkles className="h-3.5 w-3.5 text-[#FFF2CC]" />
-                <span>จัดทีมอัตโนมัติ</span>
+                <span>{L('จัดทีมอัตโนมัติ', 'Auto Best Squad')}</span>
               </ChamferButton>
             </div>
 
             {onSaveTeamPreset && onApplyTeamPreset && (
               <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-xl border border-white/10 bg-slate-950/75 px-2.5 py-1.5">
                 <span className="font-display text-[10px] font-bold text-slate-300">
-                  พรีเซ็ตทีม:
+                  {L('พรีเซ็ตทีม:', 'Team Presets:')}
                 </span>
                 <div className="flex flex-wrap items-center gap-1">
                   {[0, 1, 2].map((slotIdx) => {
@@ -1450,14 +1522,21 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="mb-0.5 flex items-center justify-between gap-2">
                       <span className="font-display text-xs font-extrabold tracking-wide text-emerald-300">
-                        PASSIVE <span className="text-[10px] font-normal text-slate-400">(สกิลติดตัว)</span>
+                        PASSIVE{' '}
+                        <span className="text-[10px] font-normal text-slate-400">
+                          {L('(สกิลติดตัว)', '(Talent)')}
+                        </span>
                       </span>
                       <span className="truncate font-display text-[11px] font-bold text-emerald-100">
-                        {charData?.skills.passive.nameThai ?? heroDef.passiveNameThai}
+                        {charData
+                          ? getPassiveDisplayName(charData.skills.passive, lang)
+                          : L(heroDef.passiveNameThai, heroDef.passiveNameEn ?? heroDef.passiveNameThai)}
                       </span>
                     </div>
                     <p className="text-[11px] leading-snug text-slate-300">
-                      {charData?.skills.passive.descriptionThai ?? heroDef.passiveDescThai}
+                      {charData
+                        ? getPassiveDisplayDesc(charData.skills.passive, lang)
+                        : L(heroDef.passiveDescThai, heroDef.passiveDescEn ?? heroDef.passiveDescThai)}
                     </p>
                   </div>
                 </div>

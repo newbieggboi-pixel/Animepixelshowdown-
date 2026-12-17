@@ -28,6 +28,7 @@ import {
   validateUsername,
   type CloudPlayerSession,
 } from '../lib/supabase';
+import { LanguageToggleButton, useLanguage } from '../i18n';
 import { ChamferButton, ChamferedModalFrame, CurrencyKitIcon } from './ModernUiKit';
 
 interface AuthModalProps {
@@ -59,6 +60,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onLogout,
   onManualCloudSync,
 }) => {
+  const { lang, L } = useLanguage();
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -70,9 +72,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   if (!open) return null;
 
   const formatSyncTime = (ts: number | null): string => {
-    if (!ts) return 'ยังไม่เคยซิงค์ในเซสชันนี้';
+    if (!ts) return L('ยังไม่เคยซิงค์ในเซสชันนี้', 'Not synced yet this session');
     const d = new Date(ts);
-    return d.toLocaleTimeString('th-TH', {
+    return d.toLocaleTimeString(lang === 'en' ? 'en-US' : 'th-TH', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
@@ -236,26 +238,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <Cloud className="h-3.5 w-3.5 text-[#E6C786]" />
                   )}
                   <h2 className="font-display text-xs font-bold tracking-wide text-[#FFF2CC] sm:text-sm">
-                    {session ? 'บัญชีผู้เล่น & Cloud Save' : 'เข้าสู่ระบบ Supabase Cloud Save'}
+                    {session
+                      ? L('บัญชีผู้เล่น & Cloud Save', 'Account & Cloud Save')
+                      : L('เข้าสู่ระบบ Supabase Cloud Save', 'Supabase Cloud Sign In')}
                   </h2>
                 </div>
               </div>
             </div>
 
-            {!requireAuth && (
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => {
-                  soundFX.playModalClose();
-                  onClose();
-                }}
-                aria-label="ปิดหน้าต่างบัญชี"
-                className="ui-spring-btn flex h-7 w-7 items-center justify-center rounded-md border border-[#E6C786]/35 bg-[#12172B] text-slate-300 hover:border-[#E6C786] hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              <LanguageToggleButton size="sm" />
+              {!requireAuth && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    soundFX.playModalClose();
+                    onClose();
+                  }}
+                  aria-label={L('ปิดหน้าต่างบัญชี', 'Close account modal')}
+                  className="ui-spring-btn flex h-7 w-7 items-center justify-center rounded-md border border-[#E6C786]/35 bg-[#12172B] text-slate-300 hover:border-[#E6C786] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Scrollable Compact Body */}
@@ -267,7 +274,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-[10px] font-semibold text-emerald-300">
-                        กำลังเชื่อมต่อ Cloud Save
+                        {L('กำลังเชื่อมต่อ Cloud Save', 'Cloud Save Connected')}
                       </div>
                       <div className="truncate font-display text-base font-bold text-[#FFF2CC]">
                         {session.username}
@@ -275,34 +282,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </div>
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
                       <ShieldCheck className="h-3 w-3" />
-                      ออนไลน์
+                      {L('ออนไลน์', 'Online')}
                     </span>
                   </div>
 
                   {/* Quick Progress Snapshot */}
                   <div className="mt-2.5 grid grid-cols-3 gap-1.5 border-t border-slate-700/60 pt-2 font-mono text-[11px] tabular-nums">
                     <div className="rounded border border-slate-800 bg-[#0A0E1A] px-2 py-1 text-center">
-                      <div className="text-[9px] text-slate-400">เลเวล</div>
+                      <div className="text-[9px] text-slate-400">{L('เลเวล', 'Level')}</div>
                       <div className="font-bold text-[#FFF2CC]">Lv.{currentProfile.level}</div>
                     </div>
                     <div className="rounded border border-slate-800 bg-[#0A0E1A] px-2 py-1 text-center">
-                      <div className="text-[9px] text-slate-400">เพชร</div>
+                      <div className="text-[9px] text-slate-400">{L('เพชร', 'Gems')}</div>
                       <div className="inline-flex items-center gap-1 font-bold text-sky-200">
                         <CurrencyKitIcon kind="gem" size={12} />
                         {currentProfile.gems.toLocaleString()}
                       </div>
                     </div>
                     <div className="rounded border border-slate-800 bg-[#0A0E1A] px-2 py-1 text-center">
-                      <div className="text-[9px] text-slate-400">ฮีโร่</div>
+                      <div className="text-[9px] text-slate-400">{L('ฮีโร่', 'Heroes')}</div>
                       <div className="font-bold text-amber-200">
-                        {Object.keys(currentProfile.ownedHeroes).length} ตัว
+                        {Object.keys(currentProfile.ownedHeroes).length}
                       </div>
                     </div>
                   </div>
 
                   <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400">
-                    <span>ซิงค์ล่าสุด: {formatSyncTime(lastCloudSyncAt)}</span>
-                    <span>บันทึกอัตโนมัติทุก 5 วินาที</span>
+                    <span>{L('ซิงค์ล่าสุด:', 'Last Sync:')} {formatSyncTime(lastCloudSyncAt)}</span>
+                    <span>{L('บันทึกอัตโนมัติทุก 5 วินาที', 'Auto-saves every 5s')}</span>
                   </div>
                 </div>
 
@@ -318,7 +325,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     }}
                   >
                     <RefreshCw className={`h-3.5 w-3.5 text-[#FFF2CC] ${cloudSyncing ? 'animate-spin' : ''}`} />
-                    <span>{cloudSyncing ? 'กำลังบันทึก...' : 'ซิงค์ขึ้นคลาวด์ทันที'}</span>
+                    <span>{cloudSyncing ? L('กำลังบันทึก...', 'Saving...') : L('ซิงค์ขึ้นคลาวด์ทันที', 'Sync Now')}</span>
                   </ChamferButton>
 
                   <button
@@ -332,7 +339,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     ) : (
                       <LogOut className="h-3.5 w-3.5" />
                     )}
-                    <span>ออกจากระบบ</span>
+                    <span>{L('ออกจากระบบ', 'Sign Out')}</span>
                   </button>
                 </div>
               </div>
@@ -343,14 +350,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <div className="flex items-start gap-2 rounded-lg border border-rose-400/45 bg-rose-950/35 px-2.5 py-2 text-[11px] text-rose-200">
                     <CloudOff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-300" />
                     <div>
-                      ยังไม่ได้ตั้งค่าคีย์ Supabase Cloud (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) — ข้อมูลในเซสชันนี้จะไม่ถูกบันทึกลงเครื่อง
+                      {L(
+                        'ยังไม่ได้ตั้งค่าคีย์ Supabase Cloud (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) — ข้อมูลในเซสชันนี้จะไม่ถูกบันทึกลงเครื่อง',
+                        'Supabase Cloud keys are not configured (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) — progress in this session will not persist.'
+                      )}
                     </div>
                   </div>
                 ) : (
                   <div className="flex items-start gap-2 rounded-lg border border-sky-400/35 bg-sky-950/35 px-2.5 py-2 text-[11px] text-sky-100">
                     <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-300" />
                     <div>
-                      ระบบบันทึกข้อมูลเกมแบบ <strong>Cloud-Only (Supabase)</strong> — เข้าสู่ระบบเพื่อโหลดและบันทึกทีม ฮีโร่ อุปกรณ์ และประวัติการสุ่มข้ามอุปกรณ์ได้ปลอดภัย 100%
+                      {L(
+                        <>
+                          ระบบบันทึกข้อมูลเกมแบบ <strong>Cloud-Only (Supabase)</strong> — เข้าสู่ระบบเพื่อโหลดและบันทึกทีม ฮีโร่ อุปกรณ์ และประวัติการสุ่มข้ามอุปกรณ์ได้ปลอดภัย 100%
+                        </>,
+                        <>
+                          <strong>Cloud-Only Save (Supabase)</strong> — Sign in to securely load and sync your squad, heroes, gear, and summon history across devices.
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -365,7 +382,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         setSubmitting(true);
                         const res = await signInWithGoogleOAuth();
                         if (!res.ok) {
-                          setErrorMsg(res.error ?? 'ไม่สามารถล็อกอิน Google ได้');
+                          setErrorMsg(res.error ?? L('ไม่สามารถล็อกอิน Google ได้', 'Google Sign-In failed'));
                           setSubmitting(false);
                         }
                       }}
@@ -389,11 +406,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
                         />
                       </svg>
-                      <span>เข้าสู่ระบบด้วย Google (Google Sign-In)</span>
+                      <span>{L('เข้าสู่ระบบด้วย Google (Google Sign-In)', 'Continue with Google')}</span>
                     </button>
                     <div className="flex items-center gap-2 text-[10px] font-semibold text-slate-500">
                       <span className="h-px flex-1 bg-slate-700/70" />
-                      <span>หรือใช้ชื่อผู้ใช้และรหัสผ่าน</span>
+                      <span>{L('หรือใช้ชื่อผู้ใช้และรหัสผ่าน', 'Or sign in with username & password')}</span>
                       <span className="h-px flex-1 bg-slate-700/70" />
                     </div>
                   </div>
@@ -416,7 +433,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     }`}
                   >
                     <LogIn className="h-3.5 w-3.5" />
-                    <span>เข้าสู่ระบบ</span>
+                    <span>{L('เข้าสู่ระบบ', 'Log In')}</span>
                   </button>
                   <button
                     type="button"
@@ -433,7 +450,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     }`}
                   >
                     <UserPlus className="h-3.5 w-3.5" />
-                    <span>สมัครบัญชีใหม่</span>
+                    <span>{L('สมัครบัญชีใหม่', 'Sign Up')}</span>
                   </button>
                 </div>
 
@@ -444,7 +461,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       htmlFor="auth-username-input"
                       className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-200"
                     >
-                      <span>ชื่อผู้ใช้ (Username)</span>
+                      <span>{L('ชื่อผู้ใช้ (Username)', 'Username')}</span>
                       <span className="font-mono text-[10px] text-slate-400">a-z, 0-9, _ (3-16)</span>
                     </label>
                     <input
@@ -457,7 +474,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       maxLength={16}
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="เช่น shadow_king99"
+                      placeholder={L('เช่น shadow_king99', 'e.g. shadow_king99')}
                       className="w-full rounded-lg border border-[#E6C786]/35 bg-[#090D18] px-3 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-[#E6C786] select-text"
                     />
                   </div>
@@ -467,8 +484,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       htmlFor="auth-password-input"
                       className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-200"
                     >
-                      <span>รหัสผ่าน (Password)</span>
-                      <span className="font-mono text-[10px] text-slate-400">อย่างน้อย 6 ตัวอักษร</span>
+                      <span>{L('รหัสผ่าน (Password)', 'Password')}</span>
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {L('อย่างน้อย 6 ตัวอักษร', 'At least 6 characters')}
+                      </span>
                     </label>
                     <div className="relative">
                       <input
@@ -477,13 +496,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         autoComplete={authTab === 'register' ? 'new-password' : 'current-password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="กรอกรหัสผ่านอย่างน้อย 6 ตัว"
+                        placeholder={L('กรอกรหัสผ่านอย่างน้อย 6 ตัว', 'Enter at least 6 characters')}
                         className="w-full rounded-lg border border-[#E6C786]/35 bg-[#090D18] py-1.5 pr-9 pl-3 text-xs text-white placeholder-slate-500 outline-none focus:border-[#E6C786] select-text"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
-                        aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                        aria-label={showPassword ? L('ซ่อนรหัสผ่าน', 'Hide password') : L('แสดงรหัสผ่าน', 'Show password')}
                         className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-200"
                       >
                         {showPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -493,9 +512,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
                   {authTab === 'register' && (
                     <div className="rounded-md border border-sky-400/30 bg-sky-950/30 px-2.5 py-1.5 text-[10px] text-sky-200">
-                      ไม่ต้องใช้อีเมลจริง! ข้อมูลปัจจุบันของคุณ (Lv.{currentProfile.level} ·{' '}
-                      {currentProfile.gems.toLocaleString()} เพชร ·{' '}
-                      {Object.keys(currentProfile.ownedHeroes).length} ฮีโร่) จะถูกอัปโหลดขึ้นคลาวด์ทันทีโดยไม่ถูกรีเซ็ต
+                      {L(
+                        `ไม่ต้องใช้อีเมลจริง! ข้อมูลปัจจุบันของคุณ (Lv.${currentProfile.level} · ${currentProfile.gems.toLocaleString()} เพชร · ${Object.keys(currentProfile.ownedHeroes).length} ฮีโร่) จะถูกอัปโหลดขึ้นคลาวด์ทันทีโดยไม่ถูกรีเซ็ต`,
+                        `No email required! Your current progress (Lv.${currentProfile.level} · ${currentProfile.gems.toLocaleString()} Gems · ${Object.keys(currentProfile.ownedHeroes).length} Heroes) will upload to the cloud immediately.`
+                      )}
                     </div>
                   )}
 
@@ -523,17 +543,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       {submitting ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin text-[#FFF2CC]" />
-                          <span>{authTab === 'login' ? 'กำลังเข้าสู่ระบบ...' : 'กำลังสมัครบัญชี...'}</span>
+                          <span>
+                            {authTab === 'login'
+                              ? L('กำลังเข้าสู่ระบบ...', 'Signing in...')
+                              : L('กำลังสมัครบัญชี...', 'Creating account...')}
+                          </span>
                         </>
                       ) : authTab === 'login' ? (
                         <>
                           <LogIn className="h-3.5 w-3.5 text-[#FFF2CC]" />
-                          <span>เข้าสู่ระบบและโหลดเซฟคลาวด์</span>
+                          <span>{L('เข้าสู่ระบบและโหลดเซฟคลาวด์', 'Log In & Load Cloud Save')}</span>
                         </>
                       ) : (
                         <>
                           <UserPlus className="h-3.5 w-3.5 text-[#FFF2CC]" />
-                          <span>สมัครบัญชีและบันทึกเซฟขึ้นคลาวด์</span>
+                          <span>{L('สมัครบัญชีและบันทึกเซฟขึ้นคลาวด์', 'Sign Up & Save to Cloud')}</span>
                         </>
                       )}
                     </button>
@@ -548,7 +572,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         }}
                         className="w-full rounded-lg border border-slate-700/80 bg-[#0E1324] py-1.5 text-[11px] font-semibold text-slate-300 hover:border-slate-500 hover:text-white"
                       >
-                        ปิดหน้าต่าง
+                        {L('ปิดหน้าต่าง', 'Close')}
                       </button>
                     )}
                   </div>
