@@ -411,6 +411,7 @@ export function LanguageToggleButton({
 function splitCamelId(id: string): string {
   if (!id) return '';
   if (id === 'kaelth') return 'Kaelth';
+  if (id === 'lunaria') return 'Lunaria';
   if (id === 'GokuUI') return 'Goku (UI)';
   if (id === 'GokuGod') return 'Goku (God)';
   if (id === 'GoldenWarrior') return 'Goku (SSR)';
@@ -510,6 +511,8 @@ export function getStatusLabel(type: StatusEffectType, lang: LanguageCode): stri
     DEF_DOWN: 'ลดเกราะ',
     ATK_DOWN: 'ลดพลังโจมตี',
     STUN: 'สตัน',
+    DARK_VULNERABILITY: 'จุดอ่อนความมืด',
+    CORRUPTION: 'กัดกร่อน',
   };
   const en: Record<StatusEffectType, string> = {
     ATK_UP: 'ATK UP',
@@ -522,6 +525,8 @@ export function getStatusLabel(type: StatusEffectType, lang: LanguageCode): stri
     DEF_DOWN: 'DEF DOWN',
     ATK_DOWN: 'ATK DOWN',
     STUN: 'STUN',
+    DARK_VULNERABILITY: 'DARK VULN',
+    CORRUPTION: 'CORRUPTION',
   };
   return lang === 'en' ? en[type] : th[type];
 }

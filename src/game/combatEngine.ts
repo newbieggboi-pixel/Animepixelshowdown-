@@ -255,6 +255,8 @@ export interface SmokeSparkParticle {
 export interface CombatUnit {
   unitId: string;
   heroId?: string;
+  isTrialGuest?: boolean;
+  partnerSynergyApplied?: boolean;
   stars?: number;
   rarity: RarityType;
   spriteRow: number; // Row 0-14 on the 15-Hero x 5-Frame Master Sprite Sheet
@@ -769,18 +771,56 @@ function withEnemyCharacterData(raw: RawEnemyUnit): CombatUnit {
   };
 }
 
-export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
+export function buildHeroCombatUnits(
+  profile: PlayerProfile,
+  options?: { trialHeroIds?: string[] }
+): CombatUnit[] {
   const units: CombatUnit[] = [];
   const formation = normalizeFormationId(profile.settings?.formation);
-  const synergies = computeTeamSynergies(profile.equippedSquad);
-  profile.equippedSquad.slice(0, 5).forEach((heroId, idx) => {
-    const owned = profile.ownedHeroes[heroId];
+
+  // Merge owned equipped squad with any stage-specific Trial Guest heroes (e.g. Lunaria on Story Stage 1-1)
+  const squadEntries: { heroId: string; isTrialGuest: boolean }[] = profile.equippedSquad
+    .slice(0, 5)
+    .map((heroId) => ({ heroId, isTrialGuest: false }));
+
+  const extraTrials = (options?.trialHeroIds ?? []).filter(
+    (trialId) =>
+      Boolean(HEROES[trialId]) &&
+      !squadEntries.some((entry) => entry.heroId === trialId)
+  );
+  for (const trialId of extraTrials) {
+    if (squadEntries.length < 5) {
+      squadEntries.push({ heroId: trialId, isTrialGuest: true });
+    }
+  }
+
+  const effectiveHeroIds = squadEntries.map((e) => e.heroId);
+  const synergies = computeTeamSynergies(effectiveHeroIds);
+
+  squadEntries.forEach(({ heroId, isTrialGuest }, idx) => {
     const def = HEROES[heroId];
+    if (!def) return;
+    const owned = isTrialGuest
+      ? {
+          id: heroId,
+          level: Math.max(1, Math.min(40, profile.level || 1)),
+          levelCap: 40 as const,
+          stars: 1,
+          copies: 0,
+          shards: 0,
+          traitId: null,
+          equippedDamageId: null,
+          equippedTankId: null,
+          equippedAccessoryId: null,
+          skillLevels: { basic: 1, active1: 1, active2: 1, ultimate: 1, passive: 1 },
+        }
+      : profile.ownedHeroes[heroId];
+
     if (owned && def) {
       const breakdown = StatCalculator.calculateHeroStatBreakdown(
         owned,
-        profile.gearInventory,
-        profile.rpgEquipmentInventory
+        isTrialGuest ? [] : profile.gearInventory,
+        isTrialGuest ? [] : profile.rpgEquipmentInventory
       );
       const stats = breakdown.final;
       const syn = synergies.perHero[heroId];
@@ -825,8 +865,9 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
           ultimateMultiplier: def.ultimateMultiplier,
         });
       units.push({
-        unitId: `hero_${idx}`,
+        unitId: isTrialGuest ? `hero_trial_${heroId}` : `hero_${idx}`,
         heroId,
+        isTrialGuest,
         stars: owned.stars,
         rarity: def.rarity,
         spriteRow: def.spriteRow,
@@ -850,7 +891,7 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
         dmgReductionPct: stats.dmgReductionPct,
         energyRegenMult: stats.energyRegenMult,
         defIgnore: rarityInfo.defIgnore,
-        energy: 45,
+        energy: isTrialGuest ? 55 : 45,
         attackTimer: 0.24 * idx,
         ultimateMultiplier: Number((def.ultimateMultiplier * stats.ultStarMultiplier).toFixed(2)),
         ultimateNameThai: def.ultimateNameThai,
@@ -889,7 +930,7 @@ export function syncHeroCombatStatsInPlace(
   const formation = normalizeFormationId(profile.settings?.formation ?? world.formation);
   const synergies = computeTeamSynergies(profile.equippedSquad);
   for (const unit of world.heroes) {
-    if (!unit.heroId) continue;
+    if (!unit.heroId || unit.isTrialGuest) continue;
     const owned = profile.ownedHeroes[unit.heroId];
     const def = HEROES[unit.heroId];
     if (!owned || !def) continue;
@@ -1889,7 +1930,11 @@ export function createCombatWorld(
     elementDungeonElement?: ElementType;
   }
 ): CombatWorldState {
-  const heroes = buildHeroCombatUnits(profile);
+  const stageTrialHeroIds =
+    mode === 'Campaign' && storyChapter === 1 && storyStage === 1 && !profile.ownedHeroes.lunaria
+      ? ['lunaria']
+      : [];
+  const heroes = buildHeroCombatUnits(profile, { trialHeroIds: stageTrialHeroIds });
   const initialStats: Record<string, HeroBattleStats> = {};
   for (const h of heroes) {
     if (h.heroId) {
@@ -2038,16 +2083,43 @@ function applyRpgStatusEffects(
       recipients = [primaryTarget];
     }
 
+    let debuffAppliedInEffect = false;
     for (const recipient of recipients) {
       const prevSpd = eff.type === 'SPD_UP' ? getEffectiveTurnSpeed(recipient) : 0;
       const res = StatusEffectManager.applyStatus(recipient, eff, source);
       if (res.applied) {
         appliedCount += 1;
+        if (StatusEffectManager.isDebuff(eff.type) && recipient.isEnemy !== source.isEnemy) {
+          debuffAppliedInEffect = true;
+        }
         if (eff.type === 'SPD_UP' && prevSpd > 0) {
           TurnManager.rescaleActionValueForSpeed(recipient, prevSpd);
         }
         if (eff.type === 'SHIELD' && !source.isEnemy && source.heroId && res.instance) {
           ensureHeroBattleStats(world, source.heroId).healingDone += Math.floor(res.instance.value);
+        }
+      }
+    }
+
+    // Partner Debuff Energy Synergy (e.g., Lunaria inflicts debuff -> Kaelth gains +10 Energy)
+    if (debuffAppliedInEffect && !source.isEnemy) {
+      const partnerSyn = source.characterData?.skills.passive.partnerSynergy;
+      if (partnerSyn && partnerSyn.energyOnDebuff > 0) {
+        const partner = world.heroes.find(
+          (u) => u.hp > 0 && u.heroId === partnerSyn.partnerHeroId
+        );
+        if (partner) {
+          partner.energy = Math.min(100, partner.energy + partnerSyn.energyOnDebuff);
+          spawnDamagePopup(
+            world,
+            partner.x,
+            partner.y - 16,
+            partnerSyn.energyOnDebuff,
+            false,
+            `+${partnerSyn.energyOnDebuff} EN (พันธะ)`,
+            true,
+            null
+          );
         }
       }
     }
@@ -2111,6 +2183,46 @@ export function refreshTurnOrderPreview(world: CombatWorldState): void {
 }
 
 export function triggerBattleStartPassives(world: CombatWorldState): void {
+  // Direct Partner Synergy Passives (e.g., Lunaria + Kaelth: Fated Resonance +15% ATK & +10% Crit Rate)
+  for (const h of world.heroes) {
+    if (h.hp <= 0 || h.partnerSynergyApplied) continue;
+    const partnerSyn = h.characterData?.skills.passive.partnerSynergy;
+    if (!partnerSyn) continue;
+    const partner = world.heroes.find(
+      (ally) => ally.hp > 0 && ally.heroId === partnerSyn.partnerHeroId
+    );
+    if (partner) {
+      h.partnerSynergyApplied = true;
+      h.atk = Math.round(h.atk * (1 + partnerSyn.atkBonusPct));
+      h.critRate = Math.min(0.98, h.critRate + partnerSyn.critRateBonus);
+      if (!partner.partnerSynergyApplied) {
+        partner.partnerSynergyApplied = true;
+        partner.atk = Math.round(partner.atk * (1 + partnerSyn.atkBonusPct));
+        partner.critRate = Math.min(0.98, partner.critRate + partnerSyn.critRateBonus);
+      }
+      spawnDamagePopup(
+        world,
+        h.x,
+        h.y - 18,
+        Math.round(partnerSyn.atkBonusPct * 100),
+        false,
+        'พันธะชะตากรรม +15% ATK/+10% CRIT',
+        true,
+        null
+      );
+      spawnDamagePopup(
+        world,
+        partner.x,
+        partner.y - 18,
+        Math.round(partnerSyn.atkBonusPct * 100),
+        false,
+        'พันธะชะตากรรม +15% ATK/+10% CRIT',
+        true,
+        null
+      );
+    }
+  }
+
   for (const h of world.heroes) {
     triggerPassiveHook(world, h, 'onBattleStart');
   }
@@ -2643,6 +2755,21 @@ function applyImpactDamage(
 
   // Apply standardized RPG skill status effects & conditional synergy bonus statuses
   if (applySkillStatuses) {
+    if (resolvedSkill.extendDebuffTurns && resolvedSkill.extendDebuffTurns > 0 && target.hp > 0) {
+      const extended = StatusEffectManager.extendDebuffs(target, resolvedSkill.extendDebuffTurns);
+      if (extended > 0) {
+        spawnDamagePopup(
+          world,
+          target.x,
+          target.y - 18,
+          resolvedSkill.extendDebuffTurns,
+          false,
+          `ยืดดีบัฟ +${resolvedSkill.extendDebuffTurns} เทิร์น!`,
+          false,
+          null
+        );
+      }
+    }
     if (resolvedSkill.statusEffects && resolvedSkill.statusEffects.length > 0) {
       applyRpgStatusEffects(world, attacker, target, resolvedSkill.statusEffects);
     }

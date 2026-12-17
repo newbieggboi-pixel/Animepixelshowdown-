@@ -19,16 +19,17 @@ export const ROBLOX_MASTER_SHEET_ASSET_ID = 'rbxassetid://76534252804516';
 export const REF_SHEET_WIDTH = 768;
 export const REF_SHEET_HEIGHT = 1024;
 export const MASTER_HERO_ROWS = 15;
-export const TOTAL_HERO_ROWS = 56;
+export const TOTAL_HERO_ROWS = 57;
 
 // Per-row visual render scale overrides so Goku (SSR row 10), Goku (God row 33), GOKU (UI row 53),
-// Fenghuang (row 54), and Kaelth (row 55) match the exact proportional body height of standard heroes across all views.
+// Fenghuang (row 54), Kaelth (row 55), and Lunaria (row 56) match the exact proportional body height of standard heroes across all views.
 export const HERO_ROW_RENDER_SCALE: Record<number, number> = {
   10: 1.24, // GoldenWarrior (โกคู SSR on 15x5 master sheet)
   33: 1.05, // GokuGod (โกคู God UR)
   53: 1.03, // GokuUI (GOKU UI SECRET)
   54: 1.08, // Fenghuang (Limited UR Fire Swordswoman — 4x4 16-frame sheet)
   55: 1.08, // kaelth (Starter SR Dark Fighter — 4x4 16-frame transparent sprite sheet)
+  56: 1.08, // lunaria (SR Dark Debuffer — 4x4 16-frame transparent sprite sheet)
 };
 
 export type StandaloneAnimState = 'idle' | 'run' | 'attack' | 'skill' | 'hit';
@@ -157,6 +158,23 @@ export const STANDALONE_HERO_SHEETS: Record<number, StandaloneHeroSheetConfig> =
       idle: { row: 0, frames: 4, fps: 8, bodyAnchor: 0.48 },
       run: { row: 1, frames: 4, fps: 18, bodyAnchor: 0.52 },
       attack: { row: 2, frames: 4, fps: 20, bodyAnchor: 0.36 },
+      skill: { row: 3, frames: 4, fps: 22, bodyAnchor: 0.48 },
+      hit: { row: 0, frames: 2, fps: 10, bodyAnchor: 0.48 },
+    },
+  },
+  // Stage 1-1 Partner Hero: Lunaria (SR · Dark · Debuffer) — Row 56, 4x4 16-frame transparent sprite sheet (Fenghuang/Kaelth pipeline)
+  56: {
+    heroId: 'lunaria',
+    spriteRow: 56,
+    imageUrl: '/assets/sprites/lunaria_sheet.png',
+    frameWidth: 192,
+    frameHeight: 192,
+    cols: 4,
+    rows: 4,
+    animations: {
+      idle: { row: 0, frames: 4, fps: 8, bodyAnchor: 0.48 },
+      run: { row: 1, frames: 4, fps: 18, bodyAnchor: 0.52 },
+      attack: { row: 2, frames: 4, fps: 20, bodyAnchor: 0.38 },
       skill: { row: 3, frames: 4, fps: 22, bodyAnchor: 0.48 },
       hit: { row: 0, frames: 2, fps: 10, bodyAnchor: 0.48 },
     },

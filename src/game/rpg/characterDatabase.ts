@@ -233,6 +233,102 @@ const SIGNATURE_HERO_OVERRIDES: Record<string, HeroKitOverride> = {
     },
   },
 
+  // ==================== STAGE 1-1 PARTNER HERO (SR · DARK · DEBUFFER) ====================
+  lunaria: {
+    element: 'Dark',
+    role: 'Debuffer',
+    rpgClass: 'Debuffer',
+    skills: {
+      basicAttack: {
+        id: 'lunaria_basic',
+        name: 'Twilight Slash',
+        nameThai: 'คมดาบอัสดง',
+        descriptionThai: 'ฟันดาบธาตุมืดใส่ศัตรู 1 ตัว (95% ATK) มีโอกาส 45% ติดกัดกร่อน 2 เทิร์น และฟื้นฟูพลังงาน +20',
+        descriptionEn: 'Strikes a single enemy with a Dark blade (95% ATK), 45% chance to inflict Corruption (2 turns), +20 Energy.',
+        scalingStat: 'ATK',
+        multiplier: 0.95,
+        targetType: 'SINGLE_ENEMY',
+        energyGain: 20,
+        statusEffects: [
+          { type: 'CORRUPTION', duration: 2, value: 0.3, stacks: 1, chance: 0.45, applyTo: 'TARGET' },
+        ],
+      },
+      activeSkill: {
+        id: 'lunaria_void_mark',
+        name: 'Void Mark',
+        nameThai: 'รอยสลักแห่งความว่างเปล่า',
+        descriptionThai:
+          'ฟันดาบธาตุมืดใส่ศัตรูเดี่ยว (155% ATK) ทำให้ติดลดเกราะ (DEF_DOWN -25% · 2 เทิร์น) และจุดอ่อนความมืด (รับดาเมจธาตุมืดเพิ่ม +20% · 2 เทิร์น)',
+        descriptionEn:
+          'Single-target Dark strike (155% ATK) that inflicts DEF_DOWN (-25%, 2 turns) and Dark Vulnerability (+20% Dark DMG taken, 2 turns).',
+        scalingStat: 'ATK',
+        multiplier: 1.55,
+        targetType: 'SINGLE_ENEMY',
+        cooldown: 2,
+        energyGain: 25,
+        statusEffects: [
+          { type: 'DEF_DOWN', duration: 2, value: 0.25, chance: 1.0, applyTo: 'TARGET' },
+          { type: 'DARK_VULNERABILITY', duration: 2, value: 0.2, chance: 1.0, applyTo: 'TARGET' },
+        ],
+      },
+      activeSkill2: {
+        id: 'lunaria_twilight_blossom',
+        name: 'Twilight Blossom',
+        nameThai: 'บุปผาอัสดง',
+        descriptionThai:
+          'กวาดคลื่นดาบกลีบดอกไม้ธาตุมืดใส่ศัตรูทั้งหมด (125% ATK) ทำให้ติดลดพลังโจมตี (ATK_DOWN -20% · 2 เทิร์น) และกัดกร่อนต่อเนื่อง (CORRUPTION 35% ATK/เทิร์น · 2 เทิร์น)',
+        descriptionEn:
+          'AoE Dark sword-petal sweep (125% ATK) hitting all enemies, applying ATK_DOWN (-20%, 2 turns) and Corruption DoT (35% ATK/turn, 2 turns).',
+        scalingStat: 'ATK',
+        multiplier: 1.25,
+        targetType: 'ALL_ENEMIES',
+        cooldown: 3,
+        energyGain: 28,
+        statusEffects: [
+          { type: 'ATK_DOWN', duration: 2, value: 0.2, chance: 1.0, applyTo: 'TARGET' },
+          { type: 'CORRUPTION', duration: 2, value: 0.35, stacks: 1, chance: 1.0, applyTo: 'TARGET' },
+        ],
+      },
+      ultimate: {
+        id: 'lunaria_eclipse_requiem',
+        name: 'Eclipse Requiem',
+        nameThai: 'บทเพลงคราสจันทรา',
+        descriptionThai:
+          'ปิดฉากธาตุมืดใส่ศัตรูทั้งหมด 220% ATK (เจาะเกราะ 20%) สร้างความเสียหายเพิ่ม +18% ต่อดีบัฟแต่ละชนิดบนศัตรู และยืดระยะเวลาดีบัฟทั้งหมดบนศัตรู +1 เทิร์น',
+        descriptionEn:
+          'Heavy AoE Dark finisher (220% ATK, 20% DEF Ignore) dealing +18% bonus damage per active debuff on each enemy and extending all enemy debuffs by +1 turn.',
+        scalingStat: 'ATK',
+        multiplier: 2.2,
+        targetType: 'ALL_ENEMIES',
+        energyCost: 100,
+        defIgnore: 0.2,
+        hitCount: 3,
+        bonusDamagePerDebuffPct: 0.18,
+        extendDebuffTurns: 1,
+        statusEffects: [],
+      },
+      passive: {
+        id: 'lunaria_fated_resonance',
+        name: 'Fated Resonance',
+        nameThai: 'พันธะแห่งชะตากรรม',
+        descriptionThai:
+          'เพิ่มอัตราติดดีบัฟ +25% · ซินเนอร์จี Kaelth: เมื่ออยู่ในทีมเดียวกับ Kaelth ทั้งคู่ได้รับ +15% ATK และ +10% Crit Rate และทุกครั้งที่ลูนาเรียติดดีบัฟ Kaelth จะได้รับ +10 พลังงาน',
+        descriptionEn:
+          'Increases Effect Hit Rate by +25%. Kaelth Synergy: When deployed alongside Kaelth, both gain +15% ATK & +10% Crit Rate, and whenever Lunaria inflicts a debuff, Kaelth gains +10 Energy.',
+        trigger: 'onBattleStart',
+        effectHitRateBonus: 0.25,
+        partnerSynergy: {
+          partnerHeroId: 'kaelth',
+          atkBonusPct: 0.15,
+          critRateBonus: 0.1,
+          energyOnDebuff: 10,
+          labelThai: 'พันธะแห่งชะตากรรม (Kaelth +15% ATK / +10% CRIT)',
+          labelEn: 'Fated Resonance (Kaelth +15% ATK / +10% CRIT)',
+        },
+      },
+    },
+  },
+
   // ==================== SECRET TIER ====================
   GokuUI: {
     element: 'Light',

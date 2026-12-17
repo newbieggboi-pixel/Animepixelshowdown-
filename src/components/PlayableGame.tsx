@@ -56,8 +56,11 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
 import { HeroDetailModal } from './HeroDetailModal';
 import { BattleInfoModal } from './BattleInfoModal';
+import { HeroUnlockModal } from './HeroUnlockModal';
 import { CelestialPortraitRing, SkillIcon, StatusEffectIcon } from './RpgGameIcons';
 import { UpdateLogModal, UPDATE_LOG_HIDE_TODAY_KEY } from './UpdateLogModal';
+import { OpeningStoryCutscene } from './OpeningStoryCutscene';
+import { FirstBattleTutorialOverlay } from './FirstBattleTutorialOverlay';
 import type { Session } from '@supabase/supabase-js';
 import {
   checkSupabaseOAuthUrlError,
@@ -305,10 +308,83 @@ function formatCompactHp(n: number): string {
   return val.toLocaleString();
 }
 
+function hasClearedStoryStage1_1(profile: PlayerProfile): boolean {
+  if ((profile.clearedStoryStages ?? []).includes('1-1')) return true;
+  if ((profile.adventureFirstCleared ?? []).some((key) => key.startsWith('1-1:'))) return true;
+  if ((profile.maxStoryChapter ?? 1) > 1) return true;
+  if ((profile.maxStoryStage ?? 1) > 1) return true;
+  return false;
+}
+
+function getStageTrialHeroIds(
+  profile: PlayerProfile,
+  battleMode: GameMode,
+  chapter: number,
+  stage: number
+): string[] {
+  if (battleMode === 'Campaign' && chapter === 1 && stage === 1 && !profile.ownedHeroes.lunaria) {
+    return ['lunaria'];
+  }
+  return [];
+}
+
+function grantLunariaToProfile(prev: PlayerProfile): {
+  profile: PlayerProfile;
+  granted: boolean;
+  autoDeployed: boolean;
+} {
+  if (prev.ownedHeroes.lunaria || !HEROES.lunaria) {
+    return { profile: prev, granted: false, autoDeployed: false };
+  }
+  const initialLevel = Math.max(1, Math.min(40, prev.level || 1));
+  const initialLevelCap: 20 | 40 | 60 | 80 = initialLevel > 20 ? 40 : 20;
+  const nextOwnedHeroes: typeof prev.ownedHeroes = {
+    ...prev.ownedHeroes,
+    lunaria: {
+      id: 'lunaria',
+      level: initialLevel,
+      levelCap: initialLevelCap,
+      stars: 0,
+      copies: 0,
+      shards: 0,
+      traitId: null,
+      equippedDamageId: null,
+      equippedTankId: null,
+      equippedAccessoryId: null,
+      skillLevels: { basic: 1, active1: 1, active2: 1, ultimate: 1, passive: 1 },
+    },
+  };
+  const canAutoDeploy =
+    prev.equippedSquad.length < 5 && !prev.equippedSquad.includes('lunaria');
+  const nextEquippedSquad = canAutoDeploy
+    ? [...prev.equippedSquad, 'lunaria']
+    : prev.equippedSquad;
+  const nextTeamPresets =
+    canAutoDeploy && Array.isArray(prev.teamPresets) && prev.teamPresets.length > 0
+      ? prev.teamPresets.map((preset, idx) =>
+          idx === 0 && preset.heroIds.length < 5 && !preset.heroIds.includes('lunaria')
+            ? { ...preset, heroIds: [...preset.heroIds, 'lunaria'] }
+            : preset
+        )
+      : prev.teamPresets;
+
+  return {
+    profile: {
+      ...prev,
+      ownedHeroes: nextOwnedHeroes,
+      equippedSquad: nextEquippedSquad,
+      teamPresets: nextTeamPresets,
+    },
+    granted: true,
+    autoDeployed: canAutoDeploy,
+  };
+}
+
 interface SquadHudSnapshot {
   slotIndex: number;
   unitId: string;
   heroId: string;
+  isTrialGuest?: boolean;
   hp: number;
   maxHP: number;
   energy: number;
@@ -588,6 +664,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       slotIndex: h.slotIndex,
       unitId: h.unitId,
       heroId: h.heroId ?? 'GoldenWarrior',
+      isTrialGuest: h.isTrialGuest,
       hp: h.hp,
       maxHP: h.maxHP,
       energy: h.energy,
@@ -638,6 +715,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [gearDungeonVictory, setGearDungeonVictory] = useState<GearDungeonVictoryState | null>(null);
   const [pveVictoryModal, setPveVictoryModal] = useState<PveVictoryModalState | null>(null);
   const [storyOutcomeModal, setStoryOutcomeModal] = useState<StoryOutcomeModalState | null>(null);
+  const [heroUnlockModal, setHeroUnlockModal] = useState<{
+    heroId: string;
+    autoDeployed: boolean;
+  } | null>(null);
+  const [openingStoryOpen, setOpeningStoryOpen] = useState<boolean>(() => {
+    const startProf = initialProfile ?? createStarterProfile();
+    return (startProf.maxStoryChapter || 1) === 1 && (startProf.maxStoryStage || 1) === 1;
+  });
+  const [firstBattleTutorialOpen, setFirstBattleTutorialOpen] = useState<boolean>(false);
+  const [tutorialStep, setTutorialStep] = useState<number>(0);
+  const openingStoryPendingTutorialRef = useRef<boolean>(
+    ((initialProfile ?? createStarterProfile()).maxStoryChapter || 1) === 1 &&
+      ((initialProfile ?? createStarterProfile()).maxStoryStage || 1) === 1
+  );
   const [defeatSummaryModal, setDefeatSummaryModal] = useState<DefeatSummaryModalState | null>(null);
   const [sweepSummary, setSweepSummary] = useState<SweepRewardSummaryState | null>(null);
   const [worldBossSnap, setWorldBossSnap] = useState<WorldBossSnapshot | null>(null);
@@ -724,6 +815,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const gearDungeonVictoryOpenRef = useRef(false);
   const pveVictoryOpenRef = useRef(false);
   const storyOutcomeOpenRef = useRef(false);
+  const heroUnlockOpenRef = useRef(false);
+  const lunariaRetroCheckedRef = useRef(false);
   const defeatSummaryOpenRef = useRef(false);
   const worldBossResultOpenRef = useRef(false);
   const autoStageTimerRef = useRef<number | null>(null);
@@ -768,6 +861,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   gearDungeonVictoryOpenRef.current = gearDungeonVictory !== null;
   pveVictoryOpenRef.current = pveVictoryModal !== null;
   storyOutcomeOpenRef.current = storyOutcomeModal !== null;
+  heroUnlockOpenRef.current = heroUnlockModal !== null;
+  const openingStoryOpenRef = useRef(openingStoryOpen);
+  openingStoryOpenRef.current = openingStoryOpen;
+  const firstBattleTutorialOpenRef = useRef(firstBattleTutorialOpen);
+  firstBattleTutorialOpenRef.current = firstBattleTutorialOpen;
   defeatSummaryOpenRef.current = defeatSummaryModal !== null;
   worldBossResultOpenRef.current = worldBossResultModal !== null;
   authSessionRef.current = authSession;
@@ -1024,30 +1122,60 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         }
 
         if (cloudRes.profile) {
-          skipNextCloudDebounceRef.current = true;
-          setProfile(cloudRes.profile);
-          profileRef.current = cloudRes.profile;
-          if (cloudRes.profile.settings?.language === 'th' || cloudRes.profile.settings?.language === 'en') {
-            setLang(cloudRes.profile.settings.language);
+          let loadedProfile = cloudRes.profile;
+          let retroLunariaUnlock: { autoDeployed: boolean } | null = null;
+          if (hasClearedStoryStage1_1(loadedProfile) && !loadedProfile.ownedHeroes.lunaria) {
+            const grantRes = grantLunariaToProfile(loadedProfile);
+            if (grantRes.granted) {
+              loadedProfile = grantRes.profile;
+              retroLunariaUnlock = { autoDeployed: grantRes.autoDeployed };
+            }
           }
-          const restoredInf = Math.max(1, cloudRes.profile.currentInfiniteWave || 1);
+          skipNextCloudDebounceRef.current = true;
+          setProfile(loadedProfile);
+          profileRef.current = loadedProfile;
+          if (loadedProfile.settings?.language === 'th' || loadedProfile.settings?.language === 'en') {
+            setLang(loadedProfile.settings.language);
+          }
+          const restoredInf = Math.max(1, loadedProfile.currentInfiniteWave || 1);
           setCurrentInfiniteWave(restoredInf);
           currentInfiniteWaveRef.current = restoredInf;
-          const restoredCh = cloudRes.profile.maxStoryChapter || 1;
-          const restoredSt = cloudRes.profile.maxStoryStage || 1;
+          const restoredCh = loadedProfile.maxStoryChapter || 1;
+          const restoredSt = loadedProfile.maxStoryStage || 1;
           setStoryChapter(restoredCh);
           storyChapterRef.current = restoredCh;
           setStoryStage(restoredSt);
           storyStageRef.current = restoredSt;
           if (worldRef.current) {
-            worldRef.current.heroes = buildHeroCombatUnits(cloudRes.profile);
+            const trialHeroIds = getStageTrialHeroIds(
+              loadedProfile,
+              modeRef.current,
+              restoredCh,
+              restoredSt
+            );
+            worldRef.current.heroes = buildHeroCombatUnits(loadedProfile, { trialHeroIds });
+            triggerBattleStartPassives(worldRef.current);
           }
+          if (retroLunariaUnlock) {
+            lunariaRetroCheckedRef.current = true;
+            void CloudSaveService.saveNow(finalSession, loadedProfile);
+            setHeroUnlockModal({
+              heroId: 'lunaria',
+              autoDeployed: retroLunariaUnlock.autoDeployed,
+            });
+          }
+          const isLandingStage1_1 =
+            modeRef.current === 'Campaign' && restoredCh === 1 && restoredSt === 1;
+          openingStoryPendingTutorialRef.current = isLandingStage1_1;
+          setFirstBattleTutorialOpen(false);
+          setTutorialStep(0);
+          setOpeningStoryOpen(isLandingStage1_1);
           if (!welcomeAfkShownRef.current) {
             const awaySec = Math.floor(
-              (Date.now() - (cloudRes.profile.lastAfkClaimTimestamp || Date.now())) / 1000
+              (Date.now() - (loadedProfile.lastAfkClaimTimestamp || Date.now())) / 1000
             );
             const closedSec = Math.floor(
-              (Date.now() - (cloudRes.profile.lastSavedTimestamp || Date.now())) / 1000
+              (Date.now() - (loadedProfile.lastSavedTimestamp || Date.now())) / 1000
             );
             if (awaySec >= AFK_OFFLINE_POPUP_MIN_SECONDS || closedSec >= AFK_OFFLINE_POPUP_MIN_SECONDS) {
               welcomeAfkShownRef.current = true;
@@ -1055,7 +1183,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               setActiveTab('AFK');
             }
           }
-          void syncLeaderboardRecord(cloudRes.profile, finalSession);
+          void syncLeaderboardRecord(loadedProfile, finalSession);
         } else if (!cloudRes.error) {
           await CloudSaveService.saveNow(finalSession, profileRef.current);
           void syncLeaderboardRecord(profileRef.current, finalSession);
@@ -1305,6 +1433,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         slotIndex: h.slotIndex,
         unitId: h.unitId,
         heroId: h.heroId ?? 'GoldenWarrior',
+        isTrialGuest: h.isTrialGuest,
         hp: h.hp,
         maxHP: h.maxHP,
         energy: h.energy,
@@ -1623,7 +1752,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (activeTab !== 'Play' || isPaused || battleInfoOpen || authModalOpen || devDrawerOpen || oledDimmerOpen) return;
+      if (
+        activeTab !== 'Play' ||
+        isPaused ||
+        battleInfoOpen ||
+        openingStoryOpen ||
+        firstBattleTutorialOpen ||
+        authModalOpen ||
+        devDrawerOpen ||
+        oledDimmerOpen
+      )
+        return;
       if (
         raidVictoryLoot ||
         evoDungeonVictory ||
@@ -1655,6 +1794,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   }, [
     activeTab,
     isPaused,
+    battleInfoOpen,
+    openingStoryOpen,
+    firstBattleTutorialOpen,
     authModalOpen,
     devDrawerOpen,
     oledDimmerOpen,
@@ -2329,7 +2471,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       const nextHighestWave = Math.max(prevProfile.highestWave, stageIdx);
       const totalGemsAwarded = bundle.gems + levelUpBonusGems;
 
-      const updatedStoryProfile = incrementQuestMetrics(
+      const baseStoryProfile = incrementQuestMetrics(
         {
           ...nextProfile,
           traitTokens: nextProfile.traitTokens + bonusTraitTokens,
@@ -2344,6 +2486,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         { wavesCleared: 1 }
       );
 
+      // Stage 1-1 First-Time / Retroactive Clear Unlock: Grant Lunaria permanently + auto-deploy if slot open
+      let updatedStoryProfile = baseStoryProfile;
+      let newlyUnlockedLunaria: { autoDeployed: boolean } | null = null;
+      if (
+        (stageId === '1-1' || hasClearedStoryStage1_1(baseStoryProfile)) &&
+        !baseStoryProfile.ownedHeroes.lunaria
+      ) {
+        const grantRes = grantLunariaToProfile(baseStoryProfile);
+        if (grantRes.granted) {
+          updatedStoryProfile = grantRes.profile;
+          newlyUnlockedLunaria = { autoDeployed: grantRes.autoDeployed };
+          lunariaRetroCheckedRef.current = true;
+        }
+      }
+
       const wasAutoSpeedUnlocked = isAutoAndSpeedUnlocked(prevProfile);
       const nowAutoSpeedUnlocked = isAutoAndSpeedUnlocked(updatedStoryProfile);
 
@@ -2352,6 +2509,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       setProfile(updatedStoryProfile);
       void saveToCloudNow(updatedStoryProfile, true);
       void syncLeaderboardRecord(updatedStoryProfile);
+      if (newlyUnlockedLunaria) {
+        soundFX.playVictoryFanfare();
+        setHeroUnlockModal({
+          heroId: 'lunaria',
+          autoDeployed: newlyUnlockedLunaria.autoDeployed,
+        });
+      }
       if (!wasAutoSpeedUnlocked && nowAutoSpeedUnlocked) {
         showToast(
           langRef.current === 'en'
@@ -2397,11 +2561,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         h.aspdStacks = 0;
       }
 
-      const autoCountdownKind: 'next' | 'repeat' | null = updatedStoryProfile.settings.autoRepeatStage
-        ? 'repeat'
-        : updatedStoryProfile.settings.autoNextStage && !nextPos.isFinalCleared
-          ? 'next'
-          : null;
+      const autoCountdownKind: 'next' | 'repeat' | null = newlyUnlockedLunaria
+        ? null
+        : updatedStoryProfile.settings.autoRepeatStage
+          ? 'repeat'
+          : updatedStoryProfile.settings.autoNextStage && !nextPos.isFinalCleared
+            ? 'next'
+            : null;
 
       setStoryOutcomeModal({
         kind: 'victory',
@@ -2914,6 +3080,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         !gearDungeonVictoryOpenRef.current &&
         !pveVictoryOpenRef.current &&
         !storyOutcomeOpenRef.current &&
+        !heroUnlockOpenRef.current &&
+        !openingStoryOpenRef.current &&
+        !firstBattleTutorialOpenRef.current &&
         !defeatSummaryOpenRef.current &&
         !worldBossResultOpenRef.current &&
         worldRef.current
@@ -2974,9 +3143,42 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     syncSquadHudNow,
   ]);
 
+  // Retroactive safety check: if an existing logged-in/initial save already cleared Stage 1-1 without Lunaria, unlock her immediately
+  useEffect(() => {
+    if (!authSessionReady || lunariaRetroCheckedRef.current) return;
+    if (hasClearedStoryStage1_1(profile) && !profile.ownedHeroes.lunaria) {
+      const grantRes = grantLunariaToProfile(profile);
+      if (grantRes.granted) {
+        lunariaRetroCheckedRef.current = true;
+        skipNextCloudDebounceRef.current = true;
+        profileRef.current = grantRes.profile;
+        setProfile(grantRes.profile);
+        if (authSessionRef.current) {
+          void CloudSaveService.saveNow(authSessionRef.current, grantRes.profile);
+        }
+        if (worldRef.current) {
+          worldRef.current.heroes = buildHeroCombatUnits(grantRes.profile);
+          triggerBattleStartPassives(worldRef.current);
+          syncSquadHudNow();
+        }
+        setHeroUnlockModal({
+          heroId: 'lunaria',
+          autoDeployed: grantRes.autoDeployed,
+        });
+      }
+    }
+  }, [authSessionReady, profile, syncSquadHudNow]);
+
   const rebuildSquadInArena = (updatedProfile: PlayerProfile) => {
     if (!worldRef.current) return;
-    worldRef.current.heroes = buildHeroCombatUnits(updatedProfile);
+    const trialHeroIds = getStageTrialHeroIds(
+      updatedProfile,
+      modeRef.current,
+      storyChapterRef.current,
+      storyStageRef.current
+    );
+    worldRef.current.heroes = buildHeroCombatUnits(updatedProfile, { trialHeroIds });
+    triggerBattleStartPassives(worldRef.current);
     worldRef.current.projectiles = [];
     worldRef.current.massiveUlts = [];
     worldRef.current.smokeSparks = [];
@@ -3926,11 +4128,17 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setWave(stageIdx);
     waveRef.current = stageIdx;
 
-    triggerWaveBanner(stageIdx, {
-      isBoss: isChBoss,
-      titleOverride: `ด่าน ${ch}-${st} (${DIFFICULTY_CONFIGS[diff].shortThai})`,
-      subtitleOverride: isChBoss ? `BOSS · ${chDef.bossNameThai}` : chDef.titleThai,
-    });
+    const isEnteringStage1_1 = ch === 1 && st === 1;
+    if (!isEnteringStage1_1) {
+      openingStoryPendingTutorialRef.current = false;
+      setOpeningStoryOpen(false);
+      setFirstBattleTutorialOpen(false);
+      triggerWaveBanner(stageIdx, {
+        isBoss: isChBoss,
+        titleOverride: `ด่าน ${ch}-${st} (${DIFFICULTY_CONFIGS[diff].shortThai})`,
+        subtitleOverride: isChBoss ? `BOSS · ${chDef.bossNameThai}` : chDef.titleThai,
+      });
+    }
     worldRef.current = createCombatWorld(
       profileRef.current,
       stageIdx,
@@ -3944,6 +4152,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       { difficultyTier: diff }
     );
     syncSquadHudNow();
+    if (isEnteringStage1_1) {
+      setActiveTab('Play');
+      setBottomSkillDockOpen(true);
+      setFirstBattleTutorialOpen(false);
+      setTutorialStep(0);
+      openingStoryPendingTutorialRef.current = true;
+      setOpeningStoryOpen(true);
+    }
     showToast(`เข้าสู่ด่าน ${ch}-${st} (${DIFFICULTY_CONFIGS[diff].shortThai}) · ${chDef.titleThai}`);
   };
 
@@ -5428,6 +5644,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     });
     worldRef.current = createCombatWorld(fresh, 1, 'Campaign', 'Fire', 'Normal', 1, 1);
     syncSquadHudNow();
+    setActiveTab('Play');
+    setBottomSkillDockOpen(true);
+    setFirstBattleTutorialOpen(false);
+    setTutorialStep(0);
+    openingStoryPendingTutorialRef.current = true;
+    setOpeningStoryOpen(true);
     showToast('รีเซ็ตเซฟเรียบร้อย! เริ่มใหม่จากด่าน 1-1 · Lv.1 · 100 เพชร · 100 ทอง');
   };
 
@@ -5460,6 +5682,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         waveRef.current = 1;
         worldRef.current = createCombatWorld(loadedProfile, 1, 'Campaign', 'Fire', 'Normal', 1, 1);
         syncSquadHudNow();
+        setActiveTab('Play');
+        setBottomSkillDockOpen(true);
+        setFirstBattleTutorialOpen(false);
+        setTutorialStep(0);
+        openingStoryPendingTutorialRef.current = true;
+        setOpeningStoryOpen(true);
         showToast(`สมัครบัญชี ${nextSession.username} สำเร็จ! เริ่มต้นด่าน 1-1 แล้ว`);
       } else {
         const ch = loadedProfile.maxStoryChapter || 1;
@@ -5476,6 +5704,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         } else {
           rebuildSquadInArena(loadedProfile);
         }
+        const shouldLaunch1_1Intro =
+          modeRef.current === 'Campaign' && ch === 1 && st === 1;
+        openingStoryPendingTutorialRef.current = shouldLaunch1_1Intro;
+        setFirstBattleTutorialOpen(false);
+        setTutorialStep(0);
+        setOpeningStoryOpen(shouldLaunch1_1Intro);
         showToast(`เข้าสู่ระบบ ${nextSession.username} สำเร็จ! โหลดเซฟจากคลาวด์แล้ว`);
         const nowLogin = Date.now();
         const awaySec = Math.floor(
@@ -7643,11 +7877,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       </button>
 
                       <div className="flex max-w-full items-end gap-1.5 overflow-x-auto bg-transparent px-0.5 pt-3 pb-0.5 no-scrollbar sm:gap-2 md:gap-2.5">
-                        {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
+                        {squadHud.slice(0, 5).map((liveUnit) => {
+                          const slotIdx = liveUnit.slotIndex;
+                          const heroId = liveUnit.heroId;
                           const owned = profile.ownedHeroes[heroId];
                           const def = HEROES[heroId];
-                          const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
-                          if (!def || !liveUnit) return null;
+                          if (!def) return null;
 
                           const hpPct = Math.max(
                             0,
@@ -7661,7 +7896,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           const rInfo = RARITY_INFO[def.rarity];
                           const starCount = Math.max(
                             0,
-                            Math.min(MAX_HERO_STARS, owned?.stars ?? 0)
+                            Math.min(MAX_HERO_STARS, owned?.stars ?? (liveUnit.isTrialGuest ? 1 : 0))
                           );
 
                           const s1Cd = Math.max(0, Math.ceil(liveUnit.activeSkillCooldown));
@@ -7682,7 +7917,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
 
                           return (
                             <div
-                              key={`${heroId}-${slotIdx}`}
+                              key={`${liveUnit.unitId}-${slotIdx}`}
                               className={`relative flex shrink-0 items-center bg-transparent transition-transform ${
                                 isDead
                                   ? 'opacity-45 grayscale'
@@ -7701,12 +7936,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                     return;
                                   }
                                   soundFX.playUiClick();
+                                  if (liveUnit.isTrialGuest && !owned) {
+                                    setBattleInfoOpen(true);
+                                    return;
+                                  }
                                   setHeroDetailHeroId(def.id);
                                 }}
                                 title={
                                   isManualHeroTurn
                                     ? `แตะเพื่อโจมตีปกติ (${liveUnit.basicAttackNameThai})`
-                                    : `${def.nameThai} · แตะเพื่อดูข้อมูลสกิล & อุปกรณ์`
+                                    : liveUnit.isTrialGuest
+                                      ? `${getHeroDisplayName(def, lang)} (${L('ทดลองใช้ ด่าน 1-1', 'Stage 1-1 Trial Guest')})`
+                                      : `${getHeroDisplayName(def, lang)} · ${L('แตะเพื่อดูข้อมูลสกิล & อุปกรณ์', 'Tap for skills & gear')}`
                                 }
                                 className={`group relative flex flex-col items-center bg-transparent text-left transition ${
                                   isDead ? 'cursor-default' : 'cursor-pointer hover:brightness-110 active:scale-95'
@@ -7770,6 +8011,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                   <span className="pointer-events-none absolute -top-0.5 -left-0.5 z-20 rounded-full bg-slate-950/90 p-[1px] ring-1 ring-amber-300/40">
                                     <GlowingElementOrb element={def.element} size={9} />
                                   </span>
+
+                                  {/* Stage 1-1 Free Trial Guest Badge */}
+                                  {liveUnit.isTrialGuest && !isManualHeroTurn && (
+                                    <span className="pointer-events-none absolute -top-1.5 -right-1.5 z-20 rounded border border-fuchsia-300/80 bg-gradient-to-r from-purple-700 to-fuchsia-600 px-1 py-[0.5px] font-mono text-[6.5px] font-black leading-tight text-white shadow-[0_0_8px_rgba(192,132,252,0.8)]">
+                                      {L('ทดลองใช้', 'TRIAL')}
+                                    </span>
+                                  )}
 
                                   {/* Manual Turn Attack Prompt */}
                                   {isManualHeroTurn && (
@@ -8091,6 +8339,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                             <span>{L('โหมดจอดำ OLED', 'OLED Saver')}</span>
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setExtraBattleControlsOpen(false);
+                            openingStoryPendingTutorialRef.current = false;
+                            setOpeningStoryOpen(true);
+                          }}
+                          className="col-span-2 flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-purple-400/50 bg-purple-950/55 px-1.5 text-purple-100 transition hover:border-purple-300"
+                        >
+                          <Clapperboard className="h-3 w-3 shrink-0 text-amber-300" />
+                          <span>{L('ดูเนื้อเรื่องเปิดเกม', 'Replay Prologue')}</span>
+                        </button>
                       </div>
                     </div>
                   )}
@@ -9880,6 +10142,11 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onBuyEvoKey={handleBuyEvoKey}
             onEvolveHero={handleEvolveHero}
             onResetSave={handleResetSave}
+            onReplayOpeningStory={() => {
+              openingStoryPendingTutorialRef.current = false;
+              setActiveTab('Play');
+              setOpeningStoryOpen(true);
+            }}
             onClaimQuest={handleClaimQuest}
             onClaimAllQuests={handleClaimAllQuests}
             onRedeemCode={handleRedeemCode}
@@ -10191,9 +10458,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         </div>
       )}
 
-      {/* Startup Update Log & Limited UR Fenghuang Promotion Popup */}
+      {/* Startup Update Log & Limited UR Fenghuang Promotion Popup (deferred until Opening Story & Tutorial complete) */}
       <UpdateLogModal
-        open={updateLogOpen}
+        open={updateLogOpen && !openingStoryOpen && !firstBattleTutorialOpen}
         limitedBannerEndTimestamp={profile.limitedBannerEndTimestamp}
         onClose={(dontShowToday) => {
           if (dontShowToday) {
@@ -10216,6 +10483,87 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           setUpdateLogOpen(false);
           setRequestedSummonBanner('limited');
           setActiveTab('Summon');
+        }}
+      />
+
+      {/* Opening Story Cutscene (Complete 13 Scenes, No Voice) */}
+      <OpeningStoryCutscene
+        open={openingStoryOpen}
+        onLanguagePersist={(nextLang) => {
+          setProfile((prev) => {
+            const updated: PlayerProfile = {
+              ...prev,
+              settings: { ...prev.settings, language: nextLang },
+            };
+            profileRef.current = updated;
+            return updated;
+          });
+        }}
+        onComplete={() => {
+          setOpeningStoryOpen(false);
+          const cur = profileRef.current;
+          if (!cur.openingStorySeen) {
+            const updated: PlayerProfile = {
+              ...cur,
+              openingStorySeen: true,
+            };
+            skipNextCloudDebounceRef.current = true;
+            profileRef.current = updated;
+            setProfile(updated);
+            if (authSessionRef.current && isSupabaseConfigured) {
+              void CloudSaveService.saveNow(authSessionRef.current, updated);
+            }
+          }
+          const isStage1_1 =
+            modeRef.current === 'Campaign' &&
+            storyChapterRef.current === 1 &&
+            storyStageRef.current === 1;
+          if (openingStoryPendingTutorialRef.current && isStage1_1) {
+            openingStoryPendingTutorialRef.current = false;
+            setActiveTab('Play');
+            setBottomSkillDockOpen(true);
+            setTutorialStep(0);
+            setFirstBattleTutorialOpen(true);
+          } else {
+            openingStoryPendingTutorialRef.current = false;
+          }
+        }}
+      />
+
+      {/* Interactive First-Battle Tutorial Overlay (launches right after Stage 1-1 Cutscene) */}
+      <FirstBattleTutorialOverlay
+        open={firstBattleTutorialOpen}
+        step={tutorialStep}
+        onChangeStep={setTutorialStep}
+        onFinish={() => {
+          setFirstBattleTutorialOpen(false);
+          if (
+            modeRef.current === 'Campaign' &&
+            storyChapterRef.current === 1 &&
+            storyStageRef.current === 1
+          ) {
+            const diff = storyDifficultyRef.current;
+            triggerWaveBanner(1, {
+              isBoss: false,
+              titleOverride: `ด่าน 1-1 (${DIFFICULTY_CONFIGS[diff].shortThai})`,
+              subtitleOverride: getStoryChapter(1).titleThai,
+            });
+          }
+        }}
+      />
+
+      {/* Celebratory Stage 1-1 Hero Unlock Modal (Lunaria) */}
+      <HeroUnlockModal
+        open={Boolean(heroUnlockModal)}
+        heroId={heroUnlockModal?.heroId ?? 'lunaria'}
+        autoDeployed={Boolean(heroUnlockModal?.autoDeployed)}
+        onConfirm={() => {
+          setHeroUnlockModal(null);
+          if (worldRef.current) {
+            worldRef.current.heroes = buildHeroCombatUnits(profileRef.current);
+            triggerBattleStartPassives(worldRef.current);
+            syncSquadHudNow();
+          }
         }}
       />
     </div>

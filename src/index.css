@@ -1452,6 +1452,192 @@
   animation: gameHubEnter 380ms ease-out both;
 }
 
+/* ==================== OPENING STORY CUTSCENE (SCENES 1-8) ANIMATIONS ==================== */
+@keyframes cutsceneKenBurnsZoom {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.12) translate3d(0, -1.2%, 0);
+  }
+}
+
+@keyframes cutsceneSlowPan {
+  0% {
+    transform: scale(1.12) translate3d(-3.2%, 0, 0);
+  }
+  100% {
+    transform: scale(1.12) translate3d(3.2%, 0, 0);
+  }
+}
+
+@keyframes cutsceneUpwardZoom {
+  0% {
+    transform: scale(1.14) translate3d(0, 3.8%, 0);
+  }
+  100% {
+    transform: scale(1.03) translate3d(0, -3.2%, 0);
+  }
+}
+
+@keyframes cutsceneFastZoomIn {
+  0% {
+    transform: scale(1.24) translate3d(0, 0, 0);
+  }
+  22% {
+    transform: scale(1.04) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.1) translate3d(0, -1%, 0);
+  }
+}
+
+@keyframes cutsceneGentleDrift {
+  0% {
+    transform: scale(1.03) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.09) translate3d(0, -0.8%, 0);
+  }
+}
+
+@keyframes cutsceneShakeSubtle {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  14% { transform: translate3d(-5px, 3px, 0); }
+  28% { transform: translate3d(5px, -3px, 0); }
+  45% { transform: translate3d(-4px, -2px, 0); }
+  62% { transform: translate3d(3px, 2px, 0); }
+  80% { transform: translate3d(-2px, 1px, 0); }
+}
+
+@keyframes cutsceneShakeIntense {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  10% { transform: translate3d(-12px, 6px, 0) scale(1.02); }
+  22% { transform: translate3d(12px, -7px, 0) scale(1.02); }
+  34% { transform: translate3d(-10px, -5px, 0) scale(1.01); }
+  46% { transform: translate3d(9px, 5px, 0) scale(1.01); }
+  60% { transform: translate3d(-6px, 3px, 0); }
+  75% { transform: translate3d(4px, -2px, 0); }
+}
+
+@keyframes cutsceneVioletSlash {
+  0% {
+    opacity: 0;
+    transform: translate3d(-35%, 22%, 0) rotate(-24deg) scaleX(0.25);
+  }
+  22% {
+    opacity: 1;
+    transform: translate3d(0%, 0%, 0) rotate(-24deg) scaleX(1.12);
+  }
+  58% {
+    opacity: 0.72;
+    transform: translate3d(14%, -8%, 0) rotate(-24deg) scaleX(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(36%, -20%, 0) rotate(-24deg) scaleX(1.4);
+  }
+}
+
+@keyframes cutsceneCrimsonFlash {
+  0% {
+    opacity: 0.88;
+  }
+  28% {
+    opacity: 0.56;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes cutscenePurpleVignettePulse {
+  0%, 100% {
+    opacity: 0.74;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes cutsceneFadeOutToBlack {
+  0% {
+    opacity: 0;
+  }
+  45% {
+    opacity: 0.08;
+  }
+  100% {
+    opacity: 0.78;
+  }
+}
+
+@keyframes cutsceneSceneFadeIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.cutscene-scene-enter {
+  animation: cutsceneSceneFadeIn 420ms ease-out both;
+}
+
+.cutscene-ken-burns {
+  animation: cutsceneKenBurnsZoom 9s ease-out forwards;
+  will-change: transform;
+}
+
+.cutscene-slow-pan {
+  animation: cutsceneSlowPan 9s linear forwards;
+  will-change: transform;
+}
+
+.cutscene-upward-zoom {
+  animation: cutsceneUpwardZoom 8.5s ease-out forwards;
+  will-change: transform;
+}
+
+.cutscene-fast-zoom {
+  animation: cutsceneFastZoomIn 7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+
+.cutscene-gentle-drift {
+  animation: cutsceneGentleDrift 8.5s ease-out forwards;
+  will-change: transform;
+}
+
+.cutscene-shake-subtle {
+  animation: cutsceneShakeSubtle 0.65s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.cutscene-shake-intense {
+  animation: cutsceneShakeIntense 0.75s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+.cutscene-violet-slash {
+  animation: cutsceneVioletSlash 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.cutscene-crimson-flash {
+  animation: cutsceneCrimsonFlash 0.85s ease-out forwards;
+  will-change: opacity;
+}
+
+.cutscene-purple-vignette {
+  animation: cutscenePurpleVignettePulse 3s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.cutscene-fade-out-black {
+  animation: cutsceneFadeOutToBlack 6.5s ease-in forwards;
+  will-change: opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-screen-shake,
   .animate-cutin-shake,
@@ -1471,7 +1657,17 @@
   .turn-timeline-slot-enter,
   .title-modal-enter,
   .title-tap-pulse,
-  .game-hub-enter {
+  .game-hub-enter,
+  .cutscene-ken-burns,
+  .cutscene-slow-pan,
+  .cutscene-upward-zoom,
+  .cutscene-fast-zoom,
+  .cutscene-gentle-drift,
+  .cutscene-shake-subtle,
+  .cutscene-shake-intense,
+  .cutscene-violet-slash,
+  .cutscene-crimson-flash,
+  .cutscene-purple-vignette {
     animation: none;
   }
 }

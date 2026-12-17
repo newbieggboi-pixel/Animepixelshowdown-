@@ -77,7 +77,14 @@ export type PassiveTriggerHook =
   | 'onStatusApplied';
 
 export type BuffStatusType = 'ATK_UP' | 'DEF_UP' | 'SPD_UP' | 'CRIT_UP' | 'SHIELD';
-export type DebuffStatusType = 'BURN' | 'SHOCK' | 'DEF_DOWN' | 'ATK_DOWN' | 'STUN';
+export type DebuffStatusType =
+  | 'BURN'
+  | 'SHOCK'
+  | 'DEF_DOWN'
+  | 'ATK_DOWN'
+  | 'STUN'
+  | 'DARK_VULNERABILITY'
+  | 'CORRUPTION';
 export type StatusEffectType = BuffStatusType | DebuffStatusType;
 
 export interface StatusEffectApplication {
@@ -153,6 +160,19 @@ export interface SkillDefinition {
   healRatio?: number;
   /** Optional multi-hit visual count (total damage still equals multiplier) */
   hitCount?: number;
+  /** Bonus damage fraction added per active debuff on target (e.g., 0.18 = +18% per debuff) */
+  bonusDamagePerDebuffPct?: number;
+  /** Extends duration of all existing active debuffs on target by N turns on hit */
+  extendDebuffTurns?: number;
+}
+
+export interface PartnerSynergySpec {
+  partnerHeroId: string;
+  atkBonusPct: number;
+  critRateBonus: number;
+  energyOnDebuff: number;
+  labelThai: string;
+  labelEn: string;
 }
 
 export interface PassiveDefinition {
@@ -167,6 +187,10 @@ export interface PassiveDefinition {
   energyBonus?: number;
   healPct?: number;
   cleanseDebuffCount?: number;
+  /** Flat bonus added to debuff application chance (e.g., 0.25 = +25% Effect Hit Rate) */
+  effectHitRateBonus?: number;
+  /** Direct duo synergy when paired with a specific partner hero (e.g., Lunaria + Kaelth) */
+  partnerSynergy?: PartnerSynergySpec;
 }
 
 export interface CharacterCoreStats {

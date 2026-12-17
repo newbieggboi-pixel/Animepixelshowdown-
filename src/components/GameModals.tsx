@@ -349,6 +349,7 @@ interface GameModalsProps {
     message?: string;
   };
   onResetSave: () => void;
+  onReplayOpeningStory?: () => void;
   onClaimQuest: (category: QuestCategory, questId: string) => void;
   onClaimAllQuests: () => void;
   onRedeemCode: (rawCode: string) => RedeemCodeResult;
@@ -434,6 +435,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onBuyEvoKey,
   onEvolveHero,
   onResetSave,
+  onReplayOpeningStory,
   onClaimQuest,
   onClaimAllQuests,
   onRedeemCode,
@@ -2438,6 +2440,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   onSweepElementDungeon={onSweepElementDungeon}
                   onBuyEvoKey={onBuyEvoKey}
                   onResetSave={onResetSave}
+                  onReplayOpeningStory={onReplayOpeningStory}
                   onClose={onClose}
                 />
               )}

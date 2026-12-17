@@ -357,6 +357,53 @@ function getStatusIconTexture(type: CanvasStatusKey): Texture {
         ctx.fillRect(10.6, 9.1, 1.1, 1.1);
         break;
       }
+      case 'DARK_VULNERABILITY': {
+        // Void Mark Crystal + Down Arrow
+        ctx.fillStyle = 'rgba(126,34,206,0.48)';
+        ctx.strokeStyle = '#E9D5FF';
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.moveTo(7.1, 2.4);
+        ctx.lineTo(11, 7.2);
+        ctx.lineTo(7.1, 12);
+        ctx.lineTo(3.2, 7.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#C084FC';
+        ctx.beginPath();
+        ctx.arc(7.1, 7.2, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#F472B6';
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        ctx.moveTo(12.7, 5.5);
+        ctx.lineTo(12.7, 12);
+        ctx.moveTo(10.9, 10.2);
+        ctx.lineTo(12.7, 12);
+        ctx.lineTo(14.5, 10.2);
+        ctx.stroke();
+        break;
+      }
+      case 'CORRUPTION': {
+        // Dark Violet Corruption Petal
+        ctx.fillStyle = '#9333EA';
+        ctx.strokeStyle = '#F0ABFC';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(8.4, 2.2);
+        ctx.bezierCurveTo(11, 4.6, 12.2, 6.8, 11.8, 9.6);
+        ctx.bezierCurveTo(11.3, 12, 9.8, 13.6, 7.7, 13.6);
+        ctx.bezierCurveTo(5.4, 13.6, 3.9, 11.7, 4.2, 9.1);
+        ctx.bezierCurveTo(4.5, 6.8, 6.4, 5.1, 8.4, 2.2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#E9D5FF';
+        ctx.beginPath();
+        ctx.arc(7.6, 9.8, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
     }
   }
 
@@ -1770,6 +1817,69 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             }
           }
 
+          // Lunaria swirling violet petal-and-void aura particles & twilight slash VFX
+          if (!isDead && !unit.isEnemy && unit.heroId === 'lunaria') {
+            const t = unit.idlePhase;
+            // Swirling crystal-violet flower petals drifting upward around Lunaria
+            for (let p = 0; p < 7; p++) {
+              const cycle = (t * 0.78 + p * 0.143) % 1;
+              const swirlAngle = t * 2.6 + p * 1.35;
+              const px = sx + Math.cos(swirlAngle) * (12 + cycle * 9) * scale;
+              const py = footY - cycle * 40 * scale + Math.sin(swirlAngle) * 2.5 * scale;
+              const pW = Math.max(1.6, (2.8 - cycle * 0.9) * scale);
+              const pH = Math.max(1.2, (1.6 - cycle * 0.4) * scale);
+              const petalColor = p % 3 === 0 ? 0xf0abfc : p % 3 === 1 ? 0xc084fc : 0x7e22ce;
+              vfxAddGfx
+                .beginPath()
+                .ellipse(px, py, pW, pH)
+                .fill({ color: petalColor, alpha: Math.sin(cycle * Math.PI) * 0.85 });
+            }
+
+            // Swirling violet-lavender petal crescent slash burst during WINDUP / STRIKE
+            if (unit.state === 'STRIKE' || unit.state === 'WINDUP') {
+              const prog =
+                unit.stateDuration > 0
+                  ? Math.max(0, Math.min(1, 1 - unit.stateTimer / unit.stateDuration))
+                  : 0.5;
+              const dir = unit.facing === 'left' ? -1 : 1;
+              const slashCx = sx + dir * (13 + prog * 20) * scale;
+              const slashCy = footY - unitPixelH * 0.5;
+              const slashR = (21 + prog * 20) * scale;
+              const slashAlpha = Math.sin(prog * Math.PI) * (unit.isUltimateStrike ? 0.98 : 0.88);
+              const startA = dir > 0 ? -1.3 : Math.PI - 1.3;
+              const endA = dir > 0 ? 1.15 : Math.PI + 1.15;
+
+              // Outer deep-violet eclipse wave
+              vfxAddGfx
+                .beginPath()
+                .arc(slashCx, slashCy, slashR, startA, endA)
+                .stroke({
+                  color: 0x7e22ce,
+                  width: Math.max(3.2, (7.0 - prog * 2.6) * scale),
+                  alpha: slashAlpha * 0.78,
+                });
+              // Inner crystalline lavender-white edge
+              vfxAddGfx
+                .beginPath()
+                .arc(slashCx + dir * 2 * scale, slashCy, slashR * 0.9, startA + 0.14, endA - 0.14)
+                .stroke({
+                  color: 0xe9d5ff,
+                  width: Math.max(1.8, (3.1 - prog * 1.1) * scale),
+                  alpha: slashAlpha,
+                });
+              // Bursting violet crystal petals along slash arc
+              for (let bp = 0; bp < 5; bp++) {
+                const a = startA + ((endA - startA) * (bp + 0.5)) / 5;
+                const bpx = slashCx + Math.cos(a) * (slashR + 4 * scale);
+                const bpy = slashCy + Math.sin(a) * (slashR + 4 * scale);
+                vfxAddGfx
+                  .beginPath()
+                  .ellipse(bpx, bpy, 2.6 * scale, 1.4 * scale)
+                  .fill({ color: bp % 2 === 0 ? 0xf5d0fe : 0xa855f7, alpha: slashAlpha * 0.92 });
+              }
+            }
+          }
+
           // World Boss cosmic flame aura & roar shockwave
           if (!isDead && unit.isWorldBoss) {
             const t = unit.idlePhase;
@@ -2117,8 +2227,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
               uv.starsText.visible = false;
             }
 
-            // Legacy-only special flags (Slow / Blind / Silence / Anti-Heal) not covered by RPG badges
+            // Legacy-only special flags (Slow / Blind / Silence / Anti-Heal) or Stage 1-1 Trial Guest tag
             const statusTags: string[] = [];
+            if (unit.isTrialGuest) statusTags.push('★ TRIAL');
             if (unit.slowTimer > 0) statusTags.push('ช้า');
             if (unit.blindTimer > 0) statusTags.push('บอด');
             if (unit.silenceTimer > 0) statusTags.push('ใบ้');
@@ -2126,7 +2237,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
 
             if (statusTags.length > 0) {
               const tagStr = statusTags.join('·');
-              const tagColor = 0xfb7185;
+              const tagColor = unit.isTrialGuest && statusTags.length === 1 ? 0xe9d5ff : 0xfb7185;
               const tagSize = Math.max(8, Math.round(3.4 * scale));
               uv.statusText.visible = true;
               if (

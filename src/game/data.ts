@@ -813,6 +813,7 @@ export interface PlayerProfile {
   shopDailyDateKey: string; // Local YYYY-MM-DD สำหรับรีเซ็ตร้านค้ารายวัน
   shopDailyPurchased: Record<string, number>; // จำนวนที่ซื้อไปแล้ววันนี้ต่อ itemId
   teamPresets: TeamPreset[]; // พรีเซ็ตทีมรบสูงสุด 5 ทีม
+  openingStorySeen?: boolean; // เคยรับชมคัตซีนเปิดเรื่อง 8 ฉากแล้วหรือยัง
   settings: {
     speed: 1 | 2 | 3;
     autoBattle: boolean;
@@ -882,6 +883,17 @@ export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
     taglineThai: 'ดาบสะบั้นสุริยคราส · ECLIPSE SEVERANCE',
     splashObjectPosition: '48% 12%',
     splashFilter: 'contrast(1.04) saturate(1.06)',
+  },
+  lunaria: {
+    useSplashArt: true,
+    splashUrl: '/assets/sprites/lunaria_splash.png',
+    displayNameEn: 'Lunaria',
+    primaryHex: '#7E22CE',
+    secondaryHex: '#C084FC',
+    glowHex: '#E9D5FF',
+    taglineThai: 'บทเพลงคราสจันทรา · ECLIPSE REQUIEM',
+    splashObjectPosition: '50% 10%',
+    splashFilter: 'contrast(1.04) saturate(1.08)',
   },
 
   // ===== ANIME-INSPIRED HEROES (Strictly Pixel-Art Sprite Only — NO Splash Illustrations) =====
@@ -4052,7 +4064,54 @@ export const HEROES: Record<string, HeroDefinition> = {
     portraitUrl: KAELTH_SPLASH_ART_URL,
     portraitObjectPosition: '48% 10%',
   },
+  // Row 56: Lunaria (SR | Dark | Debuffer | Stage 1-1 Free Trial & Clear Unlock Hero)
+  lunaria: {
+    id: 'lunaria',
+    spriteRow: 56,
+    nameThai: 'ลูนาเรีย (Lunaria)',
+    nameEn: 'Lunaria',
+    titleThai: 'บุปผาคราสจันทรา',
+    titleEn: 'Twilight Eclipse Debuffer',
+    loreThai: '..อีกครั้งสินะ? งั้นก็ไปกันเถอะ',
+    loreEn: "...Once again, huh? Then let's go together.",
+    rarity: 'SR',
+    element: 'Dark',
+    role: 'caster',
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    roleThai: 'ดีบัฟเฟอร์ธาตุมืด · ลดเกราะ + จุดอ่อนความมืด + ซินเนอร์จี Kaelth',
+    roleEn: 'Dark Debuffer · DEF Break + Dark Vulnerability + Kaelth Synergy',
+    passiveNameThai: 'พันธะแห่งชะตากรรม (Fated Resonance)',
+    passiveNameEn: 'Fated Resonance',
+    passiveDescThai:
+      'เพิ่มอัตราติดดีบัฟ +25% · ซินเนอร์จี Kaelth: เมื่อลงทีมคู่กับ Kaelth ทั้งคู่ได้รับ +15% ATK และ +10% Crit Rate และทุกครั้งที่ลูนาเรียติดดีบัฟ Kaelth จะได้รับ +10 พลังงาน',
+    passiveDescEn:
+      '+25% Effect Hit Rate. Kaelth Synergy: When deployed with Kaelth, both gain +15% ATK & +10% Crit Rate, and whenever Lunaria inflicts a debuff, Kaelth gains +10 Energy.',
+    baseHP: 2080,
+    baseATK: 256,
+    baseDEF: 106,
+    baseSPD: 144,
+    critRate: 0.22,
+    critDamage: 1.78,
+    ultimateNameThai: 'บทเพลงคราสจันทรา (Eclipse Requiem)',
+    ultimateNameEn: 'Eclipse Requiem',
+    ultimateDescThai:
+      'ฟาดฟันคลื่นกลีบดอกไม้มืดใส่ศัตรูทั้งหมด 220% ATK (เจาะเกราะ 20%) สร้างความเสียหายเพิ่ม +18% ต่อดีบัฟแต่ละชนิดบนศัตรู และยืดเวลาดีบัฟทั้งหมดบนศัตรู +1 เทิร์น',
+    ultimateDescEn:
+      'Heavy AoE Dark finisher (220% ATK, 20% DEF Ignore) dealing +18% bonus damage per active debuff on each enemy and extending all existing debuffs by +1 turn.',
+    ultimateMultiplier: 2.2,
+    ultimateTargetType: 'AllEnemies',
+    ultimateVfx: 'ShadowMonarchSlash',
+    accentHex: '#C084FC',
+    secondaryHex: '#7E22CE',
+    splashUrl: '/assets/sprites/lunaria_splash.png',
+    portraitUrl: '/assets/sprites/lunaria_portrait.png',
+    portraitObjectPosition: '50% 25%',
+  },
 };
+
+export const LUNARIA_SPLASH_ART_URL = '/assets/sprites/lunaria_splash.png';
+export const LUNARIA_PORTRAIT_URL = '/assets/sprites/lunaria_portrait.png';
 
 export function getUnclaimedCollectionHeroIds(profile: PlayerProfile): string[] {
   const claimedSet = new Set(profile.claimedCollectionIds ?? []);
@@ -6085,6 +6144,7 @@ export function createStarterProfile(): PlayerProfile {
         formation: '2-3',
       },
     ],
+    openingStorySeen: false,
     settings: {
       speed: 1,
       autoBattle: false,
@@ -6695,6 +6755,17 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
         return out.length > 0
           ? out
           : [{ id: 'preset-1', name: 'ทีมหลัก 1', heroIds: [...equippedSquad], formation: '2-3' }];
+      })(),
+      openingStorySeen: (() => {
+        if (typeof parsed.openingStorySeen === 'boolean') {
+          return parsed.openingStorySeen;
+        }
+        const hasProgressed =
+          (Array.isArray(parsed.clearedStoryStages) && parsed.clearedStoryStages.length > 0) ||
+          (Number(parsed.maxStoryChapter) || 1) > 1 ||
+          (Number(parsed.maxStoryStage) || 1) > 1 ||
+          (Number(parsed.totalEnemiesKilled) || 0) > 0;
+        return hasProgressed;
       })(),
       settings: {
         speed: parsed.settings?.speed === 2 || parsed.settings?.speed === 3 ? parsed.settings.speed : 1,

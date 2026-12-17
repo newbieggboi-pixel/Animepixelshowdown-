@@ -77,6 +77,10 @@ export function describeStatusEffect(
       return `ช็อตไฟฟ้า ${Math.max(1, Math.round(val)).toLocaleString()} DMG/เทิร์น`;
     case 'STUN':
       return 'ติดมึนงง ข้ามการกระทำ';
+    case 'DARK_VULNERABILITY':
+      return `รับดาเมจธาตุมืดเพิ่ม +${pct > 0 ? pct : 20}%`;
+    case 'CORRUPTION':
+      return `กัดกร่อนความมืด ${Math.max(1, Math.round(val)).toLocaleString()} DMG/เทิร์น`;
   }
 }
 
@@ -269,6 +273,36 @@ export const StatusEffectIcon: React.FC<StatusEffectIconProps> = ({
             <ellipse cx="8" cy="8.4" rx="5.2" ry="2.6" transform="rotate(-18 8 8.4)" stroke="#F9A8D4" strokeWidth="1.2" strokeDasharray="2.2 1.6" />
             <path d="M5.1 4.2L5.7 5.5L7 5.7L6 6.6L6.2 7.9L5.1 7.2L4 7.9L4.2 6.6L3.2 5.7L4.5 5.5L5.1 4.2Z" fill="#FDE047" />
             <path d="M11.3 8.1L11.8 9.2L12.9 9.4L12.1 10.1L12.3 11.2L11.3 10.6L10.3 11.2L10.5 10.1L9.7 9.4L10.8 9.2L11.3 8.1Z" fill="#FDE047" />
+          </>
+        )}
+
+        {type === 'DARK_VULNERABILITY' && (
+          <>
+            {/* Void Mark Crystal + Down Arrow */}
+            <path
+              d="M7.1 2.4L11 7.2L7.1 12L3.2 7.2L7.1 2.4Z"
+              fill="#7E22CE"
+              fillOpacity="0.45"
+              stroke="#E9D5FF"
+              strokeWidth="1.35"
+              strokeLinejoin="round"
+            />
+            <circle cx="7.1" cy="7.2" r="1.5" fill="#C084FC" />
+            <path d="M12.7 5.5V12M12.7 12L10.9 10.2M12.7 12L14.5 10.2" stroke="#F472B6" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        )}
+
+        {type === 'CORRUPTION' && (
+          <>
+            {/* Swirling Void Petal / Corruption Flame */}
+            <path
+              d="M8.4 2.2C10.9 4.5 12.2 6.6 11.8 9.5C11.4 12 9.8 13.6 7.7 13.6C5.4 13.6 3.9 11.7 4.2 9.1C4.5 6.8 6.4 5.2 8.4 2.2Z"
+              fill="#9333EA"
+              stroke="#F0ABFC"
+              strokeWidth="1.25"
+              strokeLinejoin="round"
+            />
+            <path d="M7.8 6.5C8.9 7.8 9.4 8.9 9.1 10.3C8.8 11.4 8.1 12 7.2 12C6.2 12 5.6 11.1 5.9 9.8C6.1 8.6 6.9 7.6 7.8 6.5Z" fill="#E9D5FF" />
           </>
         )}
       </svg>

@@ -145,10 +145,34 @@ export const STATUS_EFFECT_META: Record<StatusEffectType, StatusEffectMeta> = {
     maxStacks: 1,
     stackBehavior: 'REFRESH_KEEP_BEST',
   },
+  DARK_VULNERABILITY: {
+    type: 'DARK_VULNERABILITY',
+    kind: 'DEBUFF',
+    badgeCode: 'DK',
+    nameThai: 'จุดอ่อนความมืด',
+    colorHex: '#C084FC',
+    colorNum: 0xc084fc,
+    bgColorNum: 0x2a0845,
+    borderColorNum: 0x9333ea,
+    maxStacks: 1,
+    stackBehavior: 'REFRESH_KEEP_BEST',
+  },
+  CORRUPTION: {
+    type: 'CORRUPTION',
+    kind: 'DEBUFF',
+    badgeCode: 'CR',
+    nameThai: 'กัดกร่อน',
+    colorHex: '#E879F9',
+    colorNum: 0xe879f9,
+    bgColorNum: 0x3b0764,
+    borderColorNum: 0xa855f7,
+    maxStacks: 3,
+    stackBehavior: 'STACK_AND_REFRESH',
+  },
 };
 
 export interface TurnStartDotEvent {
-  type: 'BURN' | 'SHOCK';
+  type: 'BURN' | 'SHOCK' | 'CORRUPTION';
   damage: number;
   stacks: number;
   sourceId: string;
@@ -231,7 +255,13 @@ export const StatusEffectManager = {
       return { applied: false, instance: null, stacked: false, refreshed: false };
     }
 
-    const chance = 'chance' in effect && effect.chance !== undefined ? effect.chance : 1;
+    const sourceUnit = typeof source === 'object' && source !== null ? source : undefined;
+    const rawChance = 'chance' in effect && effect.chance !== undefined ? effect.chance : 1;
+    const effectHitBonus =
+      STATUS_EFFECT_META[effect.type].kind === 'DEBUFF'
+        ? sourceUnit?.characterData?.skills.passive.effectHitRateBonus ?? 0
+        : 0;
+    const chance = Math.min(1, rawChance + effectHitBonus);
     if (chance < 1 && rng() > chance) {
       return { applied: false, instance: null, stacked: false, refreshed: false };
     }
@@ -240,13 +270,12 @@ export const StatusEffectManager = {
       typeof source === 'string'
         ? source
         : source?.heroId || source?.unitId || ('sourceId' in effect ? effect.sourceId : 'system');
-    const sourceUnit = typeof source === 'object' && source !== null ? source : undefined;
 
     const meta = STATUS_EFFECT_META[effect.type];
     const duration = Math.max(1, Math.round(effect.duration));
     const addStacks = Math.max(1, Math.round(effect.stacks ?? 1));
 
-    // Resolve concrete value for SHIELD (fraction of target maxHP) and BURN/SHOCK (fraction of source ATK)
+    // Resolve concrete value for SHIELD (fraction of target maxHP) and BURN/SHOCK/CORRUPTION (fraction of source ATK)
     let resolvedValue = effect.value;
     if (effect.type === 'SHIELD') {
       const healShieldBoost = 1 + (sourceUnit?.healShieldPct ?? 0);
@@ -255,7 +284,7 @@ export const StatusEffectManager = {
       } else {
         resolvedValue = Math.max(1, Math.floor(resolvedValue * healShieldBoost));
       }
-    } else if (effect.type === 'BURN' || effect.type === 'SHOCK') {
+    } else if (effect.type === 'BURN' || effect.type === 'SHOCK' || effect.type === 'CORRUPTION') {
       if (resolvedValue > 0 && resolvedValue <= 3.0) {
         const baseAtk = sourceUnit ? this.getModifiedStats(sourceUnit).atk : target.maxHP * 0.04;
         resolvedValue = Math.max(10, Math.floor(baseAtk * resolvedValue));
@@ -329,7 +358,7 @@ export const StatusEffectManager = {
       if (st.duration <= 0) continue;
       if (st.type === 'STUN') {
         isStunned = true;
-      } else if (st.type === 'BURN' || st.type === 'SHOCK') {
+      } else if (st.type === 'BURN' || st.type === 'SHOCK' || st.type === 'CORRUPTION') {
         const dmg = Math.max(5, Math.floor(st.value * Math.max(1, st.stacks)));
         totalDotDamage += dmg;
         dotEvents.push({
@@ -337,7 +366,12 @@ export const StatusEffectManager = {
           damage: dmg,
           stacks: st.stacks,
           sourceId: st.sourceId,
-          labelThai: st.type === 'BURN' ? 'เผาไหม้' : 'ช็อตไฟฟ้า',
+          labelThai:
+            st.type === 'BURN'
+              ? 'เผาไหม้'
+              : st.type === 'SHOCK'
+                ? 'ช็อตไฟฟ้า'
+                : 'กัดกร่อน',
         });
       }
     }
@@ -419,11 +453,19 @@ export const StatusEffectManager = {
   },
 
   /**
-   * Cleanse up to `count` active debuffs from a unit (prioritizing STUN -> DEF_DOWN -> BURN/SHOCK -> ATK_DOWN).
+   * Cleanse up to `count` active debuffs from a unit.
    */
   cleanseDebuffs(unit: StatusEffectBearer, count = 1): StatusEffectType[] {
     const list = ensureStatusList(unit);
-    const priority: StatusEffectType[] = ['STUN', 'DEF_DOWN', 'SHOCK', 'BURN', 'ATK_DOWN'];
+    const priority: StatusEffectType[] = [
+      'STUN',
+      'DEF_DOWN',
+      'DARK_VULNERABILITY',
+      'CORRUPTION',
+      'SHOCK',
+      'BURN',
+      'ATK_DOWN',
+    ];
     const removed: StatusEffectType[] = [];
 
     for (const type of priority) {
@@ -436,6 +478,22 @@ export const StatusEffectManager = {
     }
 
     return removed;
+  },
+
+  /**
+   * Extend the remaining duration of all active debuffs on a unit by `extraTurns`.
+   */
+  extendDebuffs(unit: StatusEffectBearer, extraTurns = 1): number {
+    if (unit.hp <= 0 || extraTurns <= 0) return 0;
+    const list = ensureStatusList(unit);
+    let extended = 0;
+    for (const st of list) {
+      if (st.duration > 0 && STATUS_EFFECT_META[st.type].kind === 'DEBUFF') {
+        st.duration = Math.min(9, st.duration + Math.round(extraTurns));
+        extended += 1;
+      }
+    }
+    return extended;
   },
 
   /**

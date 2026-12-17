@@ -188,6 +188,28 @@ export function calculateDamage(
   checkAndCollect(skill.synergyCondition);
   checkAndCollect(attacker.characterData?.skills.passive.synergyCondition);
 
+  // DARK_VULNERABILITY: increases incoming Dark damage taken (default +20%)
+  if (attackerElem === 'Dark') {
+    const darkVuln = StatusEffectManager.getActiveStatuses(target).find(
+      (s) => s.type === 'DARK_VULNERABILITY'
+    );
+    if (darkVuln) {
+      const vulnPct = darkVuln.value > 0 ? darkVuln.value : 0.2;
+      synergyBonusPct += vulnPct;
+      const label = `จุดอ่อนความมืด +${Math.round(vulnPct * 100)}%`;
+      if (!triggeredSynergies.includes(label)) triggeredSynergies.push(label);
+    }
+  }
+
+  // Per-debuff bonus damage (e.g. Lunaria Ultimate: Eclipse Requiem)
+  if (skill.bonusDamagePerDebuffPct && skill.bonusDamagePerDebuffPct > 0 && defStats.activeDebuffCount > 0) {
+    const counted = Math.min(6, defStats.activeDebuffCount);
+    const perDebuffBonus = counted * skill.bonusDamagePerDebuffPct;
+    synergyBonusPct += perDebuffBonus;
+    const label = `ดีบัฟ ×${counted} (+${Math.round(perDebuffBonus * 100)}%)`;
+    if (!triggeredSynergies.includes(label)) triggeredSynergies.push(label);
+  }
+
   const synergyMultiplier = 1 + synergyBonusPct;
 
   // 5. Critical Hit Calculation

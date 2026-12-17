@@ -142,6 +142,11 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
               <span className="rounded bg-slate-950/80 px-1.5 py-[1px] text-[10px] font-bold text-slate-300">
                 {roleLabel}
               </span>
+              {unit.isTrialGuest && (
+                <span className="rounded border border-fuchsia-300/60 bg-purple-600/45 px-1.5 py-[1px] font-mono text-[9px] font-black tracking-wide text-fuchsia-100">
+                  {L('ทดลองใช้', 'TRIAL')}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-2 font-mono text-[10.5px] font-bold tabular-nums">

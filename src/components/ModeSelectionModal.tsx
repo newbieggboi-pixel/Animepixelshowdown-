@@ -50,6 +50,7 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  Film,
   Flame,
   Hammer,
   Infinity as InfinityIcon,
@@ -91,6 +92,7 @@ interface ModeSelectionModalProps {
   onSweepElementDungeon: (element: ElementType, difficulty: DifficultyTier, count: 1 | 5) => boolean;
   onBuyEvoKey: () => boolean;
   onResetSave: () => void;
+  onReplayOpeningStory?: () => void;
   onClose: () => void;
 }
 
@@ -175,6 +177,7 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
   onSweepElementDungeon,
   onBuyEvoKey,
   onResetSave,
+  onReplayOpeningStory,
   onClose,
 }) => {
   const { lang, L } = useLanguage();
@@ -421,11 +424,27 @@ export const ModeSelectionModal: React.FC<ModeSelectionModalProps> = ({
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-2 font-mono text-xs font-bold text-amber-200 tabular-nums">
-            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-300" />
-            <span>
-              {chapterStars}/{STORY_STAGES_PER_CHAPTER * 3} {L('ดาว', 'Stars')}
-            </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {selectedChapter === 1 && onReplayOpeningStory && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundFX.playUiClick();
+                  onClose();
+                  onReplayOpeningStory();
+                }}
+                className="flex min-h-[34px] items-center gap-1.5 rounded-lg border border-purple-400/55 bg-purple-950/55 px-2.5 py-1 text-[11px] font-bold text-purple-100 whitespace-nowrap transition hover:border-purple-300 hover:bg-purple-800/50"
+              >
+                <Film className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                <span>{L('ดูเนื้อเรื่องบทนำ', 'Replay Prologue')}</span>
+              </button>
+            )}
+            <div className="flex items-center gap-2 font-mono text-xs font-bold text-amber-200 tabular-nums">
+              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-300" />
+              <span>
+                {chapterStars}/{STORY_STAGES_PER_CHAPTER * 3} {L('ดาว', 'Stars')}
+              </span>
+            </div>
           </div>
         </div>
 
