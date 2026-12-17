@@ -767,6 +767,7 @@ export interface PlayerProfile {
     autoNextStage: boolean; // ด่านถัดไปอัตโนมัติ (สลับตรงข้ามกับเล่นซ้ำอัตโนมัติ)
     autoRepeatStage: boolean; // เล่นซ้ำด่านนี้อัตโนมัติ (หยุดเมื่อกุญแจหมดหรือพ่ายแพ้)
     ultimateCutIn: boolean; // คัตอินท่าไม้ตายแบบ Anime Diagonal Split-Screen (เปิด/ปิด)
+    formation?: '2-3' | '3-2' | '1-4' | '4-1'; // รูปแบบการจัดทัพ หน้า-หลัง
   };
 }
 
@@ -5938,6 +5939,7 @@ export function createStarterProfile(): PlayerProfile {
       autoNextStage: true,
       autoRepeatStage: false,
       ultimateCutIn: true,
+      formation: '2-3',
     },
   };
 }
@@ -6321,6 +6323,13 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
           ? false
           : parsed.settings?.autoNextStage !== false,
         ultimateCutIn: parsed.settings?.ultimateCutIn !== false,
+        formation:
+          parsed.settings?.formation === '2-3' ||
+          parsed.settings?.formation === '3-2' ||
+          parsed.settings?.formation === '1-4' ||
+          parsed.settings?.formation === '4-1'
+            ? parsed.settings.formation
+            : '2-3',
       },
     };
 

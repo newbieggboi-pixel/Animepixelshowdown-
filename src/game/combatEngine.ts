@@ -25,7 +25,6 @@ import {
   getRaidBossScaledStats,
   calculateHeroStats,
   computeTeamSynergies,
-  getElementMultiplier,
   getGearDungeonTierDef,
   getStoryChapter,
   getStoryStageIndex,
@@ -45,6 +44,53 @@ import {
   type SpriteFrameCol,
 } from './spriteSheet';
 import { soundFX } from './sound';
+import {
+  AutoBattleAI,
+  CombatCalculator,
+  DEFAULT_FORMATION,
+  HERO_CHARACTER_DATA,
+  StatusEffectManager,
+  TurnManager,
+  buildEnemyCharacterData,
+  getEffectiveTurnSpeed,
+  getFormationSlotSpec,
+  normalizeFormationId,
+  selectHeroTargetWithFormation,
+  type ActiveStatusEffect,
+  type CharacterData,
+  type FormationId,
+  type FormationRow,
+  type PassiveTriggerHook,
+  type QueuedSkillSlotType,
+  type RpgElement,
+  type RpgRole,
+  type SkillDefinition,
+  type StatusEffectApplication,
+  type TurnOrderEntry,
+} from './rpg';
+
+export type CombatTurnPhase =
+  | 'IDLE'
+  | 'TURN_START'
+  | 'EXECUTING_ACTION'
+  | 'RESOLVING_VFX'
+  | 'TURN_END'
+  | 'NEXT_TURN';
+
+export const MAX_SKILL_QUEUE_SIZE = 3;
+
+export interface QueuedSkillEntry {
+  id: string;
+  unitId: string;
+  heroId: string;
+  slotIndex: number;
+  skillType: QueuedSkillSlotType;
+  skillNameThai: string;
+  heroNameThai: string;
+  element: ElementType;
+  spriteRow: number;
+  isAuto?: boolean;
+}
 
 export type UnitAnimState =
   | 'IDLE'
@@ -110,6 +156,7 @@ export interface PendingAttackAction {
   teamHeal?: boolean;
   bossElement?: ElementType;
   bossSkillNameThai?: string;
+  rpgSkill?: SkillDefinition;
 }
 
 export interface DashAfterimage {
@@ -287,6 +334,20 @@ export interface CombatUnit {
   critRateBuffAdd: number;
   aspdStacks: number; // Lin Yuexin wind-blade ASPD stack (0..3 -> +10% per stack)
   astraeaCleanseTimer: number; // Astraea passive 8s team debuff cleanse accumulator
+
+  // Phase 1 & Phase 2 Turn-Based RPG Architecture: Standardized CharacterData + TurnManager + Formation
+  characterData: CharacterData;
+  rpgElement: RpgElement;
+  rpgRole: RpgRole;
+  activeStatuses: ActiveStatusEffect[];
+  activeSkillCooldown: number;
+  turnCount: number;
+  turnInProgress: boolean;
+  actionValue: number;
+  formationRow: FormationRow;
+  formationSlotIndex: number;
+  baseAtkBeforeFormation?: number;
+  baseDefBeforeFormation?: number;
 }
 
 export interface ActiveProjectile {
@@ -311,6 +372,7 @@ export interface ActiveProjectile {
   age: number;
   maxLife: number;
   trail: { x: number; y: number }[];
+  rpgSkill?: SkillDefinition;
 }
 
 export interface SlashArcVfx {
@@ -387,6 +449,14 @@ export interface CombatWorldState {
   worldBossInitialHp: number;
   worldBossMaxHp: number;
   worldBossCompleted: boolean;
+  // Phase 2 Turn-Based CombatController State Machine + Skill Queue + Formation
+  turnPhase: CombatTurnPhase;
+  turnPhaseTimer: number;
+  activeTurnUnitId: string | null;
+  activeActionIsQueuedSkill: boolean;
+  skillQueue: QueuedSkillEntry[];
+  turnOrderPreview: TurnOrderEntry[];
+  formation: FormationId;
 }
 
 export interface UltimateCutInCallbackPayload {
@@ -402,13 +472,6 @@ export interface BossWarningCallbackPayload {
   bossNameThai: string;
   skillNameThai: string;
 }
-
-const ALLY_SLOTS: [number, number][] = [
-  [112, 102],
-  [64, 110],
-  [122, 142],
-  [72, 150],
-];
 
 const ENEMY_SLOTS: [number, number][] = [
   [248, 102],
@@ -611,29 +674,100 @@ function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
     lifestealPct: 0,
     skillCooldownRedPct: 0,
     healShieldPct: 0,
+    activeStatuses: [] as ActiveStatusEffect[],
+    activeSkillCooldown: 0,
+    turnCount: 0,
+    turnInProgress: false,
+    actionValue: 100,
+    formationRow: 'FRONT' as FormationRow,
+    formationSlotIndex: 0,
+  };
+}
+
+type RawEnemyUnit = Omit<CombatUnit, 'characterData' | 'rpgElement' | 'rpgRole'> &
+  Partial<Pick<CombatUnit, 'characterData' | 'rpgElement' | 'rpgRole'>>;
+
+function withEnemyCharacterData(raw: RawEnemyUnit): CombatUnit {
+  const rpgElement: RpgElement =
+    raw.rpgElement ?? (raw.nameThai.includes('สายฟ้า') ? 'Lightning' : raw.element);
+  const characterData =
+    raw.characterData ??
+    buildEnemyCharacterData({
+      id: raw.unitId,
+      nameThai: raw.nameThai,
+      rarity: raw.rarity,
+      element: raw.element,
+      rpgElement,
+      isBoss: raw.isBoss || raw.isElementalRaidBoss || raw.isWorldBoss,
+      spriteRow: raw.spriteRow,
+      attackType: raw.attackType,
+      projectileStyle: raw.projectileStyle,
+      accentHex: raw.accentHex,
+      hp: raw.maxHP,
+      atk: raw.atk,
+      def: raw.def,
+      spd: raw.spd,
+      critRate: raw.critRate,
+      critDmg: raw.critDamage,
+      ultimateNameThai: raw.ultimateNameThai,
+      ultimateMultiplier: raw.ultimateMultiplier,
+    });
+  return {
+    ...raw,
+    characterData,
+    rpgElement: characterData.element,
+    rpgRole: raw.rpgRole ?? characterData.role,
   };
 }
 
 export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
   const units: CombatUnit[] = [];
+  const formation = normalizeFormationId(profile.settings?.formation);
   const synergies = computeTeamSynergies(profile.equippedSquad);
-  profile.equippedSquad.forEach((heroId, idx) => {
+  profile.equippedSquad.slice(0, 5).forEach((heroId, idx) => {
     const owned = profile.ownedHeroes[heroId];
     const def = HEROES[heroId];
     if (owned && def) {
       const stats = calculateHeroStats(owned, profile.gearInventory);
       const syn = synergies.perHero[heroId];
       const maxHP = syn ? Math.floor(stats.hp * (1 + syn.hpPct)) : stats.hp;
-      const atk = syn ? Math.floor(stats.atk * (1 + syn.atkPct)) : stats.atk;
-      const defVal = syn ? Math.floor(stats.def * (1 + syn.defPct)) : stats.def;
+      const baseAtk = syn ? Math.floor(stats.atk * (1 + syn.atkPct)) : stats.atk;
+      const baseDef = syn ? Math.floor(stats.def * (1 + syn.defPct)) : stats.def;
       const spdVal = syn ? Math.floor(stats.spd * (1 + syn.spdPct)) : stats.spd;
       const critRate = Math.min(0.98, stats.critRate + (syn?.critRateAdd ?? 0));
       const critDamage = stats.critDamage + (syn?.critDmgAdd ?? 0);
       const ultDmgBonus = stats.ultDmgBonus + (syn?.skillDmgPct ?? 0);
       const healShieldPct = stats.healShieldPct + (syn?.healShieldPct ?? 0);
 
-      const [hx, hy] = ALLY_SLOTS[idx % ALLY_SLOTS.length];
+      // Phase 2 Formation Mechanics: Front Row (+15% DEF), Back Row (+20% ATK)
+      const slotSpec = getFormationSlotSpec(formation, idx);
+      const hx = slotSpec.x;
+      const hy = slotSpec.y;
+      const atk = Math.round(baseAtk * (1 + slotSpec.atkBonusPct));
+      const defVal = Math.round(baseDef * (1 + slotSpec.defBonusPct));
+
       const rarityInfo = RARITY_INFO[def.rarity];
+      const charData =
+        HERO_CHARACTER_DATA[heroId] ??
+        buildEnemyCharacterData({
+          id: heroId,
+          nameThai: def.nameThai,
+          rarity: def.rarity,
+          element: def.element,
+          isBoss: false,
+          spriteRow: def.spriteRow,
+          attackType: def.attackType,
+          projectileStyle: def.projectileStyle,
+          accentHex: def.accentHex,
+          hp: maxHP,
+          atk,
+          def: defVal,
+          spd: spdVal,
+          critRate,
+          critDmg: critDamage,
+          ultimateNameThai: def.ultimateNameThai,
+          ultimateMultiplier: def.ultimateMultiplier,
+        });
       units.push({
         unitId: `hero_${idx}`,
         heroId,
@@ -669,14 +803,52 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
         hitboxRadius: 14,
         spriteDrawSize: 44,
         ...createBaseUnitState(hx, hy, idx * 1.15),
+        formationRow: slotSpec.row,
+        formationSlotIndex: idx,
+        baseAtkBeforeFormation: baseAtk,
+        baseDefBeforeFormation: baseDef,
         activeGearSet: stats.activeSetId,
         lifestealPct: stats.lifestealPct,
         skillCooldownRedPct: stats.skillCooldownRedPct,
         healShieldPct,
+        characterData: charData,
+        rpgElement: charData.element,
+        rpgRole: charData.role,
       });
     }
   });
   return units;
+}
+
+/**
+ * Live-apply a new Team Formation ('2-3' | '3-2' | '1-4' | '4-1') to the active CombatWorldState:
+ * Updates hero battlefield coordinates (homeX, homeY) and recalculates Front (+15% DEF) / Back (+20% ATK) bonuses.
+ */
+export function applyFormationToWorld(
+  world: CombatWorldState,
+  formationId: FormationId
+): void {
+  const nextFormation = normalizeFormationId(formationId);
+  world.formation = nextFormation;
+  world.heroes.forEach((hero, idx) => {
+    const slotSpec = getFormationSlotSpec(nextFormation, idx);
+    hero.formationRow = slotSpec.row;
+    hero.formationSlotIndex = idx;
+    hero.homeX = slotSpec.x;
+    hero.homeY = slotSpec.y;
+
+    const baseAtk = hero.baseAtkBeforeFormation ?? hero.atk;
+    const baseDef = hero.baseDefBeforeFormation ?? hero.def;
+    hero.baseAtkBeforeFormation = baseAtk;
+    hero.baseDefBeforeFormation = baseDef;
+    hero.atk = Math.round(baseAtk * (1 + slotSpec.atkBonusPct));
+    hero.def = Math.round(baseDef * (1 + slotSpec.defBonusPct));
+
+    if (hero.state === 'IDLE' || hero.state === 'VICTORY') {
+      hero.x = slotSpec.x;
+      hero.y = slotSpec.y;
+    }
+  });
 }
 
 // Spawn a single towering 2.45x-scale Elemental Raid Boss (60% arena height) ground-anchored at right floor line
@@ -689,7 +861,7 @@ export function spawnElementalRaidEnemies(
 
   const bx = 274; // ~76% of WORLD_W (360)
   const by = 106; // Center Y so bottom feet anchor cleanly on floor (~153.5) while wings/halo tower overhead
-  const bossUnit: CombatUnit = {
+  const bossUnit: RawEnemyUnit = {
     unitId: `raid_boss_${element}_${scaled.wave}`,
     rarity: 'UR',
     spriteRow: raidBoss.spriteRow,
@@ -728,12 +900,12 @@ export function spawnElementalRaidEnemies(
     activeBossSkill: 1,
   };
 
-  return [bossUnit];
+  return [withEnemyCharacterData(bossUnit)];
 }
 
 export function spawnLightEvoDungeonEnemies(dungeonWave: number): CombatUnit[] {
   const waveNum = Math.max(1, Math.min(3, Math.floor(dungeonWave)));
-  const enemies: CombatUnit[] = [];
+  const enemies: RawEnemyUnit[] = [];
 
   if (waveNum >= 3) {
     // Wave 3: Divine Light Boss + 2 Light Elite Guardians (Medium-to-Hard Ch.3-4 scaled challenge)
@@ -805,7 +977,7 @@ export function spawnLightEvoDungeonEnemies(dungeonWave: number): CombatUnit[] {
         ...createBaseUnitState(gx, gy, 0.9 + i * 0.7),
       });
     }
-    return enemies;
+    return enemies.map(withEnemyCharacterData);
   }
 
   // Waves 1 & 2: Light-Element Guardians
@@ -852,13 +1024,13 @@ export function spawnLightEvoDungeonEnemies(dungeonWave: number): CombatUnit[] {
       ...createBaseUnitState(ex, ey, 0.7 + i * 0.9),
     });
   }
-  return enemies;
+  return enemies.map(withEnemyCharacterData);
 }
 
 export function spawnGearDungeonEnemies(tier: number, dungeonWave: number): CombatUnit[] {
   const tierDef = getGearDungeonTierDef(tier);
   const waveNum = Math.max(1, Math.min(3, Math.floor(dungeonWave)));
-  const enemies: CombatUnit[] = [];
+  const enemies: RawEnemyUnit[] = [];
 
   const tierHpScale = [1.0, 2.45, 6.2, 14.8][tierDef.tier - 1] ?? 1.0;
   const tierAtkScale = [1.0, 1.85, 3.15, 4.9][tierDef.tier - 1] ?? 1.0;
@@ -936,7 +1108,7 @@ export function spawnGearDungeonEnemies(tier: number, dungeonWave: number): Comb
         ...createBaseUnitState(gx, gy, 0.9 + i * 0.7),
       });
     }
-    return enemies;
+    return enemies.map(withEnemyCharacterData);
   }
 
   // Waves 1 & 2: Armory Sentinels
@@ -979,7 +1151,7 @@ export function spawnGearDungeonEnemies(tier: number, dungeonWave: number): Comb
       ...createBaseUnitState(ex, ey, 0.7 + i * 0.9),
     });
   }
-  return enemies;
+  return enemies.map(withEnemyCharacterData);
 }
 
 const WORLD_BOSS_BASE_ATK = 1980; // ~4.5x threat level vs old 440, plus +25% ATK Enrage stack every 15s
@@ -991,7 +1163,7 @@ export function spawnWorldBossEnemies(
   const safeMaxHp = Math.max(1, Math.floor(globalMaxHp || WORLD_BOSS_CONFIG.defaultMaxHp));
   const safeCurHp = Math.max(1, Math.min(safeMaxHp, Math.floor(globalCurrentHp || safeMaxHp)));
   return [
-    {
+    withEnemyCharacterData({
       unitId: 'world_boss_colossus',
       rarity: 'SECRET',
       spriteRow: 3,
@@ -1028,7 +1200,7 @@ export function spawnWorldBossEnemies(
       bossTurnCount: 0,
       bossGauge: 35,
       activeBossSkill: 1,
-    },
+    }),
   ];
 }
 
@@ -1089,7 +1261,7 @@ export function spawnWaveEnemies(
   const bossHpMult = wave >= 10 ? (wave % 10 === 0 ? 1.65 : 1.35) : 1.1;
   const bossAtkMult = wave >= 10 ? (wave % 10 === 0 ? 1.4 : 1.25) : 1.08;
   const bossDefMult = wave >= 10 ? 1.3 : 1.05;
-  const enemies: CombatUnit[] = [];
+  const enemies: RawEnemyUnit[] = [];
 
   if (isBossWave) {
     const boss = BOSS_TEMPLATES[(Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length];
@@ -1199,7 +1371,7 @@ export function spawnWaveEnemies(
       });
     }
   }
-  return enemies;
+  return enemies.map(withEnemyCharacterData);
 }
 
 export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUnit[] {
@@ -1231,7 +1403,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
   const hpScale = rawHpScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief;
   const atkScale = rawAtkScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief;
   const defScale = atkScale;
-  const enemies: CombatUnit[] = [];
+  const enemies: RawEnemyUnit[] = [];
 
   // Prefer chapter-themed elemental enemies for strong visual identity
   const matchingTemplates = ENEMY_TEMPLATES.filter((t) => t.element === chDef.element);
@@ -1312,7 +1484,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
         ...createBaseUnitState(gx, gy, 1.1 + i * 0.85),
       });
     }
-    return enemies;
+    return enemies.map(withEnemyCharacterData);
   }
 
   const mobCount = stageIdx <= 2 ? 2 : stageIdx <= 8 ? 3 : 4;
@@ -1353,7 +1525,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
     });
   }
 
-  return enemies;
+  return enemies.map(withEnemyCharacterData);
 }
 
 export function createCombatWorld(
@@ -1381,7 +1553,7 @@ export function createCombatWorld(
   }
   const wbMaxHp = Math.max(1, Math.floor(worldBossHp?.maxHp ?? WORLD_BOSS_CONFIG.defaultMaxHp));
   const wbCurHp = Math.max(1, Math.min(wbMaxHp, Math.floor(worldBossHp?.currentHp ?? wbMaxHp)));
-  return {
+  const world: CombatWorldState = {
     heroes,
     enemies:
       mode === 'WorldBoss'
@@ -1416,7 +1588,16 @@ export function createCombatWorld(
     worldBossInitialHp: mode === 'WorldBoss' ? wbCurHp : 0,
     worldBossMaxHp: mode === 'WorldBoss' ? wbMaxHp : 0,
     worldBossCompleted: false,
+    turnPhase: 'IDLE',
+    turnPhaseTimer: 0,
+    activeTurnUnitId: null,
+    activeActionIsQueuedSkill: false,
+    skillQueue: [],
+    turnOrderPreview: [],
+    formation: normalizeFormationId(profile.settings?.formation ?? DEFAULT_FORMATION),
   };
+  triggerBattleStartPassives(world);
+  return world;
 }
 
 function ensureHeroBattleStats(world: CombatWorldState, heroId: string): HeroBattleStats {
@@ -1453,67 +1634,253 @@ function findUnitById(world: CombatWorldState, unitId: string): CombatUnit | und
   );
 }
 
+// ==================== PHASE 1 RPG STATUS, PASSIVE & TURN LIFECYCLE HELPERS ====================
+
+function applyRpgStatusEffects(
+  world: CombatWorldState,
+  source: CombatUnit,
+  primaryTarget: CombatUnit | null,
+  effects: StatusEffectApplication[] | undefined,
+  allowPassiveTrigger = true
+): number {
+  if (!effects || effects.length === 0) return 0;
+  const allies = (source.isEnemy ? world.enemies : world.heroes).filter((u) => u.hp > 0);
+  const enemies = (source.isEnemy ? world.heroes : world.enemies).filter((u) => u.hp > 0);
+  let appliedCount = 0;
+
+  for (const eff of effects) {
+    const scope = eff.applyTo ?? 'TARGET';
+    let recipients: CombatUnit[] = [];
+    if (scope === 'SELF') {
+      if (source.hp > 0) recipients = [source];
+    } else if (scope === 'ALL_ALLIES') {
+      recipients = allies;
+    } else if (scope === 'LOWEST_ALLY') {
+      if (allies.length > 0) {
+        const lowest = allies.reduce((best, cur) =>
+          cur.hp / Math.max(1, cur.maxHP) < best.hp / Math.max(1, best.maxHP) ? cur : best
+        );
+        recipients = [lowest];
+      }
+    } else if (scope === 'ALL_ENEMIES') {
+      recipients = enemies;
+    } else if (primaryTarget && primaryTarget.hp > 0) {
+      recipients = [primaryTarget];
+    }
+
+    for (const recipient of recipients) {
+      const prevSpd = eff.type === 'SPD_UP' ? getEffectiveTurnSpeed(recipient) : 0;
+      const res = StatusEffectManager.applyStatus(recipient, eff, source);
+      if (res.applied) {
+        appliedCount += 1;
+        if (eff.type === 'SPD_UP' && prevSpd > 0) {
+          TurnManager.rescaleActionValueForSpeed(recipient, prevSpd);
+        }
+        if (eff.type === 'SHIELD' && !source.isEnemy && source.heroId && res.instance) {
+          ensureHeroBattleStats(world, source.heroId).healingDone += Math.floor(res.instance.value);
+        }
+      }
+    }
+  }
+
+  if (appliedCount > 0) {
+    refreshTurnOrderPreview(world);
+    if (allowPassiveTrigger) {
+      triggerPassiveHook(world, source, 'onStatusApplied', primaryTarget ?? undefined);
+    }
+  }
+  return appliedCount;
+}
+
+function triggerPassiveHook(
+  world: CombatWorldState,
+  unit: CombatUnit,
+  hook: PassiveTriggerHook,
+  target?: CombatUnit
+): void {
+  if (unit.hp <= 0) return;
+  const passive = unit.characterData?.skills.passive;
+  if (!passive || passive.trigger !== hook) return;
+
+  if (passive.statusEffects && passive.statusEffects.length > 0) {
+    applyRpgStatusEffects(world, unit, target ?? null, passive.statusEffects, false);
+  }
+  if (passive.energyBonus && !unit.isEnemy) {
+    unit.energy = Math.min(100, unit.energy + Math.round(passive.energyBonus * unit.energyRegenMult));
+  }
+  if (passive.healPct && passive.healPct > 0) {
+    const antiHealMult = unit.antiHealTimer > 0 ? 0.5 : 1.0;
+    const healAmt = Math.max(
+      1,
+      Math.floor(unit.maxHP * passive.healPct * antiHealMult * (1 + (unit.healShieldPct ?? 0)))
+    );
+    unit.hp = Math.min(unit.maxHP, unit.hp + healAmt);
+    if (!unit.isEnemy && unit.heroId) {
+      ensureHeroBattleStats(world, unit.heroId).healingDone += healAmt;
+    }
+  }
+  if (passive.cleanseDebuffCount && passive.cleanseDebuffCount > 0) {
+    const allies = (unit.isEnemy ? world.enemies : world.heroes).filter((u) => u.hp > 0);
+    let cleansed = 0;
+    for (const ally of allies) {
+      const removed = StatusEffectManager.cleanseDebuffs(ally, passive.cleanseDebuffCount);
+      cleansed += removed.length;
+    }
+    if (cleansed > 0) {
+      spawnDamagePopup(world, unit.x, unit.y - 12, cleansed, false, 'ล้างดีบัฟ', true, null);
+    }
+  }
+}
+
+export function refreshTurnOrderPreview(world: CombatWorldState): void {
+  world.turnOrderPreview = TurnManager.predictTurnOrder(
+    [...world.heroes, ...world.enemies],
+    8,
+    world.activeTurnUnitId
+  );
+}
+
+export function triggerBattleStartPassives(world: CombatWorldState): void {
+  for (const h of world.heroes) {
+    triggerPassiveHook(world, h, 'onBattleStart');
+  }
+  for (const e of world.enemies) {
+    triggerPassiveHook(world, e, 'onBattleStart');
+  }
+  // Initialize Phase 2 Turn-Based Action Values & CombatController timeline for the wave
+  world.turnPhase = 'IDLE';
+  world.turnPhaseTimer = 0;
+  world.activeTurnUnitId = null;
+  world.activeActionIsQueuedSkill = false;
+  world.skillQueue = [];
+  TurnManager.initializeActionValues([...world.heroes, ...world.enemies]);
+  refreshTurnOrderPreview(world);
+}
+
+function finishUnitTurn(unit: CombatUnit): void {
+  if (!unit.turnInProgress) return;
+  unit.turnInProgress = false;
+  const prevSpd = getEffectiveTurnSpeed(unit);
+  if (unit.activeSkillCooldown > 0) {
+    unit.activeSkillCooldown = Math.max(0, unit.activeSkillCooldown - 1);
+  }
+  StatusEffectManager.processTurnEnd(unit);
+  TurnManager.rescaleActionValueForSpeed(unit, prevSpd);
+}
+
+function beginUnitTurn(world: CombatWorldState, unit: CombatUnit): { canAct: boolean } {
+  if (unit.hp <= 0) return { canAct: false };
+  unit.turnCount += 1;
+
+  const turnStart = StatusEffectManager.processTurnStart(unit);
+  for (const dot of turnStart.dotEvents) {
+    const { invulnBlocked } = applyRawHpLossWithShieldAndArchangel(
+      world,
+      unit,
+      dot.damage,
+      dot.labelThai
+    );
+    if (!invulnBlocked) {
+      if (unit.isEnemy) {
+        world.questDamageBuffer += dot.damage;
+        if (dot.sourceId && HEROES[dot.sourceId]) {
+          ensureHeroBattleStats(world, dot.sourceId).damageDealt += dot.damage;
+        }
+      }
+      unit.hitFlashTimer = Math.max(unit.hitFlashTimer, 0.08);
+      spawnDamagePopup(
+        world,
+        unit.x,
+        unit.y - 6,
+        dot.damage,
+        false,
+        dot.stacks > 1 ? `${dot.labelThai}×${dot.stacks}` : dot.labelThai,
+        false,
+        null
+      );
+    }
+    if (unit.hp <= 0) {
+      resetUnitToIdle(unit);
+      return { canAct: false };
+    }
+  }
+
+  triggerPassiveHook(world, unit, 'onTurnStart');
+  if (unit.hp <= 0) {
+    resetUnitToIdle(unit);
+    return { canAct: false };
+  }
+
+  if (turnStart.isStunned || unit.stunTimer > 0) {
+    spawnDamagePopup(world, unit.x, unit.y - 8, 0, false, 'STUNNED · ข้ามเทิร์น', false, 'ติดสตั๊น!');
+    unit.turnInProgress = true;
+    finishUnitTurn(unit);
+    return { canAct: false };
+  }
+
+  unit.turnInProgress = true;
+  return { canAct: true };
+}
+
 function computeDamage(
   world: CombatWorldState,
   attacker: CombatUnit,
   defender: CombatUnit,
   skillMult: number,
-  defIgnore = 0
+  defIgnore = 0,
+  skill?: SkillDefinition
 ) {
-  const { multiplier: elemMult, note } = getElementMultiplier(attacker.element, defender.element);
-  const effectiveCritRate = Math.min(
-    1,
-    attacker.critRate + (attacker.atkBuffTimer > 0 ? attacker.critRateBuffAdd : 0)
-  );
-  const isCrit = Math.random() <= effectiveCritRate;
-  const effectiveCritDmg =
-    attacker.critDamage + (attacker.atkBuffTimer > 0 ? attacker.critDmgBuffAdd : 0);
-  const critMult = isCrit ? effectiveCritDmg : 1.0;
-  const effectiveAtk =
-    attacker.atkBuffTimer > 0 ? attacker.atk * (1 + attacker.atkBuffPct) : attacker.atk;
-
   // ShadowMonarch 3-Piece Set Passive: Ignore 30% Target DEF
   const shadowIgnore = !attacker.isEnemy && attacker.activeGearSet === 'ShadowMonarch' ? 0.3 : 0;
-  const totalDefIgnore = Math.max(0, Math.min(0.9, defIgnore + shadowIgnore));
 
   // Astraea Passive (สมดุลแห่งสวรรค์): +15% Team DEF while Astraea is alive
   const hasAstraeaDefAura =
     !defender.isEnemy &&
     world.heroes.some((h) => h.hp > 0 && h.heroId === 'AstraeaGoddess');
-  const astraeaDefMult = hasAstraeaDefAura ? 1.15 : 1.0;
+  const legacyDefBreakMult =
+    !StatusEffectManager.hasStatus(defender, 'DEF_DOWN') && defender.defBreakTimer > 0
+      ? Math.max(0.4, 1 - (defender.defBreakPct || 0.3))
+      : 1.0;
+  const defenderDefMultiplier = (hasAstraeaDefAura ? 1.15 : 1.0) * legacyDefBreakMult;
 
-  // DEF Break status (Dark Boss -30% DEF or Lin Yuexin -20% DEF) stacks with DEF Ignore
-  const defBreakMult =
-    defender.defBreakTimer > 0 ? Math.max(0.4, 1 - (defender.defBreakPct || 0.3)) : 1.0;
-  const effectiveDef = Math.max(0, defender.def * astraeaDefMult * defBreakMult * (1 - totalDefIgnore));
-  // Percentage-based armor mitigation: rawAtk * (1000 / (1000 + effectiveDef)) with a 15% minimum floor
-  const rawAtk = effectiveAtk * skillMult;
-  const mitigatedDamage = Math.max(rawAtk * (1000 / (1000 + effectiveDef)), rawAtk * 0.15);
-  const variance = 0.94 + Math.random() * 0.12;
+  // Legacy temporary ATK / Crit buffs only apply if not already represented in StatusEffectManager
+  const legacyAtkMult =
+    !StatusEffectManager.hasStatus(attacker, 'ATK_UP') && attacker.atkBuffTimer > 0
+      ? 1 + attacker.atkBuffPct
+      : 1.0;
+  const extraCritRate =
+    !StatusEffectManager.hasStatus(attacker, 'CRIT_UP') && attacker.atkBuffTimer > 0
+      ? attacker.critRateBuffAdd
+      : 0;
+  const extraCritDmg = attacker.atkBuffTimer > 0 ? attacker.critDmgBuffAdd : 0;
 
-  // VanguardIron 2-Piece Set Passive: -10% damage taken during first 10s of each wave
+  // VanguardIron 2-Piece Set Passive & Tank Gear DMG Reduction %
   const vanguardDmgMult =
     !defender.isEnemy && defender.activeGearSet === 'VanguardIron' && world.waveElapsed <= 10
       ? 0.9
       : 1.0;
-
-  // Tank Gear Damage Reduction % (capped at 55%)
   const gearDmgReductionMult = !defender.isEnemy
     ? 1 - Math.min(0.55, Math.max(0, defender.dmgReductionPct ?? 0))
     : 1.0;
 
-  const damage = Math.max(
-    1,
-    Math.floor(
-      mitigatedDamage *
-        elemMult *
-        critMult *
-        vanguardDmgMult *
-        gearDmgReductionMult *
-        variance
-    )
-  );
-  return { damage, isCrit, note };
+  const resolvedSkill: SkillDefinition = skill ?? attacker.characterData.skills.basicAttack;
+
+  const calc = CombatCalculator.calculateDamage(attacker, defender, resolvedSkill, {
+    extraDefIgnore: defIgnore + shadowIgnore,
+    extraCritRate,
+    extraCritDmg,
+    externalDamageMultiplier: legacyAtkMult * vanguardDmgMult * gearDmgReductionMult,
+    defenderDefMultiplier,
+    multiplierOverride: skillMult,
+  });
+
+  return {
+    damage: calc.finalDamage,
+    isCrit: calc.isCrit,
+    note: calc.elementNote,
+    triggeredSynergies: calc.triggeredSynergies,
+    bonusStatusesToApply: calc.bonusStatusesToApply,
+  };
 }
 
 function spawnImpactBurst(
@@ -1703,11 +2070,12 @@ function applyRawHpLossWithShieldAndArchangel(
     ensureHeroBattleStats(world, target.heroId).damageTaken += remainingDmg;
   }
 
-  if (target.shieldHp > 0 && remainingDmg > 0) {
-    const absorbed = Math.min(target.shieldHp, remainingDmg);
-    target.shieldHp = Math.max(0, target.shieldHp - absorbed);
-    remainingDmg -= absorbed;
-    shieldNote = target.shieldHp > 0 ? 'โล่แสงป้องกัน' : 'โล่แตก!';
+  if (remainingDmg > 0 && (target.shieldHp > 0 || StatusEffectManager.hasStatus(target, 'SHIELD'))) {
+    const shieldRes = StatusEffectManager.absorbShield(target, remainingDmg);
+    if (shieldRes.absorbed > 0) {
+      remainingDmg = shieldRes.remainingDamage;
+      shieldNote = shieldRes.shieldBroken ? 'โล่แตก!' : 'โล่แสงป้องกัน';
+    }
   }
 
   const wasAlive = target.hp > 0;
@@ -1721,12 +2089,15 @@ function applyRawHpLossWithShieldAndArchangel(
     // CelestialArchangel 3-Piece Set Passive: Survive first fatal hit with 35% Max HP Shield + 1.5s Invuln
     target.archangelReviveUsed = true;
     target.hp = Math.max(1, Math.floor(target.maxHP * 0.01));
+    const shieldRes = StatusEffectManager.applyStatus(
+      target,
+      { type: 'SHIELD', duration: 2, value: 0.35, applyTo: 'SELF' },
+      target
+    );
     const shieldAmt = Math.max(
       1,
-      Math.floor(target.maxHP * 0.35 * (1 + (target.healShieldPct ?? 0)))
+      Math.floor(shieldRes.instance?.value ?? target.maxHP * 0.35 * (1 + (target.healShieldPct ?? 0)))
     );
-    target.shieldHp = shieldAmt;
-    target.maxShieldHp = shieldAmt;
     target.invulnTimer = 1.5;
     if (target.heroId) {
       ensureHeroBattleStats(world, target.heroId).healingDone += shieldAmt;
@@ -1763,7 +2134,9 @@ function applyImpactDamage(
   castKind: CastKind,
   isMelee: boolean,
   defIgnore = 0,
-  skillLabel: string | null = null
+  skillLabel: string | null = null,
+  rpgSkill?: SkillDefinition,
+  applySkillStatuses = true
 ) {
   if (target.hp <= 0) return;
 
@@ -1781,7 +2154,21 @@ function applyImpactDamage(
   const isUltimate = castKind === 'ULTIMATE';
   const isSkill = castKind === 'SKILL';
   const targetHpRatioBefore = target.hp / Math.max(1, target.maxHP);
-  const { damage, isCrit, note } = computeDamage(world, attacker, target, skillMult, defIgnore);
+  const resolvedSkill =
+    rpgSkill ??
+    (isUltimate
+      ? attacker.characterData.skills.ultimate
+      : isSkill
+        ? attacker.characterData.skills.activeSkill
+        : attacker.characterData.skills.basicAttack);
+  const { damage, isCrit, note, triggeredSynergies, bonusStatusesToApply } = computeDamage(
+    world,
+    attacker,
+    target,
+    skillMult,
+    defIgnore,
+    resolvedSkill
+  );
 
   const wasAlive = target.hp > 0;
   const { shieldNote } = applyRawHpLossWithShieldAndArchangel(world, target, damage, note);
@@ -1791,10 +2178,29 @@ function applyImpactDamage(
     world.questDamageBuffer += damage;
   }
 
+  // Apply standardized RPG skill status effects & conditional synergy bonus statuses
+  if (applySkillStatuses) {
+    if (resolvedSkill.statusEffects && resolvedSkill.statusEffects.length > 0) {
+      applyRpgStatusEffects(world, attacker, target, resolvedSkill.statusEffects);
+    }
+    if (bonusStatusesToApply.length > 0) {
+      applyRpgStatusEffects(world, attacker, target, bonusStatusesToApply);
+    }
+    triggerPassiveHook(world, attacker, 'onAttack', target);
+    if (target.hp > 0) {
+      triggerPassiveHook(world, target, 'onDamaged', attacker);
+    }
+  }
+
   // SunfirePaladin 3-Piece Set Passive: Crits deal extra burn damage equal to 25% of hero's ATK
   if (!attacker.isEnemy && isCrit && attacker.activeGearSet === 'SunfirePaladin' && target.hp > 0) {
     const sunfireBurn = Math.max(1, Math.floor(attacker.atk * 0.25));
     applyRawHpLossWithShieldAndArchangel(world, target, sunfireBurn, null);
+    StatusEffectManager.applyStatus(
+      target,
+      { type: 'BURN', duration: 2, value: 0.25, stacks: 1, applyTo: 'TARGET' },
+      attacker
+    );
     if (attacker.heroId) {
       ensureHeroBattleStats(world, attacker.heroId).damageDealt += sunfireBurn;
     }
@@ -1836,13 +2242,17 @@ function applyImpactDamage(
     soundFX.playVictoryFanfare();
   }
 
-  if (castKind === 'NORMAL') {
-    if (!attacker.isEnemy && attacker.hp > 0) {
-      attacker.energy = Math.min(100, attacker.energy + Math.round(24 * attacker.energyRegenMult));
+  // Standardized Phase 2 Energy Generation:
+  // Basic Attack = +20 Energy, Active Skill = +30 Energy, Taking Damage = +10 Energy
+  if (applySkillStatuses) {
+    if (castKind === 'NORMAL' && !attacker.isEnemy && attacker.hp > 0) {
+      attacker.energy = Math.min(100, attacker.energy + Math.round(20 * attacker.energyRegenMult));
+    } else if (castKind === 'SKILL' && !attacker.isEnemy && attacker.hp > 0) {
+      attacker.energy = Math.min(100, attacker.energy + Math.round(30 * attacker.energyRegenMult));
     }
-    if (!target.isEnemy && target.hp > 0) {
-      target.energy = Math.min(100, target.energy + Math.round(12 * target.energyRegenMult));
-    }
+  }
+  if (damage > 0 && !target.isEnemy && target.hp > 0) {
+    target.energy = Math.min(100, target.energy + Math.round(10 * target.energyRegenMult));
   }
 
   // Boss Rage Gauge fills when taking hits too!
@@ -1856,8 +2266,9 @@ function applyImpactDamage(
   target.hitJitterX = target.facing === 'right' ? -6 : 6;
 
   const elemColor = ELEMENT_INFO[attacker.element].colorHex;
+  const displaySkillLabel = skillLabel ?? (triggeredSynergies.length > 0 ? triggeredSynergies[0] : null);
   spawnImpactBurst(world, target.x, target.y - 2, elemColor, castKind);
-  spawnDamagePopup(world, target.x, target.y, damage, isCrit, shieldNote, false, skillLabel);
+  spawnDamagePopup(world, target.x, target.y, damage, isCrit, shieldNote, false, displaySkillLabel);
 
   if (isMelee && !isUltimate) {
     soundFX.playMeleeSlash(isCrit || isSkill);
@@ -1938,14 +2349,17 @@ function executeMassiveUltimateRelease(
           'ULTIMATE',
           true,
           phoenixDefIgnore,
-          hitIdx === 0 ? 'ทะยานฟ้า!' : null
+          hitIdx === 0 ? 'ทะยานฟ้า!' : null,
+          action.rpgSkill ?? unit.characterData.skills.ultimate,
+          hitIdx === 0
         );
       }
       if (tgt.hp > 0) {
-        tgt.burnTimer = Math.max(tgt.burnTimer, 4.0);
-        tgt.burnDps = Math.max(tgt.burnDps, Math.max(30, Math.floor(unit.atk * 0.72)));
-        tgt.burnTickAccum = 0.4;
-        tgt.burnSourceHeroId = unit.heroId ?? null;
+        StatusEffectManager.applyStatus(
+          tgt,
+          { type: 'BURN', duration: 3, value: 0.55, stacks: 2, applyTo: 'TARGET' },
+          unit
+        );
       }
       continue;
     }
@@ -1962,7 +2376,9 @@ function executeMassiveUltimateRelease(
         'ULTIMATE',
         true,
         action.defIgnore,
-        'คมเขี้ยวราชันย์เงา!'
+        'คมเขี้ยวราชันย์เงา!',
+        action.rpgSkill ?? unit.characterData.skills.ultimate,
+        true
       );
       if (tgt.hp > 0) {
         applyImpactDamage(
@@ -1973,7 +2389,9 @@ function executeMassiveUltimateRelease(
           'ULTIMATE',
           true,
           Math.max(action.defIgnore, 0.3),
-          'ทหารเงาจู่โจม!'
+          'ทหารเงาจู่โจม!',
+          action.rpgSkill ?? unit.characterData.skills.ultimate,
+          false
         );
       }
       continue;
@@ -1993,28 +2411,27 @@ function executeMassiveUltimateRelease(
           ? 'เกราะแตก -20%!'
           : vfxType === 'GodKamehamehaUltimate'
             ? 'เทพเจ้าคลื่นเต่า!'
-            : null
+            : null,
+      action.rpgSkill ?? unit.characterData.skills.ultimate,
+      true
     );
     if (vfxType === 'AbsoluteGeassSigil' && tgt.hp > 0) {
-      tgt.stunTimer = Math.max(tgt.stunTimer, 2.2);
+      tgt.stunTimer = Math.max(tgt.stunTimer, 1.4);
+      StatusEffectManager.applyStatus(tgt, { type: 'STUN', duration: 1, value: 1, applyTo: 'TARGET' }, unit);
     }
     if (vfxType === 'GodKamehamehaUltimate' && tgt.hp > 0) {
-      tgt.stunTimer = Math.max(tgt.stunTimer, 1.15);
+      tgt.stunTimer = Math.max(tgt.stunTimer, 1.0);
+      StatusEffectManager.applyStatus(tgt, { type: 'STUN', duration: 1, value: 1, applyTo: 'TARGET' }, unit);
     }
     if (vfxType === 'AutonomousKamehameha' && tgt.hp > 0) {
-      tgt.stunTimer = Math.max(tgt.stunTimer, 1.4);
+      tgt.stunTimer = Math.max(tgt.stunTimer, 1.0);
+      StatusEffectManager.applyStatus(tgt, { type: 'STUN', duration: 1, value: 1, applyTo: 'TARGET' }, unit);
     }
     if (vfxType === 'CrescentLotusSwordDance' && tgt.hp > 0) {
-      // Lin Yuexin Ultimate: Reduce all enemies' DEF by 20% for 5 seconds
-      tgt.defBreakTimer = Math.max(tgt.defBreakTimer, 5.0);
-      tgt.defBreakPct = Math.max(tgt.defBreakPct || 0, 0.2);
+      StatusEffectManager.applyStatus(tgt, { type: 'DEF_DOWN', duration: 3, value: 0.2, applyTo: 'TARGET' }, unit);
     }
     if (vfxType === 'SolarEclipseCataclysm' && tgt.hp > 0) {
-      // Aurelia (SSR) Ultimate: Inflict blazing Solar Burn DoT for 4s
-      tgt.burnTimer = Math.max(tgt.burnTimer, 4.0);
-      tgt.burnDps = Math.max(tgt.burnDps, Math.max(16, Math.floor(unit.atk * 0.42)));
-      tgt.burnTickAccum = 0.4;
-      tgt.burnSourceHeroId = unit.heroId ?? null;
+      StatusEffectManager.applyStatus(tgt, { type: 'BURN', duration: 3, value: 0.42, stacks: 1, applyTo: 'TARGET' }, unit);
     }
   }
 
@@ -2055,20 +2472,19 @@ function executeMassiveUltimateRelease(
     );
   }
 
-  // Aurelia's Solar Eclipse Cataclysm: Boost entire team's Skill/ATK DMG by +20% for 6s
+  // Aurelia's Solar Eclipse Cataclysm: Boost entire team's Skill/ATK DMG by +20% for 3 turns
   if (vfxType === 'SolarEclipseCataclysm') {
     const allies = unit.isEnemy ? world.enemies : world.heroes;
     for (const ally of allies) {
       if (ally.hp > 0) {
-        ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 6.0);
-        ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.2);
+        StatusEffectManager.applyStatus(ally, { type: 'ATK_UP', duration: 3, value: 0.2, applyTo: 'ALL_ALLIES' }, unit);
         spawnDamagePopup(
           world,
           ally.x,
           ally.y - 8,
           20,
           false,
-          'สกิล+20%',
+          'ATK+20%',
           true,
           'สุริยคราส!'
         );
@@ -2083,10 +2499,12 @@ function executeMassiveUltimateRelease(
       const lowestAlly = allies.reduce((best, cur) =>
         cur.hp / Math.max(1, cur.maxHP) < best.hp / Math.max(1, best.maxHP) ? cur : best
       );
-      const shieldBonusMult = 1 + (unit.healShieldPct ?? 0);
-      const shieldAmt = Math.max(1, Math.floor(lowestAlly.maxHP * 0.25 * shieldBonusMult));
-      lowestAlly.shieldHp = Math.min(lowestAlly.maxHP, lowestAlly.shieldHp + shieldAmt);
-      lowestAlly.maxShieldHp = Math.max(lowestAlly.maxShieldHp, lowestAlly.shieldHp);
+      const shieldRes = StatusEffectManager.applyStatus(
+        lowestAlly,
+        { type: 'SHIELD', duration: 2, value: 0.25, applyTo: 'LOWEST_ALLY' },
+        unit
+      );
+      const shieldAmt = Math.max(1, Math.floor(shieldRes.instance?.value ?? lowestAlly.maxHP * 0.25));
       if (!unit.isEnemy && unit.heroId) {
         ensureHeroBattleStats(world, unit.heroId).healingDone += shieldAmt;
       }
@@ -2103,13 +2521,14 @@ function executeMassiveUltimateRelease(
     }
   }
 
-  // Lelouch's Absolute Geass Tactical Command: Boost entire team's ATK +35% & Crit DMG +45% for 6s
+  // Lelouch's Absolute Geass Tactical Command: Boost entire team's ATK +35%, Crit Rate +20% & Crit DMG +45%
   if (vfxType === 'AbsoluteGeassSigil') {
     const allies = unit.isEnemy ? world.enemies : world.heroes;
     for (const ally of allies) {
       if (ally.hp > 0) {
+        StatusEffectManager.applyStatus(ally, { type: 'ATK_UP', duration: 3, value: 0.35, applyTo: 'ALL_ALLIES' }, unit);
+        StatusEffectManager.applyStatus(ally, { type: 'CRIT_UP', duration: 3, value: 0.2, applyTo: 'ALL_ALLIES' }, unit);
         ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 6.0);
-        ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.35);
         ally.critDmgBuffAdd = Math.max(ally.critDmgBuffAdd, 0.45);
         spawnDamagePopup(
           world,
@@ -2125,7 +2544,7 @@ function executeMassiveUltimateRelease(
     }
   }
 
-  // Astraea's Celestial Scales of Judgment: Balanced Team Burst Heal (~35% toned down) + Light Shield + Team ATK & Crit Rate +25% for 6s
+  // Astraea's Celestial Scales of Judgment: Balanced Team Burst Heal + Light Shield + Team ATK & Crit Rate +25%
   if (vfxType === 'CelestialScalesOfJudgment') {
     const allies = unit.isEnemy ? world.enemies : world.heroes;
     const healPowerMult = 1 + (unit.healShieldPct ?? 0);
@@ -2141,13 +2560,14 @@ function executeMassiveUltimateRelease(
       );
       ally.hp = Math.min(ally.maxHP, ally.hp + burstHeal);
 
-      const shieldAmt = Math.max(1, Math.floor(ally.maxHP * 0.15 * healPowerMult));
-      ally.shieldHp = Math.min(ally.maxHP, ally.shieldHp + shieldAmt);
-      ally.maxShieldHp = Math.max(ally.maxShieldHp, ally.shieldHp);
-
-      ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 6.0);
-      ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.25);
-      ally.critRateBuffAdd = Math.max(ally.critRateBuffAdd, 0.25);
+      const shieldRes = StatusEffectManager.applyStatus(
+        ally,
+        { type: 'SHIELD', duration: 2, value: 0.15, applyTo: 'ALL_ALLIES' },
+        unit
+      );
+      const shieldAmt = Math.max(1, Math.floor(shieldRes.instance?.value ?? ally.maxHP * 0.15 * healPowerMult));
+      StatusEffectManager.applyStatus(ally, { type: 'ATK_UP', duration: 3, value: 0.25, applyTo: 'ALL_ALLIES' }, unit);
+      StatusEffectManager.applyStatus(ally, { type: 'CRIT_UP', duration: 3, value: 0.25, applyTo: 'ALL_ALLIES' }, unit);
 
       if (!unit.isEnemy && unit.heroId) {
         ensureHeroBattleStats(world, unit.heroId).healingDone += burstHeal + shieldAmt;
@@ -2278,8 +2698,11 @@ function executeBossSpecialRelease(
         'กรงเล็บกลืนดารา!'
       );
       if (cleaveTarget.hp > 0) {
-        cleaveTarget.defBreakTimer = Math.max(cleaveTarget.defBreakTimer, 4.0);
-        cleaveTarget.defBreakPct = Math.max(cleaveTarget.defBreakPct || 0, 0.25);
+        StatusEffectManager.applyStatus(
+          cleaveTarget,
+          { type: 'DEF_DOWN', duration: 2, value: 0.25, applyTo: 'TARGET' },
+          boss
+        );
       }
       world.bossSkillVfx.push({
         id: world.nextVfxId++,
@@ -2300,29 +2723,41 @@ function executeBossSpecialRelease(
   let chosenTargets: CombatUnit[] = [];
 
   if (elem === 'Fire') {
-    // Fire: พายุอุกกาบาตเผาผลาญ — 3 blazing meteors + Burn DoT 3s
+    // Fire: พายุอุกกาบาตเผาผลาญ — 3 blazing meteors + Burn DoT
     chosenTargets = aliveHeroes.slice(0, 3);
     for (const tgt of chosenTargets) {
       applyImpactDamage(world, boss, tgt, 1.4, 'SKILL', false, 0, 'อุกกาบาต!');
-      tgt.burnTimer = 3.0;
-      tgt.burnDps = Math.max(12, Math.floor(boss.atk * 0.36));
-      tgt.burnTickAccum = 0.55;
+      StatusEffectManager.applyStatus(
+        tgt,
+        { type: 'BURN', duration: 2, value: 0.36, stacks: 1, applyTo: 'TARGET' },
+        boss
+      );
     }
   } else if (elem === 'Water') {
-    // Water: คุกวังวนน้ำลึก — Swirling whirlpools on frontline + Slow (-25% ASPD for 3.5s)
+    // Water: คุกวังวนน้ำลึก — Swirling whirlpools on frontline + Slow & ATK_DOWN
     const sortedFront = [...aliveHeroes].sort((a, b) => b.x - a.x);
     chosenTargets = sortedFront.slice(0, 2);
     for (const tgt of chosenTargets) {
       applyImpactDamage(world, boss, tgt, 1.38, 'SKILL', false, 0, 'ช้าลง -25%');
       tgt.slowTimer = 3.5;
+      StatusEffectManager.applyStatus(
+        tgt,
+        { type: 'ATK_DOWN', duration: 2, value: 0.18, applyTo: 'TARGET' },
+        boss
+      );
     }
   } else if (elem === 'Wind') {
-    // Wind: กรงเล็บพายุหมุน — Twin emerald mini-tornadoes on backline + Blind (-25% Accuracy for 3s)
+    // Wind: กรงเล็บพายุหมุน — Twin emerald mini-tornadoes on backline + Blind & SHOCK
     const sortedBack = [...aliveHeroes].sort((a, b) => a.x - b.x);
     chosenTargets = sortedBack.slice(0, 2);
     for (const tgt of chosenTargets) {
       applyImpactDamage(world, boss, tgt, 1.38, 'SKILL', false, 0, 'ตาบอด -25%');
       tgt.blindTimer = 3.0;
+      StatusEffectManager.applyStatus(
+        tgt,
+        { type: 'SHOCK', duration: 2, value: 0.32, stacks: 1, applyTo: 'TARGET' },
+        boss
+      );
     }
   } else if (elem === 'Light') {
     // Light: วงแหวนผนึกศักดิ์สิทธิ์ — Golden light prism on highest-ATK ally (Silence 2.5s) + 15% Max HP Light Shield on Boss
@@ -2332,17 +2767,23 @@ function executeBossSpecialRelease(
       applyImpactDamage(world, boss, tgt, 1.5, 'SKILL', false, 0, 'ใบ้ 2.5วิ!');
       tgt.silenceTimer = 2.5;
     }
-    const shieldAmt = Math.floor(boss.maxHP * 0.15);
-    boss.shieldHp = shieldAmt;
-    boss.maxShieldHp = shieldAmt;
+    const shieldRes = StatusEffectManager.applyStatus(
+      boss,
+      { type: 'SHIELD', duration: 2, value: 0.15, applyTo: 'SELF' },
+      boss
+    );
+    const shieldAmt = Math.floor(shieldRes.instance?.value ?? boss.maxHP * 0.15);
     spawnDamagePopup(world, boss.x, boss.y - 10, shieldAmt, false, 'โล่แสง 15%', true, 'โล่ศักดิ์สิทธิ์!');
   } else {
-    // Dark: คำสาปสุริยคราส — Dark mist across all allies: DEF Break (-30% DEF) & Anti-Heal (-50% Healing) for 4s
+    // Dark: คำสาปสุริยคราส — Dark mist across all allies: DEF Break (-30% DEF) & Anti-Heal (-50% Healing)
     chosenTargets = aliveHeroes;
     for (const tgt of chosenTargets) {
       applyImpactDamage(world, boss, tgt, 1.25, 'SKILL', false, 0, 'เกราะแตก·ตัดฮีล');
-      tgt.defBreakTimer = Math.max(tgt.defBreakTimer, 4.0);
-      tgt.defBreakPct = Math.max(tgt.defBreakPct || 0, 0.3);
+      StatusEffectManager.applyStatus(
+        tgt,
+        { type: 'DEF_DOWN', duration: 2, value: 0.3, applyTo: 'TARGET' },
+        boss
+      );
       tgt.antiHealTimer = 4.0;
     }
   }
@@ -2359,37 +2800,120 @@ function executeBossSpecialRelease(
   });
 }
 
-// Initiate Hero Energy Ability when Energy >= 100 — STRICTLY BRANCHES BY RARITY:
-// - Case A (< UR: R / SR / SSR): Fast 0.60s Active Skill ("ปล่อยสกิล") — NO Cut-in, NO Dim, NO Screen Shake!
-// - Case B (UR ONLY: Jinwoo, Rimuru, Gojo, Killua, Sasuke): Dramatic 1.30s True Ultimate ("ท่าอัลติ") + Left Cut-in + Dim!
-export function triggerHeroUltimate(
+let skillQueueCounter = 1;
+
+/**
+ * Enqueue a hero's ready Active Skill (cooldown === 0) or Ultimate (energy >= energyCost)
+ * into the 3-slot tactical Skill Queue so it executes cleanly between turns with zero animation overlap.
+ */
+export function enqueueHeroSkill(
   world: CombatWorldState,
   slotIndex: number,
-  onCutIn?: (payload: UltimateCutInCallbackPayload) => void,
-  forceInterruptNormal = false
+  skillType: QueuedSkillSlotType,
+  isAuto = false
 ): boolean {
+  if (world.skillQueue.length >= MAX_SKILL_QUEUE_SIZE) return false;
   const hero = world.heroes.find((h) => h.slotIndex === slotIndex);
-  if (!hero || hero.hp <= 0 || hero.energy < 100) return false;
-  if (hero.silenceTimer > 0) return false; // Blocked by Light Boss Silence!
-  if (hero.state !== 'IDLE') {
-    if (forceInterruptNormal && hero.castKind === 'NORMAL' && hero.stunTimer <= 0) {
-      hero.x = hero.homeX;
-      hero.y = hero.homeY;
-      hero.state = 'IDLE';
-      hero.stateTimer = 0;
-      hero.stateDuration = 0;
-      hero.pendingAction = null;
-      hero.isUltimateStrike = false;
-      hero.rangedRecoilX = 0;
-    } else {
-      return false;
-    }
+  if (!hero || hero.hp <= 0) return false;
+  if (hero.silenceTimer > 0) return false;
+  if (StatusEffectManager.hasStatus(hero, 'STUN') || hero.stunTimer > 0) return false;
+
+  const skill =
+    skillType === 'ULTIMATE'
+      ? hero.characterData.skills.ultimate
+      : hero.characterData.skills.activeSkill;
+
+  if (skillType === 'ULTIMATE') {
+    const cost = skill.energyCost ?? 100;
+    if (hero.energy < cost) return false;
+  } else {
+    if (hero.activeSkillCooldown > 0) return false;
   }
+
+  // Avoid duplicate entry for the same unit & skill slot
+  const duplicate = world.skillQueue.some(
+    (entry) => entry.unitId === hero.unitId && entry.skillType === skillType
+  );
+  if (duplicate) return false;
+
+  world.skillQueue.push({
+    id: `sq_${skillQueueCounter++}`,
+    unitId: hero.unitId,
+    heroId: hero.heroId || 'GoldenWarrior',
+    slotIndex: hero.slotIndex,
+    skillType,
+    skillNameThai:
+      skillType === 'ULTIMATE'
+        ? hero.ultimateNameThai || skill.nameThai
+        : skill.nameThai,
+    heroNameThai: hero.nameThai,
+    element: hero.element,
+    spriteRow: hero.spriteRow,
+    isAuto,
+  });
+  return true;
+}
+
+export function dequeueHeroSkill(world: CombatWorldState, queueId: string): boolean {
+  const idx = world.skillQueue.findIndex((e) => e.id === queueId);
+  if (idx === -1) return false;
+  world.skillQueue.splice(idx, 1);
+  return true;
+}
+
+function launchHeroActiveSkillNow(
+  world: CombatWorldState,
+  hero: CombatUnit,
+  target: CombatUnit
+): boolean {
+  const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
+  if (hero.hp <= 0 || aliveEnemies.length === 0) return false;
+  const activeSkillDef = hero.characterData.skills.activeSkill;
+  const isRanged = hero.attackType === 'Ranged';
+  const isAoe = activeSkillDef.targetType === 'ALL_ENEMIES';
+  const actualTarget = target.hp > 0 ? target : aliveEnemies[0];
+
+  hero.activeSkillCooldown = Math.max(1, activeSkillDef.cooldown ?? 3);
+  hero.state = 'WINDUP';
+  hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC;
+  hero.stateTimer = ACTIVE_SKILL_WINDUP_SEC;
+  hero.busyElapsed = 0;
+  hero.castKind = 'SKILL';
+  hero.isUltimateStrike = false;
+  hero.pendingAction = {
+    kind: isRanged ? 'RANGED_SKILL' : 'MELEE_SKILL',
+    castKind: 'SKILL',
+    targetUnitId: actualTarget.unitId,
+    allTargetIds: isAoe ? aliveEnemies.map((e) => e.unitId) : [actualTarget.unitId],
+    skillMult: activeSkillDef.multiplier,
+    defIgnore: activeSkillDef.defIgnore ?? 0,
+    isUltimate: false,
+    isLinePierce: isAoe,
+    teamHeal: Boolean(activeSkillDef.healRatio && activeSkillDef.healRatio > 0),
+    rpgSkill: activeSkillDef,
+  };
+  return true;
+}
+
+function launchHeroUltimateNow(
+  world: CombatWorldState,
+  hero: CombatUnit,
+  onCutIn?: (payload: UltimateCutInCallbackPayload) => void,
+  preferredTarget?: CombatUnit
+): boolean {
+  if (!hero || hero.hp <= 0 || hero.energy < 100) return false;
+  if (hero.silenceTimer > 0) return false;
+  if (StatusEffectManager.hasStatus(hero, 'STUN') || hero.stunTimer > 0) return false;
+  if (hero.state !== 'IDLE') return false;
 
   const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
   if (aliveEnemies.length === 0) return false;
 
-  const primaryTarget = aliveEnemies[0];
+  const ultSkillDef = hero.characterData.skills.ultimate;
+  const primaryTarget =
+    preferredTarget && preferredTarget.hp > 0
+      ? preferredTarget
+      : AutoBattleAI.selectTacticalEnemyTarget(hero, aliveEnemies, ultSkillDef);
   const allTargetIds = aliveEnemies.map((e) => e.unitId);
   const effectiveSkillMult = hero.ultimateMultiplier * (1 + hero.ultDmgBonus);
   const vfx = hero.ultimateVfx || 'FireDragonWave';
@@ -2409,10 +2933,9 @@ export function triggerHeroUltimate(
   hero.busyElapsed = 0;
 
   // ==================== CASE A: < UR (R / SR / SSR) -> ACTIVE SKILL (0.60s) ====================
-  // Note: Aurelia (SSR) SolarEclipseCataclysm enters Case B for her signature AoE Solar Meteor Ultimate!
   if (hero.rarity !== 'UR' && hero.rarity !== 'SECRET' && vfx !== 'SolarEclipseCataclysm') {
     hero.state = 'WINDUP';
-    hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC; // 0.14s brief elemental spark (NO magic circle, NO dim, NO cut-in)
+    hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC;
     hero.stateTimer = ACTIVE_SKILL_WINDUP_SEC;
     hero.castKind = 'SKILL';
     hero.isUltimateStrike = false;
@@ -2424,14 +2947,14 @@ export function triggerHeroUltimate(
       targetUnitId: primaryTarget.unitId,
       allTargetIds: isLinePierce ? allTargetIds.slice(0, 2) : [primaryTarget.unitId],
       skillMult: effectiveSkillMult,
-      defIgnore: 0,
+      defIgnore: ultSkillDef.defIgnore ?? 0,
       isUltimate: false,
       isLinePierce,
       ultimateVfx: vfx,
       teamHeal: hero.ultimateTargetType === 'TeamHealAndStrike',
+      rpgSkill: ultSkillDef,
     };
 
-    // Signature procedural Web Audio skill sound for SR / SSR skills
     if (hero.rarity !== 'R') {
       soundFX.playHeroSkillSfx({
         heroId: hero.heroId,
@@ -2459,12 +2982,11 @@ export function triggerHeroUltimate(
 
   // ==================== CASE B: UR ONLY -> TRUE ULTIMATE (1.30s) ====================
   hero.state = 'WINDUP';
-  hero.stateDuration = ULTIMATE_WINDUP_SEC; // 0.42s dramatic dim + spinning magic circle + rising aura
+  hero.stateDuration = ULTIMATE_WINDUP_SEC;
   hero.stateTimer = ULTIMATE_WINDUP_SEC;
   hero.castKind = 'ULTIMATE';
   hero.isUltimateStrike = true;
 
-  // Trigger dramatic battlefield dim (rgba(5, 5, 18, 0.58)) for full 1.30s sequence
   world.ultDimDuration = ULTIMATE_DIM_TOTAL_SEC;
   world.ultDimTimer = ULTIMATE_DIM_TOTAL_SEC;
   world.ultCasterUnitId = hero.unitId;
@@ -2475,10 +2997,11 @@ export function triggerHeroUltimate(
     targetUnitId: primaryTarget.unitId,
     allTargetIds,
     skillMult: effectiveSkillMult,
-    defIgnore: hero.defIgnore || 0.25, // 25% DEF Ignore for UR True Ultimates
+    defIgnore: hero.defIgnore || ultSkillDef.defIgnore || 0.25,
     isUltimate: true,
     ultimateVfx: vfx,
     teamHeal: hero.ultimateTargetType === 'TeamHealAndStrike',
+    rpgSkill: ultSkillDef,
   };
 
   soundFX.playHeroSkillSfx({
@@ -2498,6 +3021,17 @@ export function triggerHeroUltimate(
     });
   }
   return true;
+}
+
+// Manual Ultimate trigger (hero portrait click or hotkey 1-5):
+// Enqueues the hero's Ultimate into the 3-slot Skill Queue so animations never overlap!
+export function triggerHeroUltimate(
+  world: CombatWorldState,
+  slotIndex: number,
+  _onCutIn?: (payload: UltimateCutInCallbackPayload) => void,
+  _forceInterruptNormal = false
+): boolean {
+  return enqueueHeroSkill(world, slotIndex, 'ULTIMATE', false);
 }
 
 // Transition out of WINDUP:
@@ -2590,15 +3124,16 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
       castKind: 'NORMAL',
       isUltimate: false,
       skillMult: action.skillMult,
-      defIgnore: 0,
+      defIgnore: action.defIgnore,
       age: 0,
       maxLife: 1.6,
       trail: [{ x: muzzle.x, y: muzzle.y }],
+      rpgSkill: action.rpgSkill,
     });
     return;
   }
 
-  // RANGED ACTIVE SKILL (< UR, e.g. GoldenWarrior SSR): Compact fast boosted skill orb (NO giant beam, NO dim, NO shake)
+  // RANGED ACTIVE SKILL (< UR or Turn-Based Active Skill): Compact fast boosted skill orb (NO giant beam, NO dim, NO shake)
   if (action.kind === 'RANGED_SKILL') {
     unit.x = unit.homeX;
     unit.y = unit.homeY;
@@ -2612,14 +3147,17 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
 
     if (!unit.isEnemy) soundFX.playRangedShot();
 
-    // Support & Utility effects for R/SR Ranged Skills (Heals, Cleanse, Team ATK/SPD Buffs)
-    if (!unit.isEnemy && action.teamHeal) {
+    const skillDef = action.rpgSkill ?? unit.characterData.skills.activeSkill;
+
+    // Support & Utility effects for Ranged Active Skills (Heals, Cleanse, Team Buffs)
+    if (!unit.isEnemy && (action.teamHeal || (skillDef.healRatio && skillDef.healRatio > 0))) {
       const isElena = unit.heroId === 'ElenaSaintess';
-      const basePct = isElena ? 0.18 : 0.12;
+      const basePct = skillDef.healRatio ?? (isElena ? 0.18 : 0.12);
       const healPowerMult = 1 + (unit.healShieldPct ?? 0);
       for (const ally of world.heroes) {
         if (ally.hp <= 0) continue;
         if (isElena) {
+          StatusEffectManager.cleanseDebuffs(ally, 2);
           ally.burnTimer = 0;
           ally.slowTimer = 0;
           ally.blindTimer = 0;
@@ -2647,7 +3185,7 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
           ally.y - 6,
           healAmt,
           false,
-          isElena ? 'ล้างดีบัฟ' : null,
+          isElena ? 'ล้างดีบัฟ' : skillDef.nameThai,
           true,
           null
         );
@@ -2655,8 +3193,7 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
     } else if (!unit.isEnemy && (unit.heroId === 'NoahBard' || unit.heroId === 'FalconSky')) {
       for (const ally of world.heroes) {
         if (ally.hp <= 0) continue;
-        ally.atkBuffTimer = Math.max(ally.atkBuffTimer, 5.0);
-        ally.atkBuffPct = Math.max(ally.atkBuffPct, 0.15);
+        StatusEffectManager.applyStatus(ally, { type: 'ATK_UP', duration: 2, value: 0.15, applyTo: 'ALL_ALLIES' }, unit);
       }
       spawnDamagePopup(world, unit.x, unit.y - 10, 15, false, 'ATK+15%', true, 'ปลุกพลังทีม!');
     }
@@ -2685,10 +3222,11 @@ function onWindupComplete(world: CombatWorldState, unit: CombatUnit) {
       isUltimate: false,
       ultimateVfx: action.ultimateVfx,
       skillMult: action.skillMult,
-      defIgnore: 0,
+      defIgnore: action.defIgnore,
       age: 0,
       maxLife: 1.6,
       trail: [{ x: muzzle.x, y: muzzle.y }],
+      rpgSkill: skillDef,
     });
     return;
   }
@@ -2812,10 +3350,22 @@ function onMeleeDashInComplete(world: CombatWorldState, unit: CombatUnit) {
       primary = alivePool[0];
     }
     if (primary) {
-      applyImpactDamage(world, unit, primary, action.skillMult, 'SKILL', true, 0, 'สกิล!');
+      const skillDef = action.rpgSkill ?? unit.characterData.skills.activeSkill;
+      applyImpactDamage(
+        world,
+        unit,
+        primary,
+        action.skillMult,
+        'SKILL',
+        true,
+        action.defIgnore,
+        skillDef.nameThai || 'สกิล!',
+        skillDef,
+        true
+      );
 
-      // SSR Line Pierce: strikes a second enemy behind/adjacent to the primary target
-      if (action.isLinePierce) {
+      // SSR Line Pierce or ALL_ENEMIES activeSkill: strikes a secondary enemy behind/adjacent
+      if (action.isLinePierce || skillDef.targetType === 'ALL_ENEMIES') {
         const secondary = alivePool.find((u) => u.unitId !== primary!.unitId);
         if (secondary) {
           spawnSlashArc(world, secondary.x - 10, secondary.y - 2, unit.facing, elemColor, 'SKILL');
@@ -2826,8 +3376,10 @@ function onMeleeDashInComplete(world: CombatWorldState, unit: CombatUnit) {
             action.skillMult * 0.72,
             'SKILL',
             true,
-            0,
-            'ทะลวง!'
+            action.defIgnore,
+            'ทะลวง!',
+            skillDef,
+            true
           );
         }
       }
@@ -2986,27 +3538,29 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
       unit.invulnTimer = Math.max(0, unit.invulnTimer - dt);
     }
 
-    // Status Effects Tick (Burn DoT, Slow, Blind, Silence, DEF Break, Anti-Heal)
+    // Status Effects Tick (Legacy fallback timers — Burn skips if managed by StatusEffectManager)
     if (unit.burnTimer > 0) {
       unit.burnTimer = Math.max(0, unit.burnTimer - dt);
-      unit.burnTickAccum += dt;
-      if (unit.burnTickAccum >= 0.75) {
-        unit.burnTickAccum = 0;
-        const burnDmg = Math.max(5, Math.floor(unit.burnDps * 0.75));
-        const { invulnBlocked } = applyRawHpLossWithShieldAndArchangel(world, unit, burnDmg, 'เผาไหม้');
-        if (!invulnBlocked) {
-          if (unit.isEnemy) {
-            world.questDamageBuffer += burnDmg;
-            if (unit.burnSourceHeroId) {
-              ensureHeroBattleStats(world, unit.burnSourceHeroId).damageDealt += burnDmg;
+      if (!StatusEffectManager.hasStatus(unit, 'BURN')) {
+        unit.burnTickAccum += dt;
+        if (unit.burnTickAccum >= 0.75) {
+          unit.burnTickAccum = 0;
+          const burnDmg = Math.max(5, Math.floor(unit.burnDps * 0.75));
+          const { invulnBlocked } = applyRawHpLossWithShieldAndArchangel(world, unit, burnDmg, 'เผาไหม้');
+          if (!invulnBlocked) {
+            if (unit.isEnemy) {
+              world.questDamageBuffer += burnDmg;
+              if (unit.burnSourceHeroId) {
+                ensureHeroBattleStats(world, unit.burnSourceHeroId).damageDealt += burnDmg;
+              }
             }
+            unit.hitFlashTimer = Math.max(unit.hitFlashTimer, 0.08);
+            spawnDamagePopup(world, unit.x, unit.y - 6, burnDmg, false, 'เผาไหม้', false, null);
           }
-          unit.hitFlashTimer = Math.max(unit.hitFlashTimer, 0.08);
-          spawnDamagePopup(world, unit.x, unit.y - 6, burnDmg, false, 'เผาไหม้', false, null);
-        }
-        if (unit.hp <= 0) {
-          resetUnitToIdle(unit);
-          continue;
+          if (unit.hp <= 0) {
+            resetUnitToIdle(unit);
+            continue;
+          }
         }
       }
     }
@@ -3038,6 +3592,8 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
         let cleansedAny = false;
         for (const ally of world.heroes) {
           if (ally.hp <= 0) continue;
+          const rpgCleansed = StatusEffectManager.cleanseDebuffs(ally, 1);
+          if (rpgCleansed.length > 0) cleansedAny = true;
           if (ally.stunTimer > 0) {
             ally.stunTimer = 0;
             cleansedAny = true;
@@ -3063,7 +3619,7 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
           }
         }
         if (cleansedAny) {
-          spawnDamagePopup(unit ? world : world, unit.x, unit.y - 12, 1, false, 'สมดุลสวรรค์ · ล้างดีบัฟ', true, 'ล้างดีบัฟ!');
+          spawnDamagePopup(world, unit.x, unit.y - 12, 1, false, 'สมดุลสวรรค์ · ล้างดีบัฟ', true, 'ล้างดีบัฟ!');
         }
       }
     }
@@ -3298,7 +3854,9 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
           proj.castKind,
           false,
           proj.defIgnore,
-          proj.castKind === 'SKILL' ? 'สกิล!' : null
+          proj.castKind === 'SKILL' ? (proj.rpgSkill?.nameThai || 'สกิล!') : null,
+          proj.rpgSkill,
+          true
         );
         if (proj.pierceTargetId) {
           const pierceTgt = findUnitById(world, proj.pierceTargetId);
@@ -3310,8 +3868,10 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
               proj.skillMult * 0.72,
               'SKILL',
               false,
-              0,
-              'ทะลวง!'
+              proj.defIgnore,
+              'ทะลวง!',
+              proj.rpgSkill,
+              true
             );
           }
         }
@@ -3334,7 +3894,9 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
           proj.castKind,
           false,
           proj.defIgnore,
-          proj.castKind === 'SKILL' ? 'สกิล!' : null
+          proj.castKind === 'SKILL' ? (proj.rpgSkill?.nameThai || 'สกิล!') : null,
+          proj.rpgSkill,
+          true
         );
         if (proj.pierceTargetId) {
           const pierceTgt = findUnitById(world, proj.pierceTargetId);
@@ -3346,8 +3908,10 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
               proj.skillMult * 0.72,
               'SKILL',
               false,
-              0,
-              'ทะลวง!'
+              proj.defIgnore,
+              'ทะลวง!',
+              proj.rpgSkill,
+              true
             );
           }
         }
@@ -3481,173 +4045,368 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
 
   world.pendingWaveOutcome = 'NONE';
 
-  // 7. Advance Attack Cooldowns ONLY for units currently in IDLE state (never interrupt active cycles!)
-  let urUltQueuedThisTick = world.ultDimTimer > 0.15;
-  for (const hero of aliveHeroes) {
-    if (hero.state !== 'IDLE' || hero.stunTimer > 0) continue;
+  // ==================== 7. PHASE 2 SEQUENTIAL TURN-BASED COMBAT CONTROLLER ====================
+  // Strict state machine: IDLE -> TURN_START -> EXECUTING_ACTION -> RESOLVING_VFX -> TURN_END -> NEXT_TURN
+  // Guarantees zero overlapping animations/VFX while executing queued Active/Ultimate skills cleanly between turns.
 
-    if (opts.autoBattle && hero.energy >= 100 && hero.silenceTimer <= 0) {
-      if (hero.rarity === 'UR' || hero.rarity === 'SECRET') {
-        if (!urUltQueuedThisTick) {
-          urUltQueuedThisTick = true;
-          triggerHeroUltimate(world, hero.slotIndex, opts.onCutIn);
-          continue;
-        }
-      } else {
-        // Non-UR Active Skills execute immediately without waiting for UR dim queue
-        triggerHeroUltimate(world, hero.slotIndex, opts.onCutIn);
-        continue;
+  // Prune any stale entries from the Skill Queue (dead caster, silenced, stunned, or no longer ready)
+  if (world.skillQueue.length > 0) {
+    world.skillQueue = world.skillQueue.filter((entry) => {
+      const caster = world.heroes.find((h) => h.unitId === entry.unitId);
+      if (!caster || caster.hp <= 0) return false;
+      if (caster.silenceTimer > 0) return false;
+      if (StatusEffectManager.hasStatus(caster, 'STUN') || caster.stunTimer > 0) return false;
+      if (entry.skillType === 'ULTIMATE') {
+        const cost = caster.characterData.skills.ultimate.energyCost ?? 100;
+        return caster.energy >= cost;
       }
-    }
+      return caster.activeSkillCooldown <= 0;
+    });
+  }
 
-    // Slow status (-25% ASPD) and Lin Yuexin wind-blade passive (+10% ASPD per stack up to +30%)
-    const aspdMult = (hero.slowTimer > 0 ? 0.75 : 1.0) * (1 + (hero.aspdStacks ?? 0) * 0.1);
-    const cooldown = Math.max(0.42, 1.32 - hero.spd / 220);
-    hero.attackTimer += dt * aspdMult;
-    if (hero.attackTimer >= cooldown) {
-      hero.attackTimer = 0;
-      const target = aliveEnemies[0];
-      const isRanged = hero.attackType === 'Ranged';
-      const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
-      hero.state = 'WINDUP';
-      hero.stateDuration = windupSec;
-      hero.stateTimer = windupSec;
-      hero.busyElapsed = 0;
-      hero.castKind = 'NORMAL';
-      hero.isUltimateStrike = false;
-      hero.pendingAction = {
-        kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
-        castKind: 'NORMAL',
-        targetUnitId: target.unitId,
-        allTargetIds: [target.unitId],
-        skillMult: 1.0,
-        defIgnore: 0,
-        isUltimate: false,
-      };
+  // Tactical Auto-Battle AI: evaluate and enqueue up to 3 ready skills in strict priority order
+  if (opts.autoBattle && world.skillQueue.length < MAX_SKILL_QUEUE_SIZE) {
+    const queuedKeys = new Set(world.skillQueue.map((q) => `${q.unitId}:${q.skillType}`));
+    const aiPick = AutoBattleAI.pickAutoQueueSkill(aliveHeroes, aliveEnemies, queuedKeys);
+    if (aiPick) {
+      enqueueHeroSkill(world, aiPick.unit.slotIndex, aiPick.skillType, true);
     }
   }
 
-  for (const enemy of aliveEnemies) {
-    if (enemy.state !== 'IDLE' || enemy.stunTimer > 0) continue;
+  const activeActor = world.activeTurnUnitId ? findUnitById(world, world.activeTurnUnitId) : undefined;
 
-    // ==================== ELEMENTAL RAID BOSS 3-SKILL AI ====================
-    if (enemy.isElementalRaidBoss && enemy.bossElement) {
-      const bossDef = ELEMENTAL_RAID_BOSSES[enemy.bossElement];
-      const cooldown = Math.max(0.72, 1.68 - enemy.spd / 245);
-      enemy.attackTimer += dt;
-      if (enemy.attackTimer >= cooldown) {
-        enemy.attackTimer = 0;
-        enemy.bossTurnCount += 1;
+  if (world.turnPhase === 'IDLE') {
+    const anyUnitBusy = allUnits.some((u) => u.hp > 0 && u.state !== 'IDLE');
+    if (anyUnitBusy) {
+      return;
+    }
 
-        // SKILL 3: Boss Calamity Ultimate when Boss Rage Gauge >= 100%
-        if (enemy.bossGauge >= 100) {
-          enemy.bossGauge = 0;
-          enemy.activeBossSkill = 3;
-          enemy.state = 'WINDUP';
-          enemy.stateDuration = enemy.isWorldBoss ? 0.68 : 0.62;
-          enemy.stateTimer = enemy.stateDuration;
-          enemy.busyElapsed = 0;
-          enemy.castKind = 'ULTIMATE';
-          enemy.isUltimateStrike = true;
-          world.ultDimDuration = 1.45;
-          world.ultDimTimer = 1.45;
-          world.ultCasterUnitId = enemy.unitId;
-          enemy.pendingAction = {
-            kind: 'BOSS_CALAMITY_ULT',
-            castKind: 'ULTIMATE',
-            targetUnitId: aliveHeroes[0].unitId,
-            allTargetIds: aliveHeroes.map((h) => h.unitId),
-            skillMult: enemy.isWorldBoss ? 3.5 : 2.35,
-            defIgnore: enemy.isWorldBoss ? 0.22 : 0.15,
-            isUltimate: true,
-            bossElement: enemy.bossElement,
-            bossSkillNameThai: enemy.isWorldBoss
-              ? 'อุกกาบาตกลืนดารา (Abyssal Meteor)'
-              : bossDef.skill3.nameThai,
-          };
-          opts.onBossWarning?.({
-            element: enemy.bossElement,
-            bossNameThai: enemy.isWorldBoss ? WORLD_BOSS_CONFIG.nameThai : bossDef.bossNameThai,
-            skillNameThai: enemy.isWorldBoss
-              ? 'อุกกาบาตกลืนดารา (Abyssal Meteor)'
-              : bossDef.skill3.nameThai,
-          });
-          soundFX.playBossWarningHorn();
-          continue;
-        }
+    // Step A: Execute the next valid Queued Skill cleanly between normal turns!
+    while (world.skillQueue.length > 0) {
+      const nextQueued = world.skillQueue.shift()!;
+      const caster = world.heroes.find((h) => h.unitId === nextQueued.unitId);
+      if (!caster || caster.hp <= 0) continue;
+      if (caster.silenceTimer > 0 || StatusEffectManager.hasStatus(caster, 'STUN') || caster.stunTimer > 0) {
+        continue;
+      }
 
-        // SKILL 2: World Boss Heavy Claw Cleave (every 2nd turn, 2.2x ATK) OR Raid Boss Signature Skill (every 3rd turn)
-        if (enemy.isWorldBoss ? enemy.bossTurnCount % 2 === 0 : enemy.bossTurnCount % 3 === 0) {
-          enemy.bossGauge = Math.min(100, enemy.bossGauge + (enemy.isWorldBoss ? 30 : 26));
-          enemy.activeBossSkill = 2;
-          enemy.state = 'WINDUP';
-          enemy.stateDuration = 0.34;
-          enemy.stateTimer = 0.34;
-          enemy.busyElapsed = 0;
-          enemy.castKind = 'SKILL';
-          enemy.isUltimateStrike = false;
-          enemy.pendingAction = {
-            kind: 'BOSS_SKILL_2',
-            castKind: 'SKILL',
-            targetUnitId: aliveHeroes[0].unitId,
-            allTargetIds: aliveHeroes.map((h) => h.unitId),
-            skillMult: enemy.isWorldBoss ? 2.2 : 1.4,
-            defIgnore: enemy.isWorldBoss ? 0.16 : 0,
-            isUltimate: false,
-            bossElement: enemy.bossElement,
-            bossSkillNameThai: enemy.isWorldBoss ? 'กรงเล็บกลืนดารา' : bossDef.skill2.nameThai,
-          };
-          continue;
-        }
+      const launched =
+        nextQueued.skillType === 'ULTIMATE'
+          ? launchHeroUltimateNow(
+              world,
+              caster,
+              opts.onCutIn,
+              AutoBattleAI.selectTacticalEnemyTarget(
+                caster,
+                aliveEnemies,
+                caster.characterData.skills.ultimate
+              )
+            )
+          : caster.activeSkillCooldown <= 0
+            ? launchHeroActiveSkillNow(
+                world,
+                caster,
+                AutoBattleAI.selectTacticalEnemyTarget(
+                  caster,
+                  aliveEnemies,
+                  caster.characterData.skills.activeSkill
+                )
+              )
+            : false;
 
-        // SKILL 1: Basic Attack (World Boss fierce Claw Swipe 1.55x ATK or Raid Boss basic)
-        enemy.bossGauge = Math.min(100, enemy.bossGauge + (enemy.isWorldBoss ? 24 : 22));
-        enemy.activeBossSkill = 1;
-        // Frontline target priority for boss basic attacks
-        const sortedFront = [...aliveHeroes].sort((a, b) => b.x - a.x);
-        const target = sortedFront[0] ?? aliveHeroes[0];
-        const isRanged = enemy.attackType === 'Ranged';
-        enemy.state = 'WINDUP';
-        enemy.stateDuration = isRanged ? 0.2 : 0.16;
-        enemy.stateTimer = enemy.stateDuration;
-        enemy.busyElapsed = 0;
-        enemy.castKind = 'NORMAL';
-        enemy.isUltimateStrike = false;
-        enemy.pendingAction = {
+      if (launched) {
+        world.activeTurnUnitId = caster.unitId;
+        world.activeActionIsQueuedSkill = true;
+        world.turnPhase = 'EXECUTING_ACTION';
+        world.turnPhaseTimer = 0;
+        refreshTurnOrderPreview(world);
+        return;
+      }
+    }
+
+    // Step B: Advance Speed-Based Action Value timeline to the next unit
+    const nextUnit = TurnManager.advanceToNextTurn([...aliveHeroes, ...aliveEnemies]);
+    if (nextUnit) {
+      world.activeTurnUnitId = nextUnit.unitId;
+      world.activeActionIsQueuedSkill = false;
+      world.turnPhase = 'TURN_START';
+      world.turnPhaseTimer = 0;
+      refreshTurnOrderPreview(world);
+    }
+    return;
+  }
+
+  if (world.turnPhase === 'TURN_START') {
+    if (!activeActor || activeActor.hp <= 0) {
+      world.activeTurnUnitId = null;
+      world.turnPhase = 'NEXT_TURN';
+      world.turnPhaseTimer = 0.04;
+      refreshTurnOrderPreview(world);
+      return;
+    }
+
+    const turn = beginUnitTurn(world, activeActor);
+    if (!turn.canAct) {
+      // Unit died from DoT or skipped turn due to STUN
+      if (activeActor.hp > 0) {
+        TurnManager.finishTurnResetAV(activeActor);
+      }
+      world.activeTurnUnitId = null;
+      world.turnPhase = 'NEXT_TURN';
+      world.turnPhaseTimer = 0.22;
+      refreshTurnOrderPreview(world);
+      return;
+    }
+
+    // Re-check alive opponents in case a passive changed battlefield state
+    const curAliveHeroes = world.heroes.filter((h) => h.hp > 0);
+    const curAliveEnemies = world.enemies.filter((e) => e.hp > 0);
+    if (curAliveHeroes.length === 0 || curAliveEnemies.length === 0) {
+      world.turnPhase = 'TURN_END';
+      world.turnPhaseTimer = 0;
+      return;
+    }
+
+    // ---- HERO NATURAL TURN ----
+    if (!activeActor.isEnemy) {
+      const decision = AutoBattleAI.chooseHeroTurnAction(
+        activeActor,
+        curAliveHeroes,
+        curAliveEnemies,
+        opts.autoBattle
+      );
+
+      if (decision.useSkillType === 'ACTIVE' && activeActor.activeSkillCooldown <= 0 && activeActor.silenceTimer <= 0) {
+        launchHeroActiveSkillNow(world, activeActor, decision.target);
+      } else {
+        const isRanged = activeActor.attackType === 'Ranged';
+        const basicSkillDef = activeActor.characterData.skills.basicAttack;
+        const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
+        activeActor.state = 'WINDUP';
+        activeActor.stateDuration = windupSec;
+        activeActor.stateTimer = windupSec;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = 'NORMAL';
+        activeActor.isUltimateStrike = false;
+        activeActor.pendingAction = {
+          kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
+          castKind: 'NORMAL',
+          targetUnitId: decision.target.unitId,
+          allTargetIds: [decision.target.unitId],
+          skillMult: basicSkillDef.multiplier,
+          defIgnore: basicSkillDef.defIgnore ?? 0,
+          isUltimate: false,
+          rpgSkill: basicSkillDef,
+        };
+      }
+
+      world.turnPhase = 'EXECUTING_ACTION';
+      world.turnPhaseTimer = 0;
+      return;
+    }
+
+    // ---- ELEMENTAL RAID BOSS / WORLD BOSS 3-SKILL TURN ----
+    if (activeActor.isElementalRaidBoss && activeActor.bossElement) {
+      const bossDef = ELEMENTAL_RAID_BOSSES[activeActor.bossElement];
+      activeActor.bossTurnCount += 1;
+
+      if (activeActor.bossGauge >= 100) {
+        activeActor.bossGauge = 0;
+        activeActor.activeBossSkill = 3;
+        activeActor.state = 'WINDUP';
+        activeActor.stateDuration = activeActor.isWorldBoss ? 0.68 : 0.62;
+        activeActor.stateTimer = activeActor.stateDuration;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = 'ULTIMATE';
+        activeActor.isUltimateStrike = true;
+        world.ultDimDuration = 1.45;
+        world.ultDimTimer = 1.45;
+        world.ultCasterUnitId = activeActor.unitId;
+        activeActor.pendingAction = {
+          kind: 'BOSS_CALAMITY_ULT',
+          castKind: 'ULTIMATE',
+          targetUnitId: curAliveHeroes[0].unitId,
+          allTargetIds: curAliveHeroes.map((h) => h.unitId),
+          skillMult: activeActor.isWorldBoss ? 3.5 : 2.35,
+          defIgnore: activeActor.isWorldBoss ? 0.22 : 0.15,
+          isUltimate: true,
+          bossElement: activeActor.bossElement,
+          bossSkillNameThai: activeActor.isWorldBoss
+            ? 'อุกกาบาตกลืนดารา (Abyssal Meteor)'
+            : bossDef.skill3.nameThai,
+          rpgSkill: activeActor.characterData.skills.ultimate,
+        };
+        opts.onBossWarning?.({
+          element: activeActor.bossElement,
+          bossNameThai: activeActor.isWorldBoss ? WORLD_BOSS_CONFIG.nameThai : bossDef.bossNameThai,
+          skillNameThai: activeActor.isWorldBoss
+            ? 'อุกกาบาตกลืนดารา (Abyssal Meteor)'
+            : bossDef.skill3.nameThai,
+        });
+        soundFX.playBossWarningHorn();
+      } else if (
+        activeActor.isWorldBoss
+          ? activeActor.bossTurnCount % 2 === 0
+          : activeActor.bossTurnCount % 3 === 0
+      ) {
+        activeActor.bossGauge = Math.min(100, activeActor.bossGauge + (activeActor.isWorldBoss ? 30 : 26));
+        activeActor.activeBossSkill = 2;
+        activeActor.state = 'WINDUP';
+        activeActor.stateDuration = 0.34;
+        activeActor.stateTimer = 0.34;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = 'SKILL';
+        activeActor.isUltimateStrike = false;
+        activeActor.pendingAction = {
+          kind: 'BOSS_SKILL_2',
+          castKind: 'SKILL',
+          targetUnitId: curAliveHeroes[0].unitId,
+          allTargetIds: curAliveHeroes.map((h) => h.unitId),
+          skillMult: activeActor.isWorldBoss ? 2.2 : 1.4,
+          defIgnore: activeActor.isWorldBoss ? 0.16 : 0,
+          isUltimate: false,
+          bossElement: activeActor.bossElement,
+          bossSkillNameThai: activeActor.isWorldBoss ? 'กรงเล็บกลืนดารา' : bossDef.skill2.nameThai,
+          rpgSkill: activeActor.characterData.skills.activeSkill,
+        };
+      } else {
+        activeActor.bossGauge = Math.min(100, activeActor.bossGauge + (activeActor.isWorldBoss ? 24 : 22));
+        activeActor.activeBossSkill = 1;
+        const isRanged = activeActor.attackType === 'Ranged';
+        const target =
+          selectHeroTargetWithFormation(curAliveHeroes, {
+            isMelee: !isRanged,
+            skill: activeActor.characterData.skills.basicAttack,
+          }) ?? curAliveHeroes[0];
+        activeActor.state = 'WINDUP';
+        activeActor.stateDuration = isRanged ? 0.2 : 0.16;
+        activeActor.stateTimer = activeActor.stateDuration;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = 'NORMAL';
+        activeActor.isUltimateStrike = false;
+        activeActor.pendingAction = {
           kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
           castKind: 'NORMAL',
           targetUnitId: target.unitId,
           allTargetIds: [target.unitId],
-          skillMult: enemy.isWorldBoss ? 1.55 : 1.05,
-          defIgnore: enemy.isWorldBoss ? 0.1 : 0,
+          skillMult: activeActor.isWorldBoss ? 1.55 : 1.05,
+          defIgnore: activeActor.isWorldBoss ? 0.1 : 0,
           isUltimate: false,
+          rpgSkill: activeActor.characterData.skills.basicAttack,
         };
       }
-      continue;
+
+      world.turnPhase = 'EXECUTING_ACTION';
+      world.turnPhaseTimer = 0;
+      return;
     }
 
-    const cooldown = Math.max(0.85, 1.85 - enemy.spd / 240);
-    enemy.attackTimer += dt;
-    if (enemy.attackTimer >= cooldown) {
-      enemy.attackTimer = 0;
-      const target = aliveHeroes[Math.floor(Math.random() * aliveHeroes.length)];
-      const isRanged = enemy.attackType === 'Ranged';
-      const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
-      enemy.state = 'WINDUP';
-      enemy.stateDuration = windupSec;
-      enemy.stateTimer = windupSec;
-      enemy.busyElapsed = 0;
-      enemy.castKind = 'NORMAL';
-      enemy.isUltimateStrike = false;
-      enemy.pendingAction = {
-        kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
-        castKind: 'NORMAL',
-        targetUnitId: target.unitId,
-        allTargetIds: [target.unitId],
-        skillMult: 1.0,
-        defIgnore: 0,
-        isUltimate: false,
-      };
+    // ---- STANDARD ENEMY / STAGE BOSS TURN (Formation-Aware Targeting) ----
+    const isRanged = activeActor.attackType === 'Ranged';
+    const useActive = activeActor.isBoss && activeActor.activeSkillCooldown <= 0;
+    const chosenSkill = useActive
+      ? activeActor.characterData.skills.activeSkill
+      : activeActor.characterData.skills.basicAttack;
+    if (useActive) {
+      activeActor.activeSkillCooldown = Math.max(2, chosenSkill.cooldown ?? 3);
+    }
+
+    const target =
+      selectHeroTargetWithFormation(curAliveHeroes, {
+        isMelee: !isRanged,
+        skill: chosenSkill,
+      }) ?? curAliveHeroes[0];
+    const isAoe = chosenSkill.targetType === 'ALL_ENEMIES';
+    const windupSec = useActive
+      ? ACTIVE_SKILL_WINDUP_SEC
+      : isRanged
+        ? NORMAL_RANGED_WINDUP_SEC
+        : NORMAL_MELEE_WINDUP_SEC;
+
+    activeActor.state = 'WINDUP';
+    activeActor.stateDuration = windupSec;
+    activeActor.stateTimer = windupSec;
+    activeActor.busyElapsed = 0;
+    activeActor.castKind = useActive ? 'SKILL' : 'NORMAL';
+    activeActor.isUltimateStrike = false;
+    activeActor.pendingAction = {
+      kind: useActive
+        ? isRanged
+          ? 'RANGED_SKILL'
+          : 'MELEE_SKILL'
+        : isRanged
+          ? 'RANGED_BASIC'
+          : 'MELEE_BASIC',
+      castKind: useActive ? 'SKILL' : 'NORMAL',
+      targetUnitId: target.unitId,
+      allTargetIds: isAoe ? curAliveHeroes.map((h) => h.unitId) : [target.unitId],
+      skillMult: chosenSkill.multiplier,
+      defIgnore: chosenSkill.defIgnore ?? 0,
+      isUltimate: false,
+      isLinePierce: isAoe,
+      rpgSkill: chosenSkill,
+    };
+
+    world.turnPhase = 'EXECUTING_ACTION';
+    world.turnPhaseTimer = 0;
+    return;
+  }
+
+  if (world.turnPhase === 'EXECUTING_ACTION') {
+    world.turnPhaseTimer += dt;
+    const actorDone =
+      !activeActor ||
+      activeActor.hp <= 0 ||
+      activeActor.state === 'IDLE' ||
+      activeActor.state === 'VICTORY' ||
+      world.turnPhaseTimer >= WATCHDOG_MAX_BUSY_SEC;
+
+    if (actorDone) {
+      if (activeActor && activeActor.hp > 0 && activeActor.state !== 'IDLE' && activeActor.state !== 'VICTORY') {
+        resetUnitToIdle(activeActor);
+      }
+      world.turnPhase = 'RESOLVING_VFX';
+      world.turnPhaseTimer = 0;
+    }
+    return;
+  }
+
+  if (world.turnPhase === 'RESOLVING_VFX') {
+    world.turnPhaseTimer += dt;
+    const vfxDone =
+      world.projectiles.length === 0 &&
+      world.massiveUlts.length === 0 &&
+      world.bossSkillVfx.length === 0;
+    if (vfxDone || world.turnPhaseTimer >= 1.35) {
+      world.turnPhase = 'TURN_END';
+      world.turnPhaseTimer = 0;
+    }
+    return;
+  }
+
+  if (world.turnPhase === 'TURN_END') {
+    if (!world.activeActionIsQueuedSkill && activeActor) {
+      if (activeActor.hp > 0) {
+        finishUnitTurn(activeActor);
+        TurnManager.finishTurnResetAV(activeActor);
+      } else {
+        activeActor.turnInProgress = false;
+      }
+    }
+    world.activeTurnUnitId = null;
+    world.activeActionIsQueuedSkill = false;
+    refreshTurnOrderPreview(world);
+    world.turnPhase = 'NEXT_TURN';
+    world.turnPhaseTimer = 0.08;
+    return;
+  }
+
+  if (world.turnPhase === 'NEXT_TURN') {
+    world.turnPhaseTimer -= dt;
+    if (world.turnPhaseTimer <= 0) {
+      world.turnPhase = 'IDLE';
+      world.turnPhaseTimer = 0;
+      refreshTurnOrderPreview(world);
     }
   }
 }

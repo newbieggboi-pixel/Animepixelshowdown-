@@ -408,6 +408,16 @@ class BossSpriteSheetManager {
     }
   }
 
+  getBossFrameRect(element: ElementType, col: SpriteFrameCol): BossFrameRect | null {
+    const entry = this.entries[element];
+    if (!entry || !entry.loaded || !entry.frames) return null;
+    return entry.frames[col] ?? null;
+  }
+
+  getBossSheetUrl(element: ElementType): string {
+    return this.entries[element]?.url ?? DEFAULT_BOSS_SHEET_URLS[element];
+  }
+
   private getScratchCanvas(w: number, h: number): HTMLCanvasElement {
     if (!this.scratchCanvas) {
       this.scratchCanvas = document.createElement('canvas');

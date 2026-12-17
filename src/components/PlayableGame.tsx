@@ -40,7 +40,9 @@ import {
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
 import { UpdateLogModal, UPDATE_LOG_HIDE_TODAY_KEY } from './UpdateLogModal';
+import type { Session } from '@supabase/supabase-js';
 import {
+  checkSupabaseOAuthUrlError,
   extractUsernameFromUser,
   fetchCloudSave,
   fetchLiveLeaderboard,
@@ -59,7 +61,6 @@ import {
   type WorldBossSnapshot,
 } from '../lib/supabase';
 import {
-  ALL_STAGE_BACKGROUND_URLS,
   BOSS_TEMPLATES,
   HEROES,
   HERO_LIST,
@@ -181,7 +182,11 @@ import {
   useBossSpriteStore,
 } from '../game/bossSpriteSheet';
 import {
+  MAX_SKILL_QUEUE_SIZE,
+  applyFormationToWorld,
   buildHeroCombatUnits,
+  dequeueHeroSkill,
+  enqueueHeroSkill,
   spawnWaveEnemies,
   spawnStoryStageEnemies,
   spawnElementalRaidEnemies,
@@ -190,13 +195,24 @@ import {
   createCombatWorld,
   resetBattleStats,
   stepCombatWorld,
+  triggerBattleStartPassives,
   triggerHeroUltimate,
   type CombatWorldState,
   type HeroBattleStats,
+  type QueuedSkillEntry,
   type UltimateCutInCallbackPayload,
   type BossWarningCallbackPayload,
   type WorldBossFinishPayload,
 } from '../game/combatEngine';
+import {
+  ALL_FORMATION_IDS,
+  FORMATION_CONFIGS,
+  StatusEffectManager,
+  normalizeFormationId,
+  type FormationId,
+  type FormationRow,
+  type TurnOrderEntry,
+} from '../game/rpg';
 import { BattlefieldCanvas } from './BattlefieldCanvas';
 import {
   GameModals,
@@ -233,9 +249,14 @@ import {
 
 interface SquadHudSnapshot {
   slotIndex: number;
+  unitId: string;
   hp: number;
   maxHP: number;
   energy: number;
+  activeSkillCooldown: number;
+  activeSkillNameThai: string;
+  formationRow: FormationRow;
+  isStunned: boolean;
 }
 
 interface BossHudSnapshot {
@@ -435,14 +456,25 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     );
   }
 
-  // Lightweight HUD snapshot for Bottom Squad Bar HP/Energy bars (synced ~15Hz)
+  // Lightweight HUD snapshot for Bottom Squad Bar HP/Energy/Cooldowns + Turn Order + Skill Queue (synced ~15Hz)
   const [squadHud, setSquadHud] = useState<SquadHudSnapshot[]>(() =>
     (worldRef.current?.heroes ?? []).map((h) => ({
       slotIndex: h.slotIndex,
+      unitId: h.unitId,
       hp: h.hp,
       maxHP: h.maxHP,
       energy: h.energy,
+      activeSkillCooldown: h.activeSkillCooldown ?? 0,
+      activeSkillNameThai: h.characterData?.skills.activeSkill.nameThai ?? 'สกิล 2',
+      formationRow: h.formationRow ?? 'FRONT',
+      isStunned: StatusEffectManager.hasStatus(h, 'STUN') || h.stunTimer > 0,
     }))
+  );
+  const [turnOrderHud, setTurnOrderHud] = useState<TurnOrderEntry[]>(
+    () => worldRef.current?.turnOrderPreview ?? []
+  );
+  const [skillQueueHud, setSkillQueueHud] = useState<QueuedSkillEntry[]>(
+    () => worldRef.current?.skillQueue ?? []
   );
 
   // Live Top-Center Elemental Raid Boss HUD snapshot
@@ -525,7 +557,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     templateId: string;
     floor: number;
   } | null>(null);
-  const [parallaxOffset, setParallaxOffset] = useState(0);
 
   const profileRef = useRef(profile);
   const waveRef = useRef(wave);
@@ -823,32 +854,52 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     };
   }, [authSession]);
 
-  // Restore existing Supabase session on load & hydrate cloud save if available
+  // Restore existing Supabase session on load, listen to all auth state changes (OAuth callback / refresh), & hydrate cloud save
   useEffect(() => {
+    // 1. Check URL search & hash for any Supabase OAuth redirect errors first
+    const oauthErr = checkSupabaseOAuthUrlError();
+    if (oauthErr) {
+      showToast(oauthErr.split('\n')[0] || 'ล็อกอิน Google ไม่สำเร็จ');
+    }
+
     const client = supabase;
     if (!client || !isSupabaseConfigured) return;
     let cancelled = false;
+    let lastHydratedUserId: string | null = null;
 
-    const restoreSession = async () => {
+    const applyAuthenticatedSession = async (session: Session | null, forceHydrate = false) => {
+      if (cancelled) return;
+      if (!session?.user) {
+        lastHydratedUserId = null;
+        setAuthSession(null);
+        authSessionRef.current = null;
+        return;
+      }
+
+      const user = session.user;
+      const username = extractUsernameFromUser(user);
+      const nextSession: CloudPlayerSession = { id: user.id, username };
+      setAuthSession(nextSession);
+      authSessionRef.current = nextSession;
+
+      // Avoid duplicate cloud fetches when both getSession() and onAuthStateChange() fire for the same user
+      if (!forceHydrate && lastHydratedUserId === user.id) return;
+      lastHydratedUserId = user.id;
+
       try {
-        const { data } = await client.auth.getSession();
-        if (cancelled || !data.session?.user) return;
-        const user = data.session.user;
-        const username = extractUsernameFromUser(user);
-        const restoredSession: CloudPlayerSession = { id: user.id, username };
-        setAuthSession(restoredSession);
-        authSessionRef.current = restoredSession;
-
         const cloudRes = await fetchCloudSave(user.id);
         if (cancelled) return;
-        if (cloudRes.username) {
+
+        const resolvedUsername = cloudRes.username ?? username;
+        if (resolvedUsername !== nextSession.username) {
           const updatedSession: CloudPlayerSession = {
             id: user.id,
-            username: cloudRes.username,
+            username: resolvedUsername,
           };
           setAuthSession(updatedSession);
           authSessionRef.current = updatedSession;
         }
+
         if (cloudRes.profile) {
           skipNextCloudDebounceRef.current = true;
           saveProfile(cloudRes.profile);
@@ -876,33 +927,84 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           }
           void syncLeaderboardRecord(cloudRes.profile, {
             id: user.id,
-            username: cloudRes.username ?? username,
+            username: resolvedUsername,
           });
         } else {
-          void syncLeaderboardRecord(profileRef.current, restoredSession);
+          // First-time Google login without an existing cloud save row: upload current progress automatically
+          if (!cloudRes.error) {
+            await uploadCloudSave(user.id, resolvedUsername, profileRef.current);
+            if (!cancelled) setLastCloudSyncAt(Date.now());
+          }
+          void syncLeaderboardRecord(profileRef.current, {
+            id: user.id,
+            username: resolvedUsername,
+          });
+        }
+      } catch {
+        // Safely continue with active session even if cloud save fetch transiently fails
+      }
+    };
+
+    // 2. Listen for ALL Supabase auth state changes (INITIAL_SESSION, SIGNED_IN, TOKEN_REFRESHED, USER_UPDATED, SIGNED_OUT)
+    const { data: authListener } = client.auth.onAuthStateChange((_event, session) => {
+      if (cancelled) return;
+      if (_event === 'SIGNED_OUT') {
+        void applyAuthenticatedSession(null);
+        return;
+      }
+      if (session?.user) {
+        const isFreshSignIn = _event === 'SIGNED_IN';
+        void applyAuthenticatedSession(session, isFreshSignIn);
+      }
+    });
+
+    // 3. Read current session immediately on startup (and exchange PKCE ?code= if still present in URL)
+    const initSession = async () => {
+      try {
+        const { data, error } = await client.auth.getSession();
+        if (error) {
+          console.error('Supabase getSession error:', error);
+        }
+        if (cancelled) return;
+
+        if (data.session?.user) {
+          await applyAuthenticatedSession(data.session, true);
+          return;
+        }
+
+        // Fallback: if Supabase redirected back with PKCE ?code=... and auto-exchange hasn't populated session yet
+        if (typeof window !== 'undefined') {
+          const params = new URLSearchParams(window.location.search);
+          const code = params.get('code');
+          if (code) {
+            const { data: exchanged, error: exchangeErr } =
+              await client.auth.exchangeCodeForSession(code);
+            if (exchangeErr) {
+              const msg = `แลก Session ล็อกอิน Google ไม่สำเร็จ: ${exchangeErr.message}`;
+              try {
+                window.alert(msg);
+              } catch {
+                // Ignore if blocked in sandboxed iframe
+              }
+              showToast(msg);
+              return;
+            }
+            if (!cancelled && exchanged.session?.user) {
+              try {
+                window.history.replaceState(null, '', window.location.pathname);
+              } catch {
+                // Ignore history errors
+              }
+              await applyAuthenticatedSession(exchanged.session, true);
+            }
+          }
         }
       } catch {
         // Safely continue in LocalStorage mode if offline
       }
     };
 
-    void restoreSession();
-
-    const { data: authListener } = client.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT' || !session?.user) {
-        setAuthSession(null);
-        authSessionRef.current = null;
-        return;
-      }
-      if (event === 'SIGNED_IN' && session?.user) {
-        const user = session.user;
-        const username = extractUsernameFromUser(user);
-        const nextSess: CloudPlayerSession = { id: user.id, username };
-        setAuthSession(nextSess);
-        authSessionRef.current = nextSess;
-        void restoreSession();
-      }
-    });
+    void initSession();
 
     return () => {
       cancelled = true;
@@ -1082,11 +1184,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setSquadHud(
       world.heroes.map((h) => ({
         slotIndex: h.slotIndex,
+        unitId: h.unitId,
         hp: h.hp,
         maxHP: h.maxHP,
         energy: h.energy,
+        activeSkillCooldown: h.activeSkillCooldown ?? 0,
+        activeSkillNameThai: h.characterData?.skills.activeSkill.nameThai ?? 'สกิล 2',
+        formationRow: h.formationRow ?? 'FRONT',
+        isStunned: StatusEffectManager.hasStatus(h, 'STUN') || h.stunTimer > 0,
       }))
     );
+    setTurnOrderHud([...(world.turnOrderPreview ?? [])]);
+    setSkillQueueHud([...(world.skillQueue ?? [])]);
 
     setBattleStatsSnap(
       world.heroes
@@ -1212,6 +1321,67 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       }
     },
     [showCutInBanner, syncSquadHudNow]
+  );
+
+  const castActiveSkill = useCallback(
+    (slotIndex: number) => {
+      const world = worldRef.current;
+      if (!world) return;
+      if (enqueueHeroSkill(world, slotIndex, 'ACTIVE', false)) {
+        soundFX.playConfirmChime();
+        syncSquadHudNow();
+      }
+    },
+    [syncSquadHudNow]
+  );
+
+  const handleRemoveQueuedSkill = useCallback(
+    (queueId: string) => {
+      const world = worldRef.current;
+      if (!world) return;
+      if (dequeueHeroSkill(world, queueId)) {
+        soundFX.playUiClick();
+        syncSquadHudNow();
+      }
+    },
+    [syncSquadHudNow]
+  );
+
+  const handleToggleBattleSpeed = useCallback(() => {
+    soundFX.playUiClick();
+    setProfile((prev) => {
+      const nextSpeed: 1 | 2 = prev.settings.speed === 1 ? 2 : 1;
+      const updated: PlayerProfile = {
+        ...prev,
+        settings: { ...prev.settings, speed: nextSpeed },
+      };
+      profileRef.current = updated;
+      saveProfile(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleSelectFormation = useCallback(
+    (nextFormation: FormationId) => {
+      soundFX.playUiClick();
+      const normalized = normalizeFormationId(nextFormation);
+      setProfile((prev) => {
+        const updated: PlayerProfile = {
+          ...prev,
+          settings: { ...prev.settings, formation: normalized },
+        };
+        profileRef.current = updated;
+        saveProfile(updated);
+        return updated;
+      });
+      if (worldRef.current) {
+        applyFormationToWorld(worldRef.current, normalized);
+        syncSquadHudNow();
+      }
+      const cfg = FORMATION_CONFIGS[normalized];
+      showToast(`จัดทัพ ${cfg.label} · ${cfg.shortDescThai}`);
+    },
+    [showToast, syncSquadHudNow]
   );
 
   // Keyboard hotkeys 1-5 for manual Ultimate Skill activation
@@ -1998,8 +2168,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       h.shieldHp = 0;
       h.maxShieldHp = 0;
       h.aspdStacks = 0;
+      h.activeStatuses = [];
+      h.activeSkillCooldown = 0;
+      h.turnInProgress = false;
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
+    triggerBattleStartPassives(world);
     resetBattleStats(world);
     syncSquadHudNow();
   }, [saveToCloudNow, showToast, syncLeaderboardRecord, syncSquadHudNow, triggerWaveBanner]);
@@ -2154,6 +2328,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     triggerWaveBanner(retryWave);
     world.heroes = buildHeroCombatUnits(activeProfile);
     world.enemies = spawnWaveEnemies(retryWave, curMode);
+    triggerBattleStartPassives(world);
     resetBattleStats(world);
     syncSquadHudNow();
   }, [clearAutoStageTimer, showToast, syncSquadHudNow, triggerWaveBanner]);
@@ -2197,8 +2372,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         const curProfile = profileRef.current;
         const speed = curProfile.settings.speed;
         const scaledDt = rawDt * speed;
-
-        setParallaxOffset((prev) => (prev + rawDt * 24 * speed) % 1000);
 
         stepCombatWorld(worldRef.current, {
           dt: scaledDt,
@@ -6575,58 +6748,202 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
               </aside>
             );
           })()}
-          {/* Dynamic Stage Backgrounds with Smooth CSS Crossfade Transition */}
-          {ALL_STAGE_BACKGROUND_URLS.map((bgUrl) => {
-            const isActiveBg = stageBg.url === bgUrl;
-            return (
-              <div
-                key={bgUrl}
-                aria-hidden="true"
-                className={`pixelated pointer-events-none absolute inset-0 bg-repeat-x bg-cover transition-opacity duration-700 ease-in-out ${
-                  isActiveBg ? 'opacity-95' : 'opacity-0'
-                }`}
-                style={{
-                  backgroundImage: `url(${bgUrl})`,
-                  backgroundPositionX: isActiveBg ? `-${Math.floor(parallaxOffset * 0.45)}px` : '0px',
-                  backgroundPositionY: 'bottom',
-                }}
-              />
-            );
-          })}
-          <div
-            className={`pointer-events-none absolute inset-0 transition-opacity duration-700 ${
-              stageBg.isBrightBackdrop
-                ? 'bg-gradient-to-t from-[#080B14]/45 via-transparent to-[#080B14]/20'
-                : 'bg-gradient-to-t from-[#080B14]/75 via-transparent to-[#080B14]/40'
-            }`}
+          {/* 60 FPS PixiJS (WebGL) Pixel-Art Combat, GPU Stage Backdrop & Additive 20-Frame VFX */}
+          <BattlefieldCanvas
+            worldRef={worldRef as React.MutableRefObject<CombatWorldState>}
+            stageBgUrl={stageBg.url}
+            stageIsBright={stageBg.isBrightBackdrop}
+            battleSpeed={profile.settings.speed}
           />
 
-          {/* 60 FPS Pixel-Art Combat & Collision-Synced VFX Canvas */}
-          <BattlefieldCanvas worldRef={worldRef as React.MutableRefObject<CombatWorldState>} />
+          {/* Live Speed-Based Turn Order Bar (Next 7-8 Upcoming Turns) */}
+          {activeTab === 'Play' && turnOrderHud.length > 0 && (
+            <div
+              className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 transition-all ${
+                bossHud || worldBossHud ? 'top-[132px] sm:top-[146px]' : 'top-11 sm:top-13'
+              }`}
+            >
+              <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/15 bg-slate-950/78 px-2 py-1 shadow-[0_6px_18px_rgba(0,0,0,0.65)] backdrop-blur-md">
+                <span className="hidden pr-1 font-mono text-[9px] font-black tracking-wider text-amber-300/90 sm:inline">
+                  TURN
+                </span>
+                <div className="flex items-center gap-1">
+                  {turnOrderHud.slice(0, 8).map((entry, idx) => {
+                    const elHex = ELEMENT_INFO[entry.element]?.colorHex ?? '#38BDF8';
+                    const isHero = !entry.isEnemy && Boolean(entry.heroId && HEROES[entry.heroId]);
+                    const isNow = idx === 0 && entry.isCurrentTurn;
+                    return (
+                      <div
+                        key={`${entry.unitId}-${idx}`}
+                        title={`${entry.nameThai} · SPD ${entry.effectiveSpd}${entry.isStunned ? ' · ติดสตั๊น!' : ''}`}
+                        className={`relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border transition-all sm:h-9 sm:w-9 ${
+                          isNow
+                            ? 'scale-105 border-amber-300 bg-amber-500/20 shadow-[0_0_12px_rgba(251,191,36,0.65)] ring-1 ring-amber-300/80'
+                            : entry.isEnemy
+                              ? 'border-rose-400/55 bg-rose-950/55'
+                              : 'border-sky-400/55 bg-sky-950/45'
+                        }`}
+                      >
+                        {isHero && entry.heroId ? (
+                          <PixelHeroSprite
+                            heroId={entry.heroId}
+                            size={28}
+                            frameCol={SPRITE_COL.IDLE}
+                            facing="right"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center leading-none">
+                            <span
+                              className="text-[10px] font-black"
+                              style={{ color: entry.isBoss ? '#FCD34D' : elHex }}
+                            >
+                              {entry.isWorldBoss ? 'WB' : entry.isBoss ? 'BOSS' : 'EN'}
+                            </span>
+                            <span className="font-mono text-[7.5px] font-bold text-slate-300">
+                              {entry.effectiveSpd}
+                            </span>
+                          </div>
+                        )}
 
-          {/* Bottom-Center Collapsible Hero Ultimate Portrait Bar + Auto Skill & Cut-In Dock */}
+                        {isNow && (
+                          <span className="pointer-events-none absolute top-0 left-0 rounded-br bg-amber-400 px-0.5 font-mono text-[7px] font-black text-slate-950">
+                            NOW
+                          </span>
+                        )}
+
+                        {entry.isStunned && (
+                          <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-rose-600/90 text-center font-mono text-[7px] font-black text-white">
+                            STUN
+                          </span>
+                        )}
+
+                        {!entry.isStunned && (
+                          <span
+                            className={`pointer-events-none absolute right-0 bottom-0 rounded-tl px-0.5 font-mono text-[7px] font-bold ${
+                              entry.isEnemy
+                                ? 'bg-rose-950/90 text-rose-200'
+                                : 'bg-slate-950/90 text-sky-200'
+                            }`}
+                          >
+                            {idx === 0 && isNow ? '▶' : entry.effectiveSpd}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Bottom-Center Collapsible Hero Ultimate & Active Skill Dock + 3-Slot Skill Queue + Formation/Speed */}
           {activeTab === 'Play' && profile.equippedSquad.length > 0 && (
             <div className="pointer-events-none absolute right-14 bottom-2 left-14 z-25 flex flex-col items-center sm:right-16 sm:left-16">
               {bottomSkillDockOpen ? (
                 <div className="pointer-events-auto flex flex-col items-center">
-                  {/* Top Shortcut Collapse Tab */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFX.playUiClick();
-                      setBottomSkillDockOpen(false);
-                    }}
-                    title="ซ่อนแถบสกิลด้านล่างเพื่อดูสนามรบเต็มจอ"
-                    className="mb-0.5 inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-3 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur-md transition-colors hover:border-[#E6C786]/50 hover:text-[#FFF2CC]"
-                  >
-                    <ChevronDown className="h-3 w-3" />
-                    <span>▼ ซ่อนสกิล</span>
-                  </button>
+                  {/* Top Row: Collapse Tab + Compact 3-Slot Skill Queue */}
+                  <div className="mb-0.5 flex flex-wrap items-end justify-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setBottomSkillDockOpen(false);
+                      }}
+                      title="ซ่อนแถบสกิลด้านล่างเพื่อดูสนามรบเต็มจอ"
+                      className="inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-2.5 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur-md transition-colors hover:border-[#E6C786]/50 hover:text-[#FFF2CC]"
+                    >
+                      <ChevronDown className="h-3 w-3" />
+                      <span>▼ ซ่อนสกิล</span>
+                    </button>
+
+                    {/* 3-Slot Tactical Skill Queue Strip */}
+                    <div
+                      title="คิวสกิล (สูงสุด 3 ช่อง) — แตะช่องที่ค้างไว้เพื่อยกเลิก"
+                      className="flex items-center gap-1 rounded-t-lg border border-b-0 border-amber-300/35 bg-slate-950/90 px-2 py-0.5 backdrop-blur-md"
+                    >
+                      <span className="font-mono text-[9px] font-extrabold text-amber-200">
+                        คิวสกิล {skillQueueHud.length}/{MAX_SKILL_QUEUE_SIZE}
+                      </span>
+                      {[0, 1, 2].map((qIdx) => {
+                        const qEntry = skillQueueHud[qIdx];
+                        if (!qEntry) {
+                          return (
+                            <span
+                              key={`q-empty-${qIdx}`}
+                              className="flex h-5 w-12 items-center justify-center rounded border border-dashed border-white/15 bg-slate-900/70 font-mono text-[8.5px] font-bold text-slate-500"
+                            >
+                              #{qIdx + 1}
+                            </span>
+                          );
+                        }
+                        const isUlt = qEntry.skillType === 'ULTIMATE';
+                        return (
+                          <button
+                            key={qEntry.id}
+                            type="button"
+                            onClick={() => handleRemoveQueuedSkill(qEntry.id)}
+                            title={`${qEntry.heroNameThai} · ${qEntry.skillNameThai} (แตะเพื่อยกเลิก)`}
+                            className={`flex h-5 max-w-[92px] items-center gap-1 rounded border px-1.5 text-[8.5px] font-extrabold transition hover:brightness-110 ${
+                              isUlt
+                                ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                                : 'border-cyan-400/75 bg-cyan-500/20 text-cyan-100'
+                            }`}
+                          >
+                            <span className="font-mono text-[8px] opacity-80">{qIdx + 1}.</span>
+                            <span className="truncate">
+                              {isUlt ? 'ULT' : 'S2'} {qEntry.heroNameThai}
+                            </span>
+                            <X className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/82 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.72)] backdrop-blur-md">
-                    {/* Auto Skill + Cut-In + Auto-Next + Auto-Repeat + AFK Toggle Bar */}
+                    {/* Auto Skill + Speed 1x/2x + Formation 2-3/3-2/1-4/4-1 + Cut-In + Stage Controls */}
                     <div className="flex w-full flex-wrap items-center justify-between gap-1.5 border-b border-white/10 pb-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {/* Battle Speed 1x / 2x Toggle */}
+                        <button
+                          type="button"
+                          onClick={handleToggleBattleSpeed}
+                          title="สลับความเร็วการต่อสู้ 1x / 2x (ปรับสปีดแอนิเมชันและเอฟเฟกต์ PixiJS)"
+                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-black transition-all ${
+                            profile.settings.speed >= 2
+                              ? 'border-amber-300/85 bg-amber-500/25 text-amber-100 shadow-[0_0_10px_rgba(251,191,36,0.35)]'
+                              : 'border-white/20 bg-slate-900/85 text-slate-200 hover:border-amber-300/50'
+                          }`}
+                        >
+                          <FastForward className="h-3 w-3 shrink-0" />
+                          <span>{profile.settings.speed >= 2 ? '2x' : '1x'}</span>
+                        </button>
+
+                        {/* Formation Preset Selector (2-3 / 3-2 / 1-4 / 4-1) */}
+                        <div
+                          className="flex items-center gap-0.5 rounded-full border border-indigo-400/40 bg-slate-900/85 px-1 py-0.5"
+                          title="รูปแบบจัดทัพ: แถวหน้า +15% DEF (รับแทงค์) • แถวหลัง +20% ATK (ปลอดภัยจากตีประชิด)"
+                        >
+                          <Shield className="ml-0.5 h-2.5 w-2.5 shrink-0 text-indigo-300" />
+                          {ALL_FORMATION_IDS.map((fId) => {
+                            const active = normalizeFormationId(profile.settings.formation) === fId;
+                            return (
+                              <button
+                                key={fId}
+                                type="button"
+                                onClick={() => handleSelectFormation(fId)}
+                                className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-black transition-all ${
+                                  active
+                                    ? 'bg-indigo-500 text-white shadow-[0_0_8px_rgba(99,102,241,0.65)]'
+                                    : 'text-slate-400 hover:text-slate-100'
+                                }`}
+                              >
+                                {fId}
+                              </button>
+                            );
+                          })}
+                        </div>
+
                         <button
                           type="button"
                           onClick={() => {
@@ -6674,7 +6991,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         >
                           <Clapperboard className="h-3 w-3 shrink-0" />
                           <span>
-                            คัตอินท่าไม้ตาย: {profile.settings.ultimateCutIn ? 'เปิด' : 'ปิด'}
+                            คัตอิน: {profile.settings.ultimateCutIn ? 'เปิด' : 'ปิด'}
                           </span>
                           <span
                             className={`inline-block h-1.5 w-1.5 rounded-full ${
@@ -6694,7 +7011,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           }`}
                         >
                           <SkipForward className="h-3 w-3 shrink-0" />
-                          <span>ด่านถัดไปอัตโนมัติ</span>
+                          <span>ด่านถัดไป</span>
                           <span
                             className={`inline-block h-1.5 w-1.5 rounded-full ${
                               profile.settings.autoNextStage ? 'bg-emerald-400' : 'bg-slate-600'
@@ -6713,7 +7030,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           }`}
                         >
                           <Repeat className="h-3 w-3 shrink-0" />
-                          <span>เล่นซ้ำด่านนี้อัตโนมัติ</span>
+                          <span>เล่นซ้ำ</span>
                           <span
                             className={`inline-block h-1.5 w-1.5 rounded-full ${
                               profile.settings.autoRepeatStage ? 'bg-cyan-400' : 'bg-slate-600'
@@ -6732,7 +7049,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           }`}
                         >
                           <Clock className="h-3 w-3 shrink-0" />
-                          <span>โหมด AFK จอค้าง: {activeAfkMode ? 'เปิด' : 'ปิด'}</span>
+                          <span>AFK: {activeAfkMode ? 'เปิด' : 'ปิด'}</span>
                           <span
                             className={`inline-block h-1.5 w-1.5 rounded-full ${
                               activeAfkMode
@@ -6756,19 +7073,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                             className="flex items-center gap-1 rounded-full border border-indigo-400/75 bg-indigo-950/75 px-2 py-0.5 text-[10px] font-bold text-indigo-100 shadow-[0_0_10px_rgba(99,102,241,0.35)] hover:bg-indigo-900/80"
                           >
                             <Moon className="h-3 w-3 shrink-0" />
-                            <span>ประหยัดจอ OLED</span>
+                            <span>OLED</span>
                           </button>
                         )}
                       </div>
-
-                      <span className="hidden font-mono text-[9.5px] font-semibold text-slate-400 xl:inline">
-                        {profile.settings.autoBattle
-                          ? 'กดปุ่มฮีโร่หรือ 1–4 เพื่อชิงกดก่อนได้'
-                          : 'โหมดกดเอง · แตะฮีโร่หรือกด 1–4 เมื่อเกจเต็ม 100%'}
-                      </span>
                     </div>
 
-                    {/* Interactive Hero Ultimate Portrait Buttons */}
+                    {/* Interactive Hero Ultimate + Active Skill Cards */}
                     <div className="flex items-center justify-center gap-1.5 sm:gap-2">
                       {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
                         const def = HEROES[heroId];
@@ -6776,82 +7087,148 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         if (!def || !liveUnit) return null;
                         const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
                         const isDead = liveUnit.hp <= 0;
-                        const isReady = energyPct >= 100 && !isDead;
+                        const isUltReady = energyPct >= 100 && !isDead && !liveUnit.isStunned;
+                        const isActiveReady = liveUnit.activeSkillCooldown <= 0 && !isDead && !liveUnit.isStunned;
+                        const ultQueueIdx = skillQueueHud.findIndex(
+                          (q) => q.unitId === liveUnit.unitId && q.skillType === 'ULTIMATE'
+                        );
+                        const activeQueueIdx = skillQueueHud.findIndex(
+                          (q) => q.unitId === liveUnit.unitId && q.skillType === 'ACTIVE'
+                        );
                         const elHex = ELEMENT_INFO[def.element].colorHex;
+                        const isFrontRow = liveUnit.formationRow === 'FRONT';
 
                         return (
-                          <button
+                          <div
                             key={`${heroId}-${slotIdx}`}
-                            type="button"
-                            disabled={!isReady}
-                            onClick={() => castUltimate(slotIdx)}
-                            title={`${def.nameThai} · ท่าไม้ตาย: ${def.ultimateNameThai} (${energyPct}%) [ปุ่ม ${slotIdx + 1}]`}
-                            className={`ui-spring-btn group relative flex w-[56px] flex-col items-center gap-0.5 rounded-xl border p-1 transition-all sm:w-[66px] ${
+                            className={`relative flex w-[62px] flex-col items-center gap-0.5 rounded-xl border p-1 transition-all sm:w-[74px] ${
                               isDead
-                                ? 'cursor-not-allowed border-slate-700/60 bg-slate-950/75 opacity-45 grayscale'
-                                : isReady
-                                  ? 'cursor-pointer border-amber-300 bg-gradient-to-b from-amber-500/30 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.55)]'
-                                  : 'cursor-default border-white/15 bg-slate-900/85 hover:border-white/25'
+                                ? 'border-slate-700/60 bg-slate-950/75 opacity-45 grayscale'
+                                : ultQueueIdx !== -1
+                                  ? 'border-amber-300 bg-gradient-to-b from-amber-500/35 via-slate-900/90 to-slate-950/95 ring-1 ring-amber-300'
+                                  : isUltReady
+                                    ? 'border-amber-300 bg-gradient-to-b from-amber-500/25 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
+                                    : 'border-white/15 bg-slate-900/85'
                             }`}
                           >
-                            {/* Hotkey Badge */}
-                            <span className="pointer-events-none absolute top-0.5 left-1 z-20 rounded bg-slate-950/90 px-1 font-mono text-[8.5px] font-black text-slate-300">
-                              {slotIdx + 1}
+                            {/* Formation Row Badge (Front +15% DEF / Back +20% ATK) */}
+                            <span
+                              title={isFrontRow ? 'แถวหน้า (+15% DEF · รับแทงค์)' : 'แถวหลัง (+20% ATK · ปลอดภัยจากตีประชิด)'}
+                              className={`pointer-events-none absolute -top-1.5 left-1/2 z-20 -translate-x-1/2 rounded px-1 font-mono text-[7.5px] font-black leading-tight ${
+                                isFrontRow
+                                  ? 'bg-sky-600/95 text-white'
+                                  : 'bg-rose-600/95 text-white'
+                              }`}
+                            >
+                              {isFrontRow ? 'หน้า' : 'หลัง'}
                             </span>
 
-                            {/* Element Orb */}
-                            <span className="pointer-events-none absolute top-0.5 right-0.5 z-20">
-                              <GlowingElementOrb element={def.element} size={13} />
-                            </span>
+                            {/* Portrait + Ultimate Tap Area */}
+                            <button
+                              type="button"
+                              disabled={!isUltReady || ultQueueIdx !== -1}
+                              onClick={() => castUltimate(slotIdx)}
+                              title={`${def.nameThai} · อัลติเมท: ${def.ultimateNameThai} (${energyPct}%) [ปุ่ม ${slotIdx + 1}]`}
+                              className={`ui-spring-btn relative flex w-full flex-col items-center gap-0.5 ${
+                                isUltReady && ultQueueIdx === -1 ? 'cursor-pointer' : 'cursor-default'
+                              }`}
+                            >
+                              {/* Hotkey Badge */}
+                              <span className="pointer-events-none absolute top-0 left-0 z-20 rounded bg-slate-950/90 px-1 font-mono text-[8px] font-black text-slate-300">
+                                {slotIdx + 1}
+                              </span>
 
-                            {/* Pixel Sprite Preview */}
-                            <div className="relative flex h-9 w-10 items-center justify-center sm:h-10 sm:w-11">
-                              {isReady && (
-                                <span
-                                  className="pointer-events-none absolute inset-0 animate-pulse rounded-lg opacity-50"
-                                  style={{ boxShadow: `inset 0 0 12px ${elHex}` }}
+                              {/* Element Orb */}
+                              <span className="pointer-events-none absolute top-0 right-0 z-20">
+                                <GlowingElementOrb element={def.element} size={12} />
+                              </span>
+
+                              {/* Pixel Sprite Preview */}
+                              <div className="relative flex h-8 w-10 items-center justify-center sm:h-9 sm:w-11">
+                                {isUltReady && (
+                                  <span
+                                    className="pointer-events-none absolute inset-0 animate-pulse rounded-lg opacity-50"
+                                    style={{ boxShadow: `inset 0 0 12px ${elHex}` }}
+                                  />
+                                )}
+                                <PixelHeroSprite
+                                  heroId={def.id}
+                                  size={isShortLandscape ? 30 : 34}
+                                  frameCol={SPRITE_COL.IDLE}
+                                  facing="right"
                                 />
-                              )}
-                              <PixelHeroSprite
-                                heroId={def.id}
-                                size={isShortLandscape ? 32 : 36}
-                                frameCol={SPRITE_COL.IDLE}
-                                facing="right"
-                              />
-                            </div>
+                              </div>
 
-                            {/* Linear Energy Gauge + Percentage / Ready Label */}
-                            <div className="w-full space-y-0.5">
-                              <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                              {/* Linear Energy Gauge + Ready / Queued Label */}
+                              <div className="w-full space-y-0.5">
+                                <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
+                                  <div
+                                    className={`h-full transition-all duration-150 ${
+                                      isUltReady
+                                        ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
+                                        : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+                                    }`}
+                                    style={{ width: `${energyPct}%` }}
+                                  />
+                                </div>
                                 <div
-                                  className={`h-full transition-all duration-150 ${
-                                    isReady
-                                      ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
-                                      : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+                                  className={`text-center font-mono text-[8px] font-extrabold leading-none tabular-nums ${
+                                    isDead
+                                      ? 'text-slate-500'
+                                      : ultQueueIdx !== -1
+                                        ? 'text-amber-300'
+                                        : isUltReady
+                                          ? 'animate-pulse text-amber-200'
+                                          : 'text-sky-200'
                                   }`}
-                                  style={{ width: `${energyPct}%` }}
-                                />
+                                >
+                                  {isDead
+                                    ? 'ล้ม'
+                                    : ultQueueIdx !== -1
+                                      ? `คิว #${ultQueueIdx + 1}`
+                                      : isUltReady
+                                        ? 'ULT พร้อม!'
+                                        : `${energyPct}%`}
+                                </div>
                               </div>
-                              <div
-                                className={`text-center font-mono text-[8.5px] font-extrabold leading-none tabular-nums ${
-                                  isDead
-                                    ? 'text-slate-500'
-                                    : isReady
-                                      ? 'animate-pulse text-amber-200'
-                                      : 'text-sky-200'
-                                }`}
-                              >
-                                {isDead ? 'ล้ม' : isReady ? 'ULT พร้อม!' : `${energyPct}%`}
-                              </div>
-                            </div>
-                          </button>
+                            </button>
+
+                            {/* Dedicated Active Skill (S2) Queue Button */}
+                            <button
+                              type="button"
+                              disabled={!isActiveReady || activeQueueIdx !== -1}
+                              onClick={() => castActiveSkill(slotIdx)}
+                              title={`สกิล 2: ${liveUnit.activeSkillNameThai}${
+                                liveUnit.activeSkillCooldown > 0
+                                  ? ` (คูลดาวน์ ${liveUnit.activeSkillCooldown} เทิร์น)`
+                                  : ' (พร้อมใส่คิวสกิล)'
+                              }`}
+                              className={`mt-0.5 w-full rounded-md border px-1 py-0.5 font-mono text-[8px] font-black leading-none transition-all ${
+                                isDead
+                                  ? 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-600'
+                                  : activeQueueIdx !== -1
+                                    ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100'
+                                    : isActiveReady
+                                      ? 'cursor-pointer border-cyan-400/75 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-400/30'
+                                      : 'cursor-default border-white/10 bg-slate-950/80 text-slate-400'
+                              }`}
+                            >
+                              {isDead
+                                ? '—'
+                                : activeQueueIdx !== -1
+                                  ? `S2 #${activeQueueIdx + 1}`
+                                  : isActiveReady
+                                    ? 'S2 พร้อม'
+                                    : `CD ${liveUnit.activeSkillCooldown}`}
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
                 </div>
               ) : (
-                /* Collapsed Sleek Bottom Pill keeping Auto-Skill & Cut-In accessible while freeing ~100% battlefield view */
+                /* Collapsed Sleek Bottom Pill keeping Speed, Auto-Skill & Cut-In accessible while freeing ~100% battlefield view */
                 <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/20 bg-slate-950/88 px-2.5 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.75)] backdrop-blur-md">
                   <button
                     type="button"
@@ -6863,6 +7240,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   >
                     <ChevronUp className="h-3 w-3" />
                     <span>▲ สกิล</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleBattleSpeed}
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-black transition-all ${
+                      profile.settings.speed >= 2
+                        ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                        : 'border-white/20 bg-slate-900/85 text-slate-200'
+                    }`}
+                  >
+                    <FastForward className="h-3 w-3 shrink-0" />
+                    <span>{profile.settings.speed >= 2 ? '2x' : '1x'}</span>
                   </button>
 
                   <button

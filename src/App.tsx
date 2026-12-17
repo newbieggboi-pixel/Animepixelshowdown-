@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { Archive } from 'lucide-react';
 import { PlayableGame } from './components/PlayableGame';
+import { GamePreloader } from './components/GamePreloader';
 import { LuauExplorer } from './components/LuauExplorer';
 import { SetupGuide } from './components/SetupGuide';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { isGameAssetsPreloaded } from './game/pixiAssets';
+import { checkSupabaseOAuthUrlError } from './lib/supabase';
 import { downloadRojoZip } from './luau';
 
 type WorkspaceView = 'arena' | 'code' | 'guide';
@@ -11,6 +14,16 @@ type WorkspaceView = 'arena' | 'code' | 'guide';
 export default function App() {
   const [view, setView] = useState<WorkspaceView>('arena');
   const [exporting, setExporting] = useState(false);
+  const [assetsReady, setAssetsReady] = useState<boolean>(() => isGameAssetsPreloaded());
+
+  // Immediately inspect window.location.search & window.location.hash for Supabase OAuth errors
+  useEffect(() => {
+    checkSupabaseOAuthUrlError();
+  }, []);
+
+  const handlePreloadComplete = useCallback(() => {
+    setAssetsReady(true);
+  }, []);
 
   const handleExportZip = async () => {
     setExporting(true);
@@ -20,6 +33,10 @@ export default function App() {
       setExporting(false);
     }
   };
+
+  if (!assetsReady) {
+    return <GamePreloader onComplete={handlePreloadComplete} />;
+  }
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] text-slate-100">

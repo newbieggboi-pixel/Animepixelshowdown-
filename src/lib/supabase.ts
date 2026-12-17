@@ -76,6 +76,57 @@ export function extractUsernameFromUser(user: User | null | undefined): string {
   return 'Player';
 }
 
+export const GOOGLE_OAUTH_REDIRECT_URL = 'https://animepixelshowdown.vercel.app/';
+
+let oauthUrlErrorAlerted = false;
+
+/**
+ * Inspect both window.location.search and window.location.hash for Supabase OAuth error parameters
+ * (`error`, `error_code`, `error_description`). If present, alerts immediately and returns the message.
+ */
+export function checkSupabaseOAuthUrlError(): string | null {
+  if (typeof window === 'undefined') return null;
+
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashRaw = window.location.hash.startsWith('#')
+    ? window.location.hash.slice(1)
+    : window.location.hash;
+  const hashParams = new URLSearchParams(hashRaw);
+
+  const error = (searchParams.get('error') || hashParams.get('error') || '').trim();
+  const errorCode = (searchParams.get('error_code') || hashParams.get('error_code') || '').trim();
+  const errorDescription = (
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    ''
+  ).trim();
+
+  if (!error && !errorDescription) return null;
+
+  const parts: string[] = [];
+  if (error) parts.push(`Error: ${error.slice(0, 120)}`);
+  if (errorCode) parts.push(`Code: ${errorCode.slice(0, 80)}`);
+  if (errorDescription) parts.push(`รายละเอียด: ${errorDescription.slice(0, 400)}`);
+  const fullMessage = `ล็อกอิน Google ไม่สำเร็จ (Supabase OAuth)\n${parts.join('\n')}`;
+
+  if (!oauthUrlErrorAlerted) {
+    oauthUrlErrorAlerted = true;
+    try {
+      window.alert(fullMessage);
+    } catch {
+      // Ignore if blocked in sandboxed iframe; caller can also display toast
+    }
+    try {
+      // Remove stale OAuth error params from URL bar so refresh does not re-trigger
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // Ignore history errors
+    }
+  }
+
+  return fullMessage;
+}
+
 export async function signInWithGoogleOAuth(): Promise<{ ok: boolean; error?: string }> {
   if (!supabase || !isSupabaseConfigured) {
     return { ok: false, error: 'ยังไม่ได้ตั้งค่า Supabase (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY)' };
@@ -84,7 +135,7 @@ export async function signInWithGoogleOAuth(): Promise<{ ok: boolean; error?: st
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        redirectTo: GOOGLE_OAUTH_REDIRECT_URL,
       },
     });
     if (error) {
