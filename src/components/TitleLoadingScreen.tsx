@@ -47,6 +47,8 @@ type EntryStage = 'loading' | 'auth' | 'ready';
 
 const MIN_BOOT_DURATION_MS = 1750;
 const BASIC_EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TITLE_BG_VIDEO_URL =
+  'https://jnjtctxygxjjhcpklzaf.supabase.co/storage/v1/object/public/title-bg.mp4/lv_0_20261217174741.mp4';
 
 function formatVisibleAccountEmail(email: string | null | undefined): string | null {
   if (!email) return null;
@@ -527,15 +529,18 @@ export const TitleLoadingScreen: React.FC<TitleLoadingScreenProps> = ({
         }}
       />
 
-      {/* 2. FULLSCREEN LOOPING VIDEO BACKGROUND (/title-bg.mp4) — ALWAYS VISIBLE */}
+      {/* 2. FULLSCREEN LOOPING VIDEO BACKGROUND (Supabase Storage) — ALWAYS VISIBLE */}
       <video
         ref={videoRef}
-        src="/title-bg.mp4"
+        src={TITLE_BG_VIDEO_URL}
         autoPlay
         loop
         muted
         playsInline
         preload="auto"
+        onLoadedData={() => {
+          videoRef.current?.play().catch(() => {});
+        }}
         className="pointer-events-none absolute inset-0 z-0 h-full w-full object-cover opacity-100"
       />
 
