@@ -69,7 +69,8 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
       if (!ctx) return;
 
       const drawAt = (tSec: number) => {
-        ctx.imageSmoothingEnabled = false;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         // When animated on master sheet, cycle gently between IDLE / WINDUP / STRIKE; on standalone sheets, animate idle/skill frames smoothly
@@ -101,6 +102,7 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
             animProgress: animated && activeCol === SPRITE_COL.STRIKE ? (cycle - 1.75) / 0.65 : undefined,
             centerCrop: true,
             maxWidth: canvas.width * 0.96,
+            linearSmoothing: true,
           }
         );
       };
@@ -137,11 +139,11 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
         ref={canvasRef}
         role="img"
         aria-label={label}
-        className={`pixelated block select-none ${className}`}
+        className={`block select-none ${className}`}
         style={{
           width: size,
           height: size,
-          imageRendering: 'pixelated',
+          imageRendering: 'auto',
           filter,
         }}
       />
@@ -149,6 +151,8 @@ const MasterSheetCanvas: React.FC<MasterSheetCanvasProps> = memo(
   }
 );
 MasterSheetCanvas.displayName = 'MasterSheetCanvas';
+
+export type HeroPortraitSlot = 'turnSkill' | 'heroInfo' | 'sprite';
 
 interface PixelHeroSpriteProps {
   heroId: string;
@@ -159,13 +163,13 @@ interface PixelHeroSpriteProps {
   hitFlash?: boolean;
   silhouette?: boolean;
   silhouetteGlowColor?: string;
-  zoomPortrait?: boolean;
+  portraitSlot?: HeroPortraitSlot;
   isUltimate?: boolean;
   animated?: boolean;
   className?: string;
 }
 
-// Renders real hero sprites from the Master Sprite Sheet (Rows 0-14) or Standalone 5-Row Hero Sheets (Row 15+)
+// Renders real hero sprites from dedicated portrait slots or Master/Standalone Sprite Sheets
 export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
   ({
     heroId,
@@ -176,7 +180,7 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
     hitFlash = false,
     silhouette = false,
     silhouetteGlowColor,
-    zoomPortrait = false,
+    portraitSlot = 'sprite',
     isUltimate = false,
     animated = false,
     className = '',
@@ -202,10 +206,21 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
               ? `drop-shadow(0 0 5px ${accent}99)`
               : 'drop-shadow(0 3px 2px rgba(5,7,14,0.75))';
 
-    if (zoomPortrait && hero.portraitUrl && !silhouette && !hitFlash && !animated) {
+    const slotUrl =
+      portraitSlot === 'turnSkill'
+        ? hero.turnSkillPortraitUrl
+        : portraitSlot === 'heroInfo'
+          ? hero.heroInfoPortraitUrl
+          : undefined;
+    const slotObjectPos =
+      portraitSlot === 'turnSkill'
+        ? hero.turnSkillObjectPosition ?? '50% 10%'
+        : hero.heroInfoObjectPosition ?? '50% 12%';
+
+    if (slotUrl && !silhouette && !hitFlash && !animated) {
       return (
         <img
-          src={hero.portraitUrl}
+          src={slotUrl}
           alt={hero.nameThai}
           referrerPolicy="no-referrer"
           draggable={false}
@@ -213,11 +228,13 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
           style={{
             width: size,
             height: size,
-            objectPosition: hero.portraitObjectPosition ?? '48% 10%',
+            objectPosition: slotObjectPos,
           }}
         />
       );
     }
+
+    const useZoomCrop = portraitSlot !== 'sprite';
 
     return (
       <MasterSheetCanvas
@@ -227,7 +244,7 @@ export const PixelHeroSprite: React.FC<PixelHeroSpriteProps> = memo(
         facing={facing}
         whiteFlash={hitFlash}
         silhouette={silhouette}
-        zoomPortrait={zoomPortrait}
+        zoomPortrait={useZoomCrop}
         isUltimate={isUltimate}
         animated={animated}
         filter={filterStyle}
@@ -295,6 +312,7 @@ interface HeroPortraitFrameProps {
   attacking?: boolean;
   showRarityTag?: boolean;
   showRoleBadge?: boolean;
+  portraitSlot?: HeroPortraitSlot;
 }
 
 // Custom Geometric SVG Rarity Crest Badge (Zero Emojis)
@@ -424,6 +442,7 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
     attacking = false,
     showRarityTag = true,
     showRoleBadge = true,
+    portraitSlot = 'heroInfo',
   }) => {
     const hero = HEROES[heroId] ?? HEROES.FireDragonFighter;
     const elem = ELEMENT_INFO[hero.element];
@@ -432,6 +451,16 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
     // Squad portraits slice each hero's Row at Column 0 (IDLE) unless an explicit frameCol is requested
     const resolvedCol: SpriteFrameCol =
       frameCol !== undefined ? frameCol : attacking ? SPRITE_COL.STRIKE : SPRITE_COL.IDLE;
+    const dedicatedSlotUrl =
+      portraitSlot === 'turnSkill'
+        ? hero.turnSkillPortraitUrl
+        : portraitSlot === 'heroInfo'
+          ? hero.heroInfoPortraitUrl
+          : undefined;
+    const dedicatedObjectPos =
+      portraitSlot === 'turnSkill'
+        ? hero.turnSkillObjectPosition ?? '50% 10%'
+        : hero.heroInfoObjectPosition ?? '50% 12%';
 
     return (
       <div
@@ -467,15 +496,15 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
             style={{ backgroundColor: frame.rivet }}
           />
 
-          {hero.portraitUrl && resolvedCol === SPRITE_COL.IDLE ? (
+          {dedicatedSlotUrl && resolvedCol === SPRITE_COL.IDLE ? (
             <img
-              src={hero.portraitUrl}
+              src={dedicatedSlotUrl}
               alt={hero.nameThai}
               referrerPolicy="no-referrer"
               draggable={false}
               className="block h-full w-full object-cover object-top select-none"
               style={{
-                objectPosition: hero.portraitObjectPosition ?? '48% 10%',
+                objectPosition: dedicatedObjectPos,
               }}
             />
           ) : (
@@ -484,7 +513,7 @@ export const HeroPortraitFrame: React.FC<HeroPortraitFrameProps> = memo(
               size={Math.round(size * 1.06)}
               facing={facing}
               frameCol={resolvedCol}
-              zoomPortrait={resolvedCol === SPRITE_COL.IDLE}
+              portraitSlot={resolvedCol === SPRITE_COL.IDLE ? portraitSlot : 'sprite'}
             />
           )}
 

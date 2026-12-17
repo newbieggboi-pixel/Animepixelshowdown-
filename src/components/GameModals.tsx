@@ -5171,13 +5171,13 @@ export const GameModals: React.FC<GameModalsProps> = ({
             >
               <div className="flex shrink-0 items-start justify-between gap-3 border-b border-white/10 pb-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className={`shrink-0 overflow-hidden rounded-xl border border-amber-400/50 bg-slate-950/90 ${legacyHero.portraitUrl ? 'h-[74px] w-[74px]' : 'p-1.5'}`}>
+                  <div className={`shrink-0 overflow-hidden rounded-xl border border-amber-400/50 bg-slate-950/90 ${legacyHero.heroInfoPortraitUrl ? 'h-[74px] w-[74px]' : 'p-1.5'}`}>
                     <PixelHeroSprite
                       heroId={legacyHero.id}
                       size={74}
                       facing="right"
-                      animated={!legacyHero.portraitUrl}
-                      zoomPortrait={Boolean(legacyHero.portraitUrl)}
+                      animated={!legacyHero.heroInfoPortraitUrl}
+                      portraitSlot="heroInfo"
                     />
                   </div>
                   <div className="min-w-0">
@@ -5207,15 +5207,15 @@ export const GameModals: React.FC<GameModalsProps> = ({
               </div>
 
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pt-3">
-                {legacyHero.splashUrl && (
+                {legacyHero.heroInfoPortraitUrl ? (
                   <div className="relative overflow-hidden rounded-2xl border border-purple-400/40 bg-slate-950 shadow-[0_10px_28px_rgba(0,0,0,0.65)]">
                     <img
-                      src={legacyHero.splashUrl}
+                      src={legacyHero.heroInfoPortraitUrl}
                       alt={legacyHero.nameThai}
                       referrerPolicy="no-referrer"
                       draggable={false}
                       className="block h-52 w-full object-cover object-top select-none sm:h-60"
-                      style={{ objectPosition: '50% 14%' }}
+                      style={{ objectPosition: legacyHero.heroInfoObjectPosition ?? '50% 12%' }}
                     />
                     <div
                       aria-hidden="true"
@@ -5227,7 +5227,11 @@ export const GameModals: React.FC<GameModalsProps> = ({
                       </div>
                     )}
                   </div>
-                )}
+                ) : legacyHero.loreThai ? (
+                  <div className="rounded-xl border border-purple-400/30 bg-slate-950/80 px-3 py-2 text-[11px] italic text-purple-100">
+                    &ldquo;{legacyHero.loreThai}&rdquo;
+                  </div>
+                ) : null}
                 {rpgHero && (
                   <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                     {[

@@ -220,6 +220,7 @@ import {
   syncHeroCombatStatsInPlace,
   triggerBattleStartPassives,
   triggerHeroUltimate,
+  triggerPartyStageRun,
   type CombatTurnPhase,
   type CombatUnit,
   type CombatWorldState,
@@ -1942,6 +1943,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           h.aspdStacks = 0;
         }
         world.enemies = spawnLightEvoDungeonEnemies(nextWave);
+        triggerPartyStageRun(world, 0.92);
         syncSquadHudNow();
         return;
       }
@@ -2090,6 +2092,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           h.aspdStacks = 0;
         }
         world.enemies = spawnGearDungeonEnemies(curTier, nextWave);
+        triggerPartyStageRun(world, 0.92);
         syncSquadHudNow();
         return;
       }
@@ -2325,6 +2328,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         }
         world.enemies = spawnElementDungeonEnemies(curEl, nextWave, curDiff);
         triggerBattleStartPassives(world);
+        triggerPartyStageRun(world, 0.92);
         resetBattleStats(world);
         syncSquadHudNow();
         return;
@@ -2696,6 +2700,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       world.towerModifiers = nextFloorCfg.modifiers;
       world.enemies = spawnWaveEnemies(nextFloor, 'InfiniteTower');
       triggerBattleStartPassives(world);
+      triggerPartyStageRun(world, 0.92);
       resetBattleStats(world);
       syncSquadHudNow();
       return;
@@ -2849,6 +2854,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
     triggerBattleStartPassives(world);
+    triggerPartyStageRun(world, 0.92);
     resetBattleStats(world);
     syncSquadHudNow();
   }, [saveToCloudNow, showToast, syncLeaderboardRecord, syncSquadHudNow, triggerWaveBanner]);
@@ -7778,7 +7784,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                 size={isActing ? 42 : 34}
                                 frameCol={SPRITE_COL.IDLE}
                                 facing="right"
-                                zoomPortrait
+                                portraitSlot="turnSkill"
                               />
                             ) : entry.bossElement ? (
                               <BossIdlePreview
@@ -7987,7 +7993,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                                       size={isShortLandscape ? 40 : 48}
                                       frameCol={SPRITE_COL.IDLE}
                                       facing="right"
-                                      zoomPortrait
+                                      portraitSlot="turnSkill"
                                     />
                                     {isDead && (
                                       <span className="absolute inset-0 flex items-center justify-center bg-black/65 font-mono text-[9px] font-black text-rose-300">

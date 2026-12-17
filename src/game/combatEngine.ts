@@ -116,6 +116,7 @@ export interface QueuedSkillEntry {
 
 export type UnitAnimState =
   | 'IDLE'
+  | 'STAGE_RUN'
   | 'WINDUP'
   | 'DASH_IN'
   | 'STRIKE'
@@ -475,6 +476,8 @@ export interface CombatWorldState {
   ultCasterUnitId: string | null;
   ultWhiteFlashTimer: number;
   waveElapsed: number;
+  stageRunTimer: number;
+  stageRunDuration: number;
   battleStats: Record<string, HeroBattleStats>;
   questDamageBuffer: number;
   mode: GameMode;
@@ -584,8 +587,9 @@ export function resolveUnitSpriteCol(unit: CombatUnit): SpriteFrameCol {
       return SPRITE_COL.IDLE; // col = 0
     case 'WINDUP':
       return SPRITE_COL.WINDUP; // col = 1
+    case 'STAGE_RUN':
     case 'DASH_IN':
-      return SPRITE_COL.DASH; // col = 4
+      return SPRITE_COL.DASH; // col = 4 (Run row on standalone sheets, forward dash/stride on 15x5 sheet)
     case 'STRIKE':
       return SPRITE_COL.STRIKE; // col = 2
     case 'FOLLOW_THROUGH':
@@ -1988,6 +1992,8 @@ export function createCombatWorld(
     ultCasterUnitId: null,
     ultWhiteFlashTimer: 0,
     waveElapsed: 0,
+    stageRunTimer: 0,
+    stageRunDuration: 0,
     battleStats: initialStats,
     questDamageBuffer: 0,
     mode,
@@ -2012,7 +2018,33 @@ export function createCombatWorld(
     pendingBossWarning: null,
   };
   triggerBattleStartPassives(world);
+  triggerPartyStageRun(world, 0.92);
   return world;
+}
+
+/**
+ * Triggers the synchronized Stage / Wave Transition Run animation across all alive party members
+ * while the battlefield background scrolls and incoming enemies enter from the right.
+ */
+export function triggerPartyStageRun(world: CombatWorldState, durationSec = 0.92): void {
+  const safeDur = Math.max(0.25, durationSec);
+  world.stageRunDuration = safeDur;
+  world.stageRunTimer = safeDur;
+  world.waveElapsed = 0;
+  for (const h of world.heroes) {
+    if (h.hp <= 0) continue;
+    h.x = h.homeX;
+    h.y = h.homeY;
+    h.rangedRecoilX = 0;
+    h.hitJitterX = 0;
+    h.pendingAction = null;
+    h.isUltimateStrike = false;
+    h.state = 'STAGE_RUN';
+    h.stateDuration = safeDur;
+    h.stateTimer = safeDur;
+    h.busyElapsed = 0;
+    h.smokeEmitTimer = 0.04;
+  }
 }
 
 function ensureHeroBattleStats(world: CombatWorldState, heroId: string): HeroBattleStats {
@@ -4217,6 +4249,9 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
   }
   const dt = Math.min(0.05, opts.dt);
   world.waveElapsed += dt;
+  if (world.stageRunTimer > 0) {
+    world.stageRunTimer = Math.max(0, world.stageRunTimer - dt);
+  }
   if (world.mode === 'WorldBoss') {
     world.worldBossTimeLeft = Math.max(0, world.worldBossTimeLeft - dt);
     const elapsedSec = Math.max(0, WORLD_BOSS_CONFIG.raidDurationSec - world.worldBossTimeLeft);
@@ -4551,6 +4586,31 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
       if (unit.stateTimer <= 0) {
         resetUnitToIdle(unit);
         unit.attackTimer = 0;
+      }
+    } else if (unit.state === 'STAGE_RUN') {
+      unit.stateTimer -= dt;
+      unit.x = unit.homeX;
+      unit.y = unit.homeY;
+      unit.rangedRecoilX = 0;
+      unit.smokeEmitTimer -= dt;
+      if (unit.smokeEmitTimer <= 0) {
+        unit.smokeEmitTimer = 0.12;
+        const elemColor = ELEMENT_INFO[unit.element].colorHex;
+        world.smokeSparks.push({
+          id: world.nextVfxId++,
+          x: unit.x - 10 + (Math.random() - 0.5) * 6,
+          y: unit.y + 15 + (Math.random() - 0.5) * 3,
+          vx: -48 - Math.random() * 24,
+          vy: -6 - Math.random() * 10,
+          size: Math.random() > 0.45 ? 2 : 1.5,
+          color: Math.random() > 0.35 ? '#CBD5E1' : elemColor,
+          isSmoke: true,
+          age: 0,
+          maxLife: 0.28,
+        });
+      }
+      if (unit.stateTimer <= 0) {
+        resetUnitToIdle(unit);
       }
     } else if (unit.state === 'IDLE') {
       unit.x = unit.homeX;

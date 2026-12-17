@@ -43,8 +43,8 @@ import {
   type StatusEffectType,
 } from '../game/rpg';
 
-// Guarantee nearest-neighbor pixel-art scaling across WebGL textures
-TextureStyle.defaultOptions.scaleMode = 'nearest';
+// Use smooth LINEAR filtering across WebGL hero & backdrop textures for crisp edges
+TextureStyle.defaultOptions.scaleMode = 'linear';
 
 interface BattlefieldCanvasProps {
   worldRef: React.MutableRefObject<CombatWorldState>;
@@ -1598,14 +1598,17 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           bgPrevTiling.alpha = 0;
         }
 
-        // Dynamic parallax scroll speed driven by party pace (sprint on wave clear, smooth drift in combat)
+        // Dynamic parallax scroll speed driven by party pace (sprint on wave clear/stage run, smooth drift in combat)
         let aliveHeroCount = 0;
         let aliveEnemyCount = 0;
         let anyHeroDashing = false;
+        let anyHeroStageRunning = world.stageRunTimer > 0;
         for (const h of world.heroes) {
           if (h.hp > 0) {
             aliveHeroCount += 1;
-            if (h.state === 'DASH_IN' || h.state === 'DASH_BACK') {
+            if (h.state === 'STAGE_RUN') {
+              anyHeroStageRunning = true;
+            } else if (h.state === 'DASH_IN' || h.state === 'DASH_BACK') {
               anyHeroDashing = true;
             }
           }
@@ -1619,7 +1622,10 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           targetScrollSpeed = 0;
         } else if (world.pendingWaveOutcome === 'WIN' || aliveEnemyCount === 0) {
           // Heroes advancing to the next wave: fast leftward scroll
-          targetScrollSpeed = Math.max(135, 70 * scale);
+          targetScrollSpeed = Math.max(145, 76 * scale);
+        } else if (anyHeroStageRunning) {
+          // Synchronized Stage / Wave Transition Run: fast leftward scroll as party sprints into combat
+          targetScrollSpeed = Math.max(165, 86 * scale);
         } else if (world.waveElapsed < 0.45) {
           // Smooth arrival deceleration right as the next wave enters
           const arrivalFrac = 1 - Math.max(0, world.waveElapsed) / 0.45;
@@ -1672,13 +1678,25 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
 
           activeUnitIds.add(unit.unitId);
 
+          const isStageRunning = unit.state === 'STAGE_RUN' && !isDead;
           const breathRate = unit.isElementalRaidBoss ? 2.4 : 3.8;
           const breathScaleY =
             unit.state === 'IDLE' && !isDead
               ? 1 + Math.sin(unit.idlePhase * breathRate) * (unit.isElementalRaidBoss ? 0.036 : 0.032)
-              : 1;
+              : isStageRunning
+                ? 1 + Math.sin(unit.idlePhase * 28) * 0.04
+                : 1;
           const victoryHop =
             unit.state === 'VICTORY' ? -Math.abs(Math.sin(unit.idlePhase * 8.5)) * 4 : 0;
+          const stageRunHop = isStageRunning
+            ? -Math.abs(Math.sin(unit.idlePhase * 14)) * 2.8
+            : 0;
+          const stageRunFrac =
+            world.stageRunDuration > 0
+              ? Math.max(0, Math.min(1, world.stageRunTimer / world.stageRunDuration))
+              : 0;
+          const enemySlideOffsetX =
+            unit.isEnemy && stageRunFrac > 0 ? Math.pow(stageRunFrac, 1.35) * 72 : 0;
 
           let ultScale = 1;
           if (unit.isUltimateStrike && unit.state === 'STRIKE') {
@@ -1691,9 +1709,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             ultScale = 1 + (unit.isElementalRaidBoss ? 0.08 : 0.12) * wpFrac;
           }
 
-          const visualX = unit.x + unit.hitJitterX + unit.rangedRecoilX;
+          const visualX = unit.x + unit.hitJitterX + unit.rangedRecoilX + enemySlideOffsetX;
           const sx = toScreenX(visualX);
-          const sy = toScreenY(unit.y + victoryHop);
+          const sy = toScreenY(unit.y + victoryHop + stageRunHop);
           const footY = toScreenY(
             unit.y + unit.spriteDrawSize * (unit.isElementalRaidBoss ? 0.44 : 0.42)
           );
@@ -1715,7 +1733,8 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
           }
 
           // Grounded ellipse shadow under feet (clean fill only for heroes; boss ring reserved for enemy bosses)
-          const shadowRx = (unit.isElementalRaidBoss ? 52 : unit.isBoss ? 24 : 15) * scale * ultScale;
+          const runShadowPulse = isStageRunning ? 0.9 + Math.abs(Math.cos(unit.idlePhase * 14)) * 0.18 : 1;
+          const shadowRx = (unit.isElementalRaidBoss ? 52 : unit.isBoss ? 24 : 15) * scale * ultScale * runShadowPulse;
           const shadowRy = (unit.isElementalRaidBoss ? 11.5 : unit.isBoss ? 5.5 : 3.8) * scale * ultScale;
           groundGfx.beginPath().ellipse(sx, footY, shadowRx, shadowRy).fill({
             color: unit.isElementalRaidBoss
@@ -2057,6 +2076,7 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             const sxMag = targetW / frameTex.width;
             const syMag = (targetH * breathScaleY) / frameTex.height;
             uv.sprite.scale.set(sxMag * facingFlip, syMag);
+            uv.sprite.rotation = isStageRunning ? 0.08 * facingFlip : 0;
             const breathShiftY = (1 - breathScaleY) * targetH * 0.5;
             uv.sprite.position.set(Math.round(sx + spriteOffsetX), Math.round(drawY + spriteOffsetY + breathShiftY));
             uv.sprite.alpha = isDead ? 0.28 : 1;

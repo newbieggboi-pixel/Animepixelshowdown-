@@ -1,6 +1,7 @@
 import React from 'react';
 import { Sparkles, Swords } from 'lucide-react';
 import { HEROES, RARITY_INFO } from '../game/data';
+import { PixelHeroSprite } from '../game/pixelSprites';
 import { soundFX } from '../game/sound';
 import {
   getElementLabel,
@@ -51,19 +52,21 @@ export const HeroUnlockModal: React.FC<HeroUnlockModalProps> = ({
           className="h-1 w-full shrink-0 bg-gradient-to-r from-purple-600 via-fuchsia-300 to-indigo-500"
         />
 
-        {/* Hero Official Splash Art Banner */}
+        {/* Dedicated HeroInfo Portrait Showcase (No Splash Art) */}
         <div className="relative h-64 w-full shrink-0 overflow-hidden bg-slate-950 sm:h-72">
-          {hero.splashUrl ? (
+          {hero.heroInfoPortraitUrl ? (
             <img
-              src={hero.splashUrl}
+              src={hero.heroInfoPortraitUrl}
               alt={displayName}
               referrerPolicy="no-referrer"
               draggable={false}
               className="block h-full w-full object-cover object-top select-none"
-              style={{ objectPosition: '50% 8%' }}
+              style={{ objectPosition: hero.heroInfoObjectPosition ?? '50% 10%' }}
             />
           ) : (
-            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950" />
+            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-purple-950 via-slate-950 to-indigo-950 pb-6">
+              <PixelHeroSprite heroId={hero.id} size={136} facing="right" animated />
+            </div>
           )}
 
           {/* Measured contrast scrim for header & bottom overlay text */}

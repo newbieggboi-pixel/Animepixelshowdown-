@@ -42,12 +42,7 @@ const PIXEL_TRAIL_PARTICLES = [
 
 /**
  * Gacha & Evolution Exclusive Diagonal Split-Screen Reveal Overlay (UR & SECRET Heroes Only).
- *
- * Strict Art Routing Rule:
- * - Original AI-Created Heroes (Fenghuang, LinYuexin, AureliaEmpress): Anime Splash Art in left diagonal slash banner
- *   + animated 2D Pixel-Art Sprite on right panel.
- * - Anime-Inspired Heroes (Lelouch, Goku God, GOKU UI, Astraea, etc.): NO splash art; crisp zoomed-in upper-body
- *   Pixel-Art Sprite (`image-rendering: pixelated`) in left diagonal slash banner + full-body animated 2D Pixel-Art Sprite on right.
+ * Uses dedicated heroInfoPortraitUrl when configured, otherwise crisp smooth linear Strike Sprite (Zero Splash Art).
  */
 export const DiagonalCutInOverlay: React.FC<DiagonalCutInOverlayProps> = ({
   heroId,
@@ -91,9 +86,7 @@ export const DiagonalCutInOverlay: React.FC<DiagonalCutInOverlayProps> = ({
 
   if (!hero) return null;
 
-  // Strictly route ONLY original AI-created characters with dedicated splashUrl to Anime Splash Art
-  const useSplashArt = Boolean(cutInAsset?.useSplashArt && cutInAsset.splashUrl);
-  const splashUrl = useSplashArt ? cutInAsset?.splashUrl ?? null : null;
+  const heroInfoPortraitUrl = hero.heroInfoPortraitUrl ?? null;
   const displayHeadline = cutInAsset?.displayNameEn ?? hero.nameThai;
   const showThaiSubname = cutInAsset?.displayNameEn && cutInAsset.displayNameEn !== hero.nameThai;
 
@@ -131,20 +124,19 @@ export const DiagonalCutInOverlay: React.FC<DiagonalCutInOverlayProps> = ({
           background: `radial-gradient(circle at 34% 44%, ${palette.primary}70 0%, #110B22 56%, #04050D 100%)`,
         }}
       >
-        {splashUrl ? (
-          /* Original AI-Created Hero: Dedicated Anime Splash Art */
+        {heroInfoPortraitUrl ? (
+          /* Dedicated HeroInfo Portrait (No Splash Art) */
           <img
-            src={splashUrl}
+            src={heroInfoPortraitUrl}
             alt={hero.nameThai}
             referrerPolicy="no-referrer"
-            className="h-full w-[76%] object-cover animate-cutin-art-pan"
+            className="h-full w-[76%] object-cover object-top animate-cutin-art-pan"
             style={{
-              objectPosition: cutInAsset?.splashObjectPosition ?? '50% 18%',
-              filter: cutInAsset?.splashFilter,
+              objectPosition: hero.heroInfoObjectPosition ?? '50% 12%',
             }}
           />
         ) : (
-          /* Anime-Inspired Hero: Crisp Zoomed-In Upper-Body Pixel-Art Sprite (NO Splash Illustration) */
+          /* Crisp Zoomed-In Upper-Body Linear Sprite Close-Up */
           <div className="relative flex h-full w-[64%] items-center justify-center overflow-hidden">
             {/* Layered Elemental Halos & Comic Impact Burst */}
             <div
@@ -161,11 +153,10 @@ export const DiagonalCutInOverlay: React.FC<DiagonalCutInOverlayProps> = ({
                 animation: 'cutInAuraPulse 0.6s ease-in-out infinite',
               }}
             />
-            {/* Zoomed-in Crisp Upper-Body Pixel-Art Close-Up (image-rendering: pixelated) */}
+            {/* Zoomed-in Crisp Linear Strike Close-Up */}
             <div
-              className="pixelated relative translate-y-12 scale-[2.7] sm:translate-y-16 sm:scale-[3.5]"
+              className="relative translate-y-12 scale-[2.7] sm:translate-y-16 sm:scale-[3.5]"
               style={{
-                imageRendering: 'pixelated',
                 filter: `drop-shadow(0 0 18px ${palette.primary}) drop-shadow(0 12px 24px rgba(0,0,0,0.92))`,
               }}
             >
@@ -174,7 +165,7 @@ export const DiagonalCutInOverlay: React.FC<DiagonalCutInOverlayProps> = ({
                 size={140}
                 facing="right"
                 frameCol={SPRITE_COL.STRIKE}
-                zoomPortrait
+                portraitSlot="sprite"
                 isUltimate
               />
             </div>

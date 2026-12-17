@@ -102,7 +102,7 @@ const UnitBattleCard: React.FC<{ unit: CombatUnit }> = ({ unit }) => {
               size={44}
               frameCol={SPRITE_COL.IDLE}
               facing="right"
-              zoomPortrait
+              portraitSlot="turnSkill"
             />
           ) : unit.bossElement ? (
             <BossIdlePreview element={unit.bossElement} size={42} frameCol={0} />

@@ -273,6 +273,7 @@ export interface DrawFrameOptions {
   animProgress?: number; // 0..1 progress within active state (WINDUP / STRIKE / FOLLOW_THROUGH)
   isUltimate?: boolean;
   isDead?: boolean;
+  linearSmoothing?: boolean;
 }
 
 class SpriteSheetManager {
@@ -584,8 +585,12 @@ class SpriteSheetManager {
     const baseDh = Math.round(drawHeight * baseZoom);
     const dy = -Math.round(dh / 2) - Math.round((dh - baseDh) * 0.35);
 
+    const useSmooth = options?.linearSmoothing !== false;
     ctx.save();
-    ctx.imageSmoothingEnabled = false;
+    ctx.imageSmoothingEnabled = useSmooth;
+    if (useSmooth) {
+      ctx.imageSmoothingQuality = 'high';
+    }
     ctx.translate(Math.round(centerX), Math.round(centerY));
     if (facing === 'left') {
       ctx.scale(-1, 1);
@@ -595,7 +600,10 @@ class SpriteSheetManager {
       const scratch = this.getScratchCanvas(dw, dh);
       const sCtx = scratch.getContext('2d');
       if (sCtx) {
-        sCtx.imageSmoothingEnabled = false;
+        sCtx.imageSmoothingEnabled = useSmooth;
+        if (useSmooth) {
+          sCtx.imageSmoothingQuality = 'high';
+        }
         sCtx.clearRect(0, 0, scratch.width, scratch.height);
         sCtx.globalCompositeOperation = 'source-over';
         sCtx.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, dw, dh);
@@ -609,7 +617,10 @@ class SpriteSheetManager {
       const scratch = this.getScratchCanvas(dw, dh);
       const sCtx = scratch.getContext('2d');
       if (sCtx) {
-        sCtx.imageSmoothingEnabled = false;
+        sCtx.imageSmoothingEnabled = useSmooth;
+        if (useSmooth) {
+          sCtx.imageSmoothingQuality = 'high';
+        }
         sCtx.clearRect(0, 0, scratch.width, scratch.height);
         sCtx.globalCompositeOperation = 'source-over';
         sCtx.drawImage(sourceImg, sx, sy, sw, sh, 0, 0, dw, dh);

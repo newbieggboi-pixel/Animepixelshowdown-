@@ -202,12 +202,16 @@ export interface HeroDefinition {
   ultimateVfx: UltimateVfxType;
   accentHex: string;
   secondaryHex: string;
-  /** Optional official high-res splash illustration URL (e.g. Kaelth, Fenghuang) */
-  splashUrl?: string;
-  /** Optional portrait image URL cropped cleanly for UI thumbnails */
-  portraitUrl?: string;
-  /** CSS object-position for face/upper-body portrait crops (default '50% 10%') */
-  portraitObjectPosition?: string;
+  /** Dedicated portrait image URL cropped cleanly for Turn Order Timeline, 7K Bottom Bar & Battle Info */
+  turnSkillPortraitUrl?: string;
+  /** CSS object-position for turnSkill portrait crop (default '50% 10%') */
+  turnSkillObjectPosition?: string;
+  /** Dedicated portrait image URL for Hero Info / Roster / Gacha & Unlock Previews */
+  heroInfoPortraitUrl?: string;
+  /** CSS object-position for heroInfo portrait crop (default '50% 12%') */
+  heroInfoObjectPosition?: string;
+  /** Optional per-hero voice/audio URL (ready for Supabase Storage swap) */
+  audioUrl?: string;
   gachaExcluded?: boolean;
   /** True for Time-Limited UR heroes obtainable exclusively from their active Limited Banner */
   limitedExclusive?: boolean;
@@ -827,78 +831,50 @@ export interface PlayerProfile {
 }
 
 export interface HeroCutInAssetSpec {
-  /** True ONLY for original AI-created characters that have dedicated Anime Splash Art. Anime-inspired heroes MUST be false (pixel-art only). */
-  useSplashArt: boolean;
-  splashUrl?: string;
   displayNameEn?: string;
   primaryHex: string;
   secondaryHex: string;
   glowHex: string;
   taglineThai: string;
-  splashObjectPosition?: string;
-  splashFilter?: string;
 }
 
 export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
-  // ===== ORIGINAL AI-CREATED HEROES (Use Dedicated Anime Splash Art) =====
   Fenghuang: {
-    useSplashArt: true,
-    splashUrl: '/assets/banners/fenghuang_banner.png',
     displayNameEn: 'Fenghuang',
     primaryHex: '#E11D48',
     secondaryHex: '#F97316',
     glowHex: '#FDE047',
     taglineThai: 'จักรพรรดินีฟีนิกซ์ · PHOENIX EMPRESS (LIMITED)',
-    splashObjectPosition: '66% 24%',
-    splashFilter: 'contrast(1.06) saturate(1.1)',
   },
   LinYuexin: {
-    useSplashArt: true,
-    splashUrl: '/assets/cutins/cutin_lin_yuexin_splash.jpg',
     displayNameEn: 'Lin Yuexin',
     primaryHex: '#0D9488',
     secondaryHex: '#2DD4BF',
     glowHex: '#A7F3D0',
     taglineThai: 'จอมยุทธ์กระบี่บุปผาจันทรา · CRESCENT LOTUS',
-    splashObjectPosition: '50% 18%',
-    splashFilter: 'contrast(1.04) saturate(1.08)',
   },
   AureliaEmpress: {
-    useSplashArt: true,
-    splashUrl: '/assets/cutins/cutin_aurelia_splash.jpg',
     displayNameEn: 'Aurelia',
     primaryHex: '#EA580C',
     secondaryHex: '#F59E0B',
     glowHex: '#FEF08A',
     taglineThai: 'จักรพรรดินีสุริยคราส · SOLAR ECLIPSE',
-    splashObjectPosition: '50% 18%',
   },
   kaelth: {
-    useSplashArt: true,
-    splashUrl: '/assets/aistudio/file_000000000a008211892af883bab32a64_90fbd38d.png',
     displayNameEn: 'Kaelth',
     primaryHex: '#6366F1',
     secondaryHex: '#A855F7',
     glowHex: '#38BDF8',
     taglineThai: 'ดาบสะบั้นสุริยคราส · ECLIPSE SEVERANCE',
-    splashObjectPosition: '48% 12%',
-    splashFilter: 'contrast(1.04) saturate(1.06)',
   },
   lunaria: {
-    useSplashArt: true,
-    splashUrl: '/assets/sprites/lunaria_splash.png',
     displayNameEn: 'Lunaria',
     primaryHex: '#7E22CE',
     secondaryHex: '#C084FC',
     glowHex: '#E9D5FF',
     taglineThai: 'บทเพลงคราสจันทรา · ECLIPSE REQUIEM',
-    splashObjectPosition: '50% 10%',
-    splashFilter: 'contrast(1.04) saturate(1.08)',
   },
-
-  // ===== ANIME-INSPIRED HEROES (Strictly Pixel-Art Sprite Only — NO Splash Illustrations) =====
   LelouchViBritannia: {
-    useSplashArt: false,
     displayNameEn: 'Lelouch vi Britannia',
     primaryHex: '#7E22CE',
     secondaryHex: '#E11D48',
@@ -906,7 +882,6 @@ export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
     taglineThai: 'บัญชาเด็ดขาดแห่งกีอัส · OBEY MY COMMAND!',
   },
   GokuGod: {
-    useSplashArt: false,
     displayNameEn: 'Goku (God)',
     primaryHex: '#E11D48',
     secondaryHex: '#F59E0B',
@@ -914,7 +889,6 @@ export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
     taglineThai: 'เปลวเพลิงเทพเจ้าซูเปอร์ไซย่า · SUPER SAIYAN GOD',
   },
   GokuUI: {
-    useSplashArt: false,
     displayNameEn: 'GOKU (UI)',
     primaryHex: '#38BDF8',
     secondaryHex: '#818CF8',
@@ -922,7 +896,6 @@ export const HERO_CUTIN_ASSETS: Record<string, HeroCutInAssetSpec> = {
     taglineThai: 'อัตนิยมสมบูรณ์แบบ · MASTERED ULTRA INSTINCT',
   },
   AstraeaGoddess: {
-    useSplashArt: false,
     displayNameEn: 'Astraea',
     primaryHex: '#F59E0B',
     secondaryHex: '#FEF08A',
@@ -938,7 +911,7 @@ export const SUMMON_COST_TEN = 1500;
 export const LIMITED_BANNER_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const LIMITED_BANNER_HERO_ID = 'Fenghuang';
 export const LIMITED_BANNER_ART_URL = '/assets/banners/fenghuang_banner.png';
-export const KAELTH_SPLASH_ART_URL =
+export const KAELTH_PORTRAIT_URL =
   '/assets/aistudio/file_000000000a008211892af883bab32a64_90fbd38d.png';
 export type GachaBannerType = 'limited' | 'standard' | 'rateup';
 
@@ -4060,9 +4033,10 @@ export const HEROES: Record<string, HeroDefinition> = {
     ultimateVfx: 'ShadowMonarchSlash',
     accentHex: '#A855F7',
     secondaryHex: '#38BDF8',
-    splashUrl: KAELTH_SPLASH_ART_URL,
-    portraitUrl: KAELTH_SPLASH_ART_URL,
-    portraitObjectPosition: '48% 10%',
+    turnSkillPortraitUrl: KAELTH_PORTRAIT_URL,
+    turnSkillObjectPosition: '48% 10%',
+    heroInfoPortraitUrl: KAELTH_PORTRAIT_URL,
+    heroInfoObjectPosition: '50% 12%',
   },
   // Row 56: Lunaria (SR | Dark | Debuffer | Stage 1-1 Free Trial & Clear Unlock Hero)
   lunaria: {
@@ -4104,14 +4078,37 @@ export const HEROES: Record<string, HeroDefinition> = {
     ultimateVfx: 'ShadowMonarchSlash',
     accentHex: '#C084FC',
     secondaryHex: '#7E22CE',
-    splashUrl: '/assets/sprites/lunaria_splash.png',
-    portraitUrl: '/assets/sprites/lunaria_portrait.png',
-    portraitObjectPosition: '50% 25%',
+    turnSkillPortraitUrl: '/assets/sprites/lunaria_portrait.png',
+    turnSkillObjectPosition: '50% 25%',
+    heroInfoPortraitUrl: '/assets/sprites/lunaria_portrait.png',
+    heroInfoObjectPosition: '50% 22%',
   },
 };
 
-export const LUNARIA_SPLASH_ART_URL = '/assets/sprites/lunaria_splash.png';
 export const LUNARIA_PORTRAIT_URL = '/assets/sprites/lunaria_portrait.png';
+
+export interface HeroAssetSlots {
+  turnSkillPortraitUrl: string | null;
+  turnSkillObjectPosition: string;
+  heroInfoPortraitUrl: string | null;
+  heroInfoObjectPosition: string;
+  audioUrl: string | null;
+}
+
+/**
+ * Resolves standardized dedicated portrait & audio slots for any hero without falling back to Splash Art.
+ * Ready for direct per-hero Supabase Storage URL swaps.
+ */
+export function getHeroAssetSlots(heroOrId: HeroDefinition | string | undefined): HeroAssetSlots {
+  const hero = typeof heroOrId === 'string' ? HEROES[heroOrId] : heroOrId;
+  return {
+    turnSkillPortraitUrl: hero?.turnSkillPortraitUrl ?? null,
+    turnSkillObjectPosition: hero?.turnSkillObjectPosition ?? '50% 10%',
+    heroInfoPortraitUrl: hero?.heroInfoPortraitUrl ?? null,
+    heroInfoObjectPosition: hero?.heroInfoObjectPosition ?? '50% 12%',
+    audioUrl: hero?.audioUrl ?? null,
+  };
+}
 
 export function getUnclaimedCollectionHeroIds(profile: PlayerProfile): string[] {
   const claimedSet = new Set(profile.claimedCollectionIds ?? []);

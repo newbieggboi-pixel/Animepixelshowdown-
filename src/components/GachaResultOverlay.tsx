@@ -245,16 +245,16 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
                   </div>
                 )}
 
-                {/* Official Full-Art Gacha Splash Background (e.g. Kaelth) */}
-                {def?.splashUrl && (
+                {/* Dedicated HeroInfo Portrait Background (No Splash Art) */}
+                {def?.heroInfoPortraitUrl && (
                   <>
                     <img
-                      src={def.splashUrl}
+                      src={def.heroInfoPortraitUrl}
                       alt={item.nameThai}
                       referrerPolicy="no-referrer"
                       draggable={false}
                       className="pointer-events-none absolute inset-0 z-[2] h-full w-full object-cover object-top select-none"
-                      style={{ objectPosition: isSingle ? '50% 12%' : '48% 12%' }}
+                      style={{ objectPosition: def.heroInfoObjectPosition ?? (isSingle ? '50% 12%' : '48% 12%') }}
                     />
                     <div
                       aria-hidden="true"
@@ -285,12 +285,12 @@ export const GachaResultOverlay: React.FC<GachaResultOverlayProps> = ({
                   </div>
                 </div>
 
-                {/* Center Section: Hero Pixel Sprite (or transparent spacer when Splash Art fills strip) */}
+                {/* Center Section: Hero Sprite (when no dedicated HeroInfo portrait is configured) */}
                 <div
                   className="relative z-10 flex flex-1 items-center justify-center py-1"
-                  style={def?.splashUrl ? undefined : { filter: theme.spriteGlow }}
+                  style={def?.heroInfoPortraitUrl ? undefined : { filter: theme.spriteGlow }}
                 >
-                  {!def?.splashUrl && (
+                  {!def?.heroInfoPortraitUrl && (
                     <PixelHeroSprite
                       heroId={item.heroId}
                       size={isSingle ? 112 : 58}

@@ -29,8 +29,8 @@ import {
   bossSpriteSheetManager,
 } from './bossSpriteSheet';
 
-// Enforce crisp Nearest Neighbor scaling globally for authentic pixel art across WebGL
-TextureStyle.defaultOptions.scaleMode = 'nearest';
+// Use smooth LINEAR filtering across WebGL textures for crisp hero & backdrop edges without jagged pixelation
+TextureStyle.defaultOptions.scaleMode = 'linear';
 
 export interface PreloadAssetEntry {
   url: string;
@@ -74,10 +74,10 @@ export function buildGameAssetManifest(): PreloadAssetEntry[] {
     push(bgUrl, 'กำลังโหลดฉากหลังสนามรบ...', true);
   }
 
-  // 2. Master & Standalone Hero Sprite Sheets
-  push(DEFAULT_MASTER_SHEET_URL, 'กำลังโหลดสไปรต์ชีตฮีโร่หลัก...', true);
+  // 2. Master & Standalone Hero Sprite Sheets (smooth LINEAR filtering)
+  push(DEFAULT_MASTER_SHEET_URL, 'กำลังโหลดสไปรต์ชีตฮีโร่หลัก...', false);
   for (const cfg of Object.values(STANDALONE_HERO_SHEETS)) {
-    push(cfg.imageUrl, 'กำลังโหลดสไปรต์ตัวละครฮีโร่...', true);
+    push(cfg.imageUrl, 'กำลังโหลดสไปรต์ตัวละครฮีโร่...', false);
   }
 
   // 3. Elemental Raid Bosses & Global World Boss
@@ -162,7 +162,7 @@ export function preloadAllGameAssets(
         try {
           const tex = await Assets.load<Texture>(item.url);
           if (tex && tex.source) {
-            tex.source.scaleMode = 'nearest';
+            tex.source.scaleMode = item.pixelArt ? 'nearest' : 'linear';
             loadedTextures.set(item.url, tex);
           }
         } catch {
@@ -188,7 +188,10 @@ export function preloadAllGameAssets(
 }
 
 /** Synchronously fetch a preloaded Pixi Texture from cache (and trigger lazy load if missing) */
-export function getCachedPixiTexture(url: string): Texture | null {
+export function getCachedPixiTexture(
+  url: string,
+  scaleMode: 'nearest' | 'linear' = 'linear'
+): Texture | null {
   if (!url) return null;
   const cached = loadedTextures.get(url);
   if (cached && cached.source) return cached;
@@ -196,7 +199,7 @@ export function getCachedPixiTexture(url: string): Texture | null {
   if (Assets.cache.has(url)) {
     const tex = Assets.cache.get<Texture>(url);
     if (tex && tex.source) {
-      tex.source.scaleMode = 'nearest';
+      tex.source.scaleMode = scaleMode;
       loadedTextures.set(url, tex);
       return tex;
     }
@@ -206,7 +209,7 @@ export function getCachedPixiTexture(url: string): Texture | null {
   void Assets.load<Texture>(url)
     .then((tex) => {
       if (tex && tex.source) {
-        tex.source.scaleMode = 'nearest';
+        tex.source.scaleMode = scaleMode;
         loadedTextures.set(url, tex);
       }
     })
@@ -223,7 +226,7 @@ function getSlicedSubTexture(
   sy: number,
   sw: number,
   sh: number,
-  scaleMode: 'nearest' | 'linear' = 'nearest'
+  scaleMode: 'nearest' | 'linear' = 'linear'
 ): Texture {
   const existing = subTextureCache.get(cacheKey);
   if (existing && existing.source === baseTex.source) {
@@ -389,7 +392,7 @@ export function getHeroFrameTexture(
       safeRow * cellH,
       cellW,
       cellH,
-      'nearest'
+      'linear'
     );
     return {
       texture,
@@ -401,7 +404,7 @@ export function getHeroFrameTexture(
 
   // 2. 15x5 Master Sprite Sheet (rows 0..14)
   const snap = spriteSheetManager.getSnapshot();
-  const baseTex = getCachedPixiTexture(snap.imageUrl || DEFAULT_MASTER_SHEET_URL);
+  const baseTex = getCachedPixiTexture(snap.imageUrl || DEFAULT_MASTER_SHEET_URL, 'linear');
   if (!baseTex) return null;
 
   const nw = baseTex.source.pixelWidth || baseTex.width;
@@ -435,7 +438,7 @@ export function getHeroFrameTexture(
   }
 
   const key = `ms|${snap.version}|${clampedRow}|${col}`;
-  const texture = getSlicedSubTexture(key, baseTex, sx, sy, sw, sh, 'nearest');
+  const texture = getSlicedSubTexture(key, baseTex, sx, sy, sw, sh, 'linear');
   return {
     texture,
     bodyAnchor,

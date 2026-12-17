@@ -228,7 +228,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   } | null>(null);
   const [evoNowMs, setEvoNowMs] = useState<number>(() => Date.now());
   const [activeEvoRecipeId, setActiveEvoRecipeId] = useState<'goku_god' | 'goku_ui'>('goku_god');
-  const [showcaseViewMode, setShowcaseViewMode] = useState<'splash' | 'sprite'>('splash');
+  const [showcaseViewMode, setShowcaseViewMode] = useState<'portrait' | 'sprite'>('portrait');
 
   useEffect(() => {
     if (!showEvoModal) return;
@@ -1120,9 +1120,9 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
             )}
           </div>
 
-          {/* Center Hero Showcase: Official Splash Art (with Sprite toggle) or Animated Sprite */}
+          {/* Center Hero Showcase: Dedicated HeroInfo Portrait (with Sprite toggle) or Animated Sprite */}
           <div className="relative flex min-h-[172px] w-full flex-col items-center justify-center py-1.5">
-            {/* Deployment Status Badge + Splash/Sprite Toggle */}
+            {/* Deployment Status Badge + Portrait/Sprite Toggle */}
             <div className="mb-1.5 flex flex-wrap items-center justify-center gap-1.5">
               {isInSquad ? (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/65 bg-emerald-500/20 px-2.5 py-0.5 font-display text-[10.5px] font-bold text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.25)]">
@@ -1135,21 +1135,21 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
                 </span>
               )}
 
-              {heroDef.splashUrl && (
+              {heroDef.heroInfoPortraitUrl && (
                 <div className="inline-flex items-center rounded-full border border-white/15 bg-slate-950/85 p-0.5 text-[10px] font-bold">
                   <button
                     type="button"
                     onClick={() => {
                       soundFX.playUiClick();
-                      setShowcaseViewMode('splash');
+                      setShowcaseViewMode('portrait');
                     }}
                     className={`rounded-full px-2 py-0.5 transition ${
-                      showcaseViewMode === 'splash'
+                      showcaseViewMode === 'portrait'
                         ? 'bg-purple-500/80 text-white shadow-[0_0_8px_rgba(168,85,247,0.6)]'
                         : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    {L('ภาพเต็ม', 'Splash')}
+                    {L('พอร์ตเทรต', 'Portrait')}
                   </button>
                   <button
                     type="button"
@@ -1169,15 +1169,15 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
               )}
             </div>
 
-            {heroDef.splashUrl && showcaseViewMode === 'splash' ? (
+            {heroDef.heroInfoPortraitUrl && showcaseViewMode === 'portrait' ? (
               <div className="relative w-full max-w-[300px] overflow-hidden rounded-2xl border border-purple-400/45 bg-slate-950 shadow-[0_10px_28px_rgba(0,0,0,0.75)]">
                 <img
-                  src={heroDef.splashUrl}
+                  src={heroDef.heroInfoPortraitUrl}
                   alt={getHeroDisplayName(heroDef, lang)}
                   referrerPolicy="no-referrer"
                   draggable={false}
                   className="block h-56 w-full object-cover object-top select-none sm:h-64"
-                  style={{ objectPosition: '50% 10%' }}
+                  style={{ objectPosition: heroDef.heroInfoObjectPosition ?? '50% 12%' }}
                 />
                 <div
                   aria-hidden="true"

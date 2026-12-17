@@ -35,9 +35,7 @@ const SPEED_LINES = [
 
 /**
  * Compact Left-Edge Slanted Ultimate Skill Cut-In (w-36 h-56, 0.85s).
- * Never blocks the 2D battlefield — slides in cleanly from far-left edge and slides out smoothly after 0.85s.
- * Strictly routes Original AI-Created heroes (Fenghuang, LinYuexin, AureliaEmpress) to Splash Art
- * and Anime-Inspired heroes to crisp zoomed Pixel-Art (`image-rendering: pixelated`).
+ * Uses dedicated turnSkillPortraitUrl when present, otherwise renders a crisp zoomed STRIKE sprite with smooth linear scaling.
  */
 export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({
   scene,
@@ -47,8 +45,7 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({
 
   const hero = HEROES[scene.heroId];
   const cutInAsset = HERO_CUTIN_ASSETS[scene.heroId];
-  const useSplashArt = Boolean(cutInAsset?.useSplashArt && cutInAsset.splashUrl);
-  const splashUrl = useSplashArt ? cutInAsset?.splashUrl ?? null : null;
+  const turnSkillPortraitUrl = hero?.turnSkillPortraitUrl ?? null;
 
   const rarity = hero?.rarity ?? 'SSR';
   const isSecret = rarity === 'SECRET';
@@ -90,16 +87,15 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({
               background: `radial-gradient(circle at 42% 42%, ${elemColor}52 0%, #110B22 58%, #050611 100%)`,
             }}
           >
-            {/* Portrait Visual: Splash Art for Original AI Heroes, Crisp Zoomed Pixel-Art for Anime Heroes */}
-            {splashUrl ? (
+            {/* Portrait Visual: Dedicated turnSkill Portrait or Crisp Smooth Linear Strike Sprite (Zero Splash Art) */}
+            {turnSkillPortraitUrl ? (
               <img
-                src={splashUrl}
+                src={turnSkillPortraitUrl}
                 alt={scene.heroNameThai}
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 h-full w-full scale-105 object-cover"
+                className="absolute inset-0 h-full w-full scale-105 object-cover object-top"
                 style={{
-                  objectPosition: cutInAsset?.splashObjectPosition ?? '50% 18%',
-                  filter: cutInAsset?.splashFilter,
+                  objectPosition: hero?.turnSkillObjectPosition ?? '50% 12%',
                 }}
               />
             ) : (
@@ -108,16 +104,13 @@ export const UltimateVfxOverlay: React.FC<UltimateVfxOverlayProps> = ({
                   className="absolute h-24 w-24 rounded-full blur-xl opacity-75"
                   style={{ backgroundColor: elemColor }}
                 />
-                <div
-                  className="pixelated relative z-10 scale-[1.35]"
-                  style={{ imageRendering: 'pixelated' }}
-                >
+                <div className="relative z-10 scale-[1.35]">
                   <PixelHeroSprite
                     heroId={scene.heroId}
                     size={112}
                     facing="right"
                     frameCol={SPRITE_COL.STRIKE}
-                    zoomPortrait
+                    portraitSlot="sprite"
                     isUltimate
                   />
                 </div>

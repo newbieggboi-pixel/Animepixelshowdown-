@@ -298,10 +298,10 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
             >
               <PixelHeroSprite
                 heroId={heroDef.id}
-                size={heroDef.portraitUrl ? 64 : 54}
+                size={heroDef.heroInfoPortraitUrl ? 64 : 54}
                 frameCol={SPRITE_COL.IDLE}
                 facing="right"
-                zoomPortrait={Boolean(heroDef.portraitUrl)}
+                portraitSlot="heroInfo"
               />
             </div>
             <div className="min-w-0">
@@ -350,36 +350,46 @@ export const HeroDetailModal: React.FC<HeroDetailModalProps> = ({
 
         {/* Scrollable Vertical Mobile-First Content */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5">
-          {/* Official Hero Splash Art Showcase + Lore Quote */}
+          {/* Dedicated HeroInfo Portrait Showcase + Lore Quote (No Splash Art) */}
           {(() => {
             const lore = getHeroLore(heroDef, lang);
-            if (heroDef.splashUrl) {
-              return (
-                <div className="relative overflow-hidden rounded-2xl border border-purple-400/35 bg-slate-950 shadow-[0_12px_32px_rgba(0,0,0,0.6)]">
+            return (
+              <div className="relative overflow-hidden rounded-2xl border border-purple-400/35 bg-slate-950 shadow-[0_12px_32px_rgba(0,0,0,0.6)]">
+                {heroDef.heroInfoPortraitUrl ? (
                   <img
-                    src={heroDef.splashUrl}
+                    src={heroDef.heroInfoPortraitUrl}
                     alt={getHeroDisplayName(heroDef, lang)}
                     referrerPolicy="no-referrer"
                     draggable={false}
                     className="block h-56 w-full object-cover object-top select-none sm:h-68"
-                    style={{ objectPosition: '50% 14%' }}
+                    style={{ objectPosition: heroDef.heroInfoObjectPosition ?? '50% 12%' }}
                   />
+                ) : (
                   <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-slate-950 via-slate-950/75 to-transparent"
-                  />
-                  {lore && (
-                    <div className="absolute inset-x-0 bottom-0 px-3.5 py-2.5 text-xs italic leading-relaxed text-purple-100 drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
+                    className="flex h-44 w-full items-center justify-center sm:h-52"
+                    style={{
+                      background: `radial-gradient(circle at 50% 45%, ${elInfo.colorHex}2e 0%, #090e1f 70%)`,
+                    }}
+                  >
+                    <PixelHeroSprite
+                      heroId={heroDef.id}
+                      size={128}
+                      facing="right"
+                      animated
+                    />
+                  </div>
+                )}
+                {lore && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950 via-slate-950/75 to-transparent"
+                    />
+                    <div className="relative z-10 px-3.5 py-2.5 text-xs italic leading-relaxed text-purple-100 drop-shadow-[0_1px_6px_rgba(0,0,0,0.95)]">
                       &ldquo;{lore}&rdquo;
                     </div>
-                  )}
-                </div>
-              );
-            }
-            if (!lore) return null;
-            return (
-              <div className="rounded-xl border border-purple-400/30 bg-gradient-to-r from-purple-950/45 via-slate-950/75 to-indigo-950/40 px-3.5 py-2.5 text-xs italic leading-relaxed text-purple-100/95">
-                &ldquo;{lore}&rdquo;
+                  </>
+                )}
               </div>
             );
           })()}

@@ -92,6 +92,30 @@ export default defineConfig(() => {
           }
         },
       },
+      // Guards Vite 8 @vite/client against TypeError: Cannot read properties of undefined (reading 'send')
+      // when HMR is disabled (DISABLE_HMR=true) or WebSocket connection fails before ws is assigned.
+      {
+        name: 'safe-vite-client-hmr-guard',
+        apply: 'serve',
+        enforce: 'post',
+        transform(code: string, id: string) {
+          const cleanId = id.split('?')[0].replace(/\\/g, '/');
+          if (!cleanId.endsWith('/vite/dist/client/client.mjs')) {
+            return null;
+          }
+          let patched = code.replace(
+            'ws.send(JSON.stringify(data));',
+            'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));',
+          );
+          if (process.env.DISABLE_HMR === 'true') {
+            patched = patched.replace(
+              'async connect(handlers) {',
+              'async connect() { return;',
+            );
+          }
+          return {code: patched, map: null};
+        },
+      },
     ],
     resolve: {
       alias: {
