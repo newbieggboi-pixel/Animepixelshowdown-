@@ -120,6 +120,7 @@ import { GachaCutscene } from './GachaCutscene';
 import { ModeSelectionModal } from './ModeSelectionModal';
 import { UnitDetailsModal } from './UnitDetailsModal';
 import { DiagonalCutInOverlay } from './DiagonalCutInOverlay';
+import type { BossRaidId, DifficultyTier } from '../game/rpg';
 
 const GACHA_ALTAR_BG = '/src/assets/images/gacha_astral_altar_1796804545294.jpg';
 const ALL_ELEMENTS: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
@@ -277,8 +278,12 @@ interface GameModalsProps {
   currentStoryChapter: number;
   currentStoryStage: number;
   currentInfiniteWave: number;
+  currentDifficulty: DifficultyTier;
+  currentBossRaidId: BossRaidId;
+  currentElementDungeonElement: ElementType;
   onAutoEquipBestTeam: () => void;
   onAutoEquipBestGear: (heroId: string) => void;
+  onOpenHeroDetail?: (heroId: string) => void;
   onToggleHeroInSquad: (heroId: string) => void;
   onRerollTrait: (heroId: string) => void;
   onUpgradeHeroStar: (heroId: string) => void;
@@ -294,13 +299,25 @@ interface GameModalsProps {
   requestedSummonBanner?: GachaBannerType;
   onSwitchMode: (mode: Exclude<GameMode, 'ElementalRaid' | 'WorldBoss'>) => void;
   onRestartInfiniteWave1: () => void;
-  onStartStoryStage: (chapter: number, stage: number) => void;
+  onStartStoryStage: (chapter: number, stage: number, difficulty?: DifficultyTier) => void;
   onStartElementalRaid: (element: ElementType, wave: number) => void;
   onStartLightEvoDungeon: () => boolean;
   onStartGearDungeon: (tier: number) => boolean;
-  onSweepStoryStage: (chapter: number, stage: number) => boolean;
+  onSweepStoryStage: (
+    chapter: number,
+    stage: number,
+    difficulty?: DifficultyTier,
+    count?: 1 | 5
+  ) => boolean;
   onSweepLightEvoDungeon: () => boolean;
   onSweepGearDungeon: (tier: number) => boolean;
+  onStartBossRaid: (bossId: BossRaidId, difficulty: DifficultyTier) => void;
+  onStartElementDungeon: (element: ElementType, difficulty: DifficultyTier) => void;
+  onSweepElementDungeon: (
+    element: ElementType,
+    difficulty: DifficultyTier,
+    count: 1 | 5
+  ) => boolean;
   onBuyEvoKey: () => boolean;
   onEvolveHero: (recipeId: string) => {
     ok: boolean;
@@ -351,8 +368,12 @@ export const GameModals: React.FC<GameModalsProps> = ({
   currentStoryChapter,
   currentStoryStage,
   currentInfiniteWave,
+  currentDifficulty,
+  currentBossRaidId,
+  currentElementDungeonElement,
   onAutoEquipBestTeam,
   onAutoEquipBestGear,
+  onOpenHeroDetail,
   onToggleHeroInSquad,
   onRerollTrait,
   onUpgradeHeroStar,
@@ -375,6 +396,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
   onSweepStoryStage,
   onSweepLightEvoDungeon,
   onSweepGearDungeon,
+  onStartBossRaid,
+  onStartElementDungeon,
+  onSweepElementDungeon,
   onBuyEvoKey,
   onEvolveHero,
   onResetSave,
@@ -599,6 +623,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
           onEvolveHero={onEvolveHero}
           onBuyEvoKey={onBuyEvoKey}
           onOpenEvoDungeon={() => onSwitchTab?.('Modes')}
+          onOpenHeroDetail={onOpenHeroDetail}
           shakingGearUid={shakingGearUid}
           enhanceFeedback={enhanceFeedback}
         />
@@ -2051,6 +2076,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   currentStoryChapter={currentStoryChapter}
                   currentStoryStage={currentStoryStage}
                   currentInfiniteWave={currentInfiniteWave}
+                  currentDifficulty={currentDifficulty}
+                  currentBossRaidId={currentBossRaidId}
+                  currentElementDungeonElement={currentElementDungeonElement}
                   totalSquadCP={totalSquadCP}
                   onSwitchMode={onSwitchMode}
                   onRestartInfiniteWave1={onRestartInfiniteWave1}
@@ -2061,6 +2089,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
                   onSweepStoryStage={onSweepStoryStage}
                   onSweepLightEvoDungeon={onSweepLightEvoDungeon}
                   onSweepGearDungeon={onSweepGearDungeon}
+                  onStartBossRaid={onStartBossRaid}
+                  onStartElementDungeon={onStartElementDungeon}
+                  onSweepElementDungeon={onSweepElementDungeon}
                   onBuyEvoKey={onBuyEvoKey}
                   onResetSave={onResetSave}
                   onClose={onClose}

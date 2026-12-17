@@ -1,8 +1,8 @@
-// Phase 2 Turn-Based RPG Architecture: Tactical Auto-Battle AI (AutoBattleAI)
-// Evaluates skills and targets with strict RPG priority:
+// Phase 2 & Phase 3 Turn-Based RPG Architecture: Tactical Auto-Battle AI (AutoBattleAI)
+// Supports full 5-Slot Skill Kits (Basic, Active Skill 1, Active Skill 2, Ultimate, Passive):
 // 1. Emergency Survival: Alive ally HP < 50% -> prioritize Healer / Shield skills.
 // 2. Setup & Synergy: Debuffers (DEF_DOWN, SHOCK, BURN) & Buffers (ATK_UP, CRIT_UP, SPD_UP) before Main DPS.
-// 3. Synergy Finisher: Main DPS Ultimates / Active Skills targeting enemies with matching synergy debuffs.
+// 3. Synergy Finisher: Main DPS Ultimates / Active Skill 1 & 2 targeting enemies with matching synergy debuffs.
 // 4. Target Selection: Focus low-HP enemies to secure kills, or prioritize enemy Healers/Supports.
 
 import { StatusEffectManager } from './statusEffectManager';
@@ -14,7 +14,7 @@ import type {
   StatusEffectType,
 } from './types';
 
-export type QueuedSkillSlotType = 'ACTIVE' | 'ULTIMATE';
+export type QueuedSkillSlotType = 'ACTIVE_1' | 'ACTIVE_2' | 'ULTIMATE';
 
 export interface AiCombatUnit extends StatusEffectBearer {
   unitId: string;
@@ -25,6 +25,7 @@ export interface AiCombatUnit extends StatusEffectBearer {
   isBoss: boolean;
   energy: number;
   activeSkillCooldown: number;
+  activeSkill2Cooldown: number;
   silenceTimer: number;
   stunTimer: number;
   rpgRole: RpgRole;
@@ -41,13 +42,19 @@ export interface AutoSkillQueueCandidate {
 }
 
 export interface AutoTurnActionDecision<T extends AiCombatUnit = AiCombatUnit> {
-  useSkillType: 'BASIC' | 'ACTIVE' | 'ULTIMATE';
+  useSkillType: 'BASIC' | 'ACTIVE_1' | 'ACTIVE_2' | 'ULTIMATE';
   skill: SkillDefinition;
   target: T;
 }
 
 const SETUP_DEBUFF_TYPES: StatusEffectType[] = ['DEF_DOWN', 'SHOCK', 'BURN', 'STUN', 'ATK_DOWN'];
 const SETUP_BUFF_TYPES: StatusEffectType[] = ['ATK_UP', 'CRIT_UP', 'SPD_UP', 'DEF_UP'];
+
+function getSkillForSlot(unit: AiCombatUnit, skillType: QueuedSkillSlotType): SkillDefinition {
+  if (skillType === 'ULTIMATE') return unit.characterData.skills.ultimate;
+  if (skillType === 'ACTIVE_2') return unit.characterData.skills.activeSkill2;
+  return unit.characterData.skills.activeSkill1 ?? unit.characterData.skills.activeSkill;
+}
 
 function isUnitReadyForSkill(unit: AiCombatUnit, skillType: QueuedSkillSlotType): boolean {
   if (unit.hp <= 0) return false;
@@ -58,6 +65,9 @@ function isUnitReadyForSkill(unit: AiCombatUnit, skillType: QueuedSkillSlotType)
   if (skillType === 'ULTIMATE') {
     const cost = unit.characterData.skills.ultimate.energyCost ?? 100;
     return unit.energy >= cost;
+  }
+  if (skillType === 'ACTIVE_2') {
+    return (unit.activeSkill2Cooldown ?? 0) <= 0;
   }
   return unit.activeSkillCooldown <= 0;
 }
@@ -90,9 +100,6 @@ function isBuffSetupSkill(skill: SkillDefinition): boolean {
   );
 }
 
-/**
- * Check if enemies are currently missing any key debuff that `skill` can apply.
- */
 function enemyNeedsDebuff(enemies: AiCombatUnit[], skill: SkillDefinition): boolean {
   const debuffTypes = skill.statusEffects
     .filter((e) => SETUP_DEBUFF_TYPES.includes(e.type))
@@ -103,9 +110,6 @@ function enemyNeedsDebuff(enemies: AiCombatUnit[], skill: SkillDefinition): bool
   );
 }
 
-/**
- * Check if allies are missing any key team buff that `skill` provides.
- */
 function alliesNeedBuff(allies: AiCombatUnit[], skill: SkillDefinition): boolean {
   const buffTypes = skill.statusEffects
     .filter((e) => SETUP_BUFF_TYPES.includes(e.type))
@@ -116,12 +120,6 @@ function alliesNeedBuff(allies: AiCombatUnit[], skill: SkillDefinition): boolean
   );
 }
 
-/**
- * Priority 4: Tactical Target Selection for player heroes.
- * - Matches skill's synergy condition (e.g., SHOCK, BURN, DEF_DOWN) first!
- * - Focuses low-HP enemies to secure kills cleanly.
- * - Prioritizes enemy Healers & Supports when available.
- */
 export function selectTacticalEnemyTarget<T extends AiCombatUnit>(
   actor: AiCombatUnit,
   aliveEnemies: T[],
@@ -143,17 +141,14 @@ export function selectTacticalEnemyTarget<T extends AiCombatUnit>(
     let score = 0;
     const hpRatio = enemy.hp / Math.max(1, enemy.maxHP);
 
-    // 1. Exact Synergy Condition match (e.g., Target has SHOCK / BURN / DEF_DOWN)
     if (reqSynergy && StatusEffectManager.hasStatus(enemy, reqSynergy)) {
       score += 140;
     }
 
-    // 2. General synergy debuffs already on target (DEF_DOWN / SHOCK / BURN)
     if (StatusEffectManager.hasStatus(enemy, 'DEF_DOWN')) score += 42;
     if (StatusEffectManager.hasStatus(enemy, 'SHOCK')) score += 28;
     if (StatusEffectManager.hasStatus(enemy, 'BURN')) score += 28;
 
-    // 3. Kill-secure priority: enemies within lethal or low-HP range (< 35% HP)
     if (enemy.hp <= estDamage * 1.15) {
       score += 115;
     } else if (hpRatio < 0.35) {
@@ -162,13 +157,11 @@ export function selectTacticalEnemyTarget<T extends AiCombatUnit>(
       score += (1 - hpRatio) * 32;
     }
 
-    // 4. Role priority: take out enemy Healers and Supports before bruisers
     if (enemy.rpgRole === 'Healer') score += 65;
     else if (enemy.rpgRole === 'Support') score += 45;
     else if (enemy.rpgRole === 'Debuffer') score += 25;
 
-    // Slight tie-breaker for lower raw HP so focus-fire stays consistent
-    score -= enemy.hp / Math.max(1, enemy.maxHP) * 5;
+    score -= (enemy.hp / Math.max(1, enemy.maxHP)) * 5;
 
     if (score > bestScore) {
       bestScore = score;
@@ -182,10 +175,6 @@ export function selectTacticalEnemyTarget<T extends AiCombatUnit>(
 export const AutoBattleAI = {
   selectTacticalEnemyTarget,
 
-  /**
-   * Evaluate all alive allies and select the single highest-priority ready Active Skill
-   * or Ultimate to enqueue into the 3-slot Skill Queue when Auto-Battle is enabled.
-   */
   pickAutoQueueSkill(
     aliveAllies: AiCombatUnit[],
     aliveEnemies: AiCombatUnit[],
@@ -199,22 +188,17 @@ export const AutoBattleAI = {
     );
     const emergencyNeeded = lowestAllyRatio < 0.5;
 
-    // Check if any ready Buffer/Debuffer exists so Main DPS waits right behind setup when possible
     let hasReadySetupSupport = false;
     const candidates: AutoSkillQueueCandidate[] = [];
 
     for (const ally of aliveAllies) {
-      const skillSlots: QueuedSkillSlotType[] = ['ULTIMATE', 'ACTIVE'];
+      const skillSlots: QueuedSkillSlotType[] = ['ULTIMATE', 'ACTIVE_2', 'ACTIVE_1'];
       for (const skillType of skillSlots) {
         const key = `${ally.unitId}:${skillType}`;
         if (alreadyQueuedKeys.has(key)) continue;
         if (!isUnitReadyForSkill(ally, skillType)) continue;
 
-        const skill =
-          skillType === 'ULTIMATE'
-            ? ally.characterData.skills.ultimate
-            : ally.characterData.skills.activeSkill;
-
+        const skill = getSkillForSlot(ally, skillType);
         const survival = isSurvivalSkill(skill, ally.rpgRole);
         const debuffSetup = isDebuffSetupSkill(skill);
         const buffSetup = isBuffSetupSkill(skill);
@@ -230,13 +214,13 @@ export const AutoBattleAI = {
         let score = 0;
         let reasonTag: AutoSkillQueueCandidate['reasonTag'] = 'TACTICAL_CAST';
 
-        // PRIORITY 1: Emergency Survival (Any alive ally HP < 50%)
         if (emergencyNeeded && survival) {
-          score = 1000 + (1 - lowestAllyRatio) * 200 + (skillType === 'ULTIMATE' ? 40 : 20);
+          score =
+            1000 +
+            (1 - lowestAllyRatio) * 200 +
+            (skillType === 'ULTIMATE' ? 40 : skillType === 'ACTIVE_2' ? 28 : 20);
           reasonTag = 'EMERGENCY_SURVIVAL';
-        }
-        // PRIORITY 2: Setup & Synergy (Debuffers & Buffers act before Main DPS)
-        else if (
+        } else if (
           (debuffSetup && enemyNeedsDebuff(aliveEnemies, skill)) ||
           (buffSetup && alliesNeedBuff(aliveAllies, skill))
         ) {
@@ -245,11 +229,9 @@ export const AutoBattleAI = {
           score =
             760 +
             (isSupportOrDebuffer ? 90 : 20) +
-            (skillType === 'ULTIMATE' ? 35 : 25);
+            (skillType === 'ULTIMATE' ? 35 : skillType === 'ACTIVE_2' ? 28 : 24);
           reasonTag = 'SETUP_SYNERGY';
-        }
-        // PRIORITY 3: Synergy Finisher (Main DPS / Sub DPS Ultimates & Active Skills)
-        else if (ally.rpgRole === 'Main DPS' || ally.rpgRole === 'Sub DPS') {
+        } else if (ally.rpgRole === 'Main DPS' || ally.rpgRole === 'Sub DPS') {
           const target = selectTacticalEnemyTarget(ally, aliveEnemies, skill);
           const reqStatus =
             skill.synergyCondition?.subject === 'TARGET'
@@ -265,18 +247,15 @@ export const AutoBattleAI = {
 
           score =
             520 +
-            (skillType === 'ULTIMATE' ? 110 : 55) +
+            (skillType === 'ULTIMATE' ? 110 : skillType === 'ACTIVE_2' ? 68 : 55) +
             (hasExactSynergy ? 130 : hasAnySynergyDebuff ? 65 : 0) +
             (ally.rpgRole === 'Main DPS' ? 30 : 10);
           reasonTag = 'SYNERGY_FINISHER';
-        }
-        // Fallback tactical cast (non-emergency healer/tank active or ult)
-        else {
-          // Don't waste pure healing Ult when everyone is > 85% HP
+        } else {
           if (survival && lowestAllyRatio > 0.85 && skill.multiplier <= 0.5) {
             continue;
           }
-          score = 320 + (skillType === 'ULTIMATE' ? 50 : 20);
+          score = 320 + (skillType === 'ULTIMATE' ? 50 : skillType === 'ACTIVE_2' ? 28 : 20);
           reasonTag = 'TACTICAL_CAST';
         }
 
@@ -294,8 +273,6 @@ export const AutoBattleAI = {
 
     if (candidates.length === 0) return null;
 
-    // If a Debuffer/Buffer setup skill is ready AND no emergency heal is required,
-    // slightly boost setup skills above Main DPS finishers so combos chain in order!
     if (hasReadySetupSupport && !emergencyNeeded) {
       for (const c of candidates) {
         if (c.reasonTag === 'SETUP_SYNERGY') {
@@ -309,9 +286,8 @@ export const AutoBattleAI = {
   },
 
   /**
-   * Decide a hero's action on their own natural turn:
-   * - When Auto-Battle is ON: uses tactical priority (Emergency Survival -> Setup -> Synergy Active/Ult -> Basic).
-   * - When Auto-Battle is OFF: performs Basic Attack (generating +20 Energy) while waiting for manual Skill Queue taps.
+   * Decide a hero's natural turn action across all 5 skill slots:
+   * - Evaluates Ultimate -> Active Skill 2 -> Active Skill 1 -> Basic Attack when Auto-Battle is ON.
    */
   chooseHeroTurnAction<T extends AiCombatUnit>(
     actor: AiCombatUnit,
@@ -332,18 +308,20 @@ export const AutoBattleAI = {
       (min, u) => Math.min(min, u.hp / Math.max(1, u.maxHP)),
       1
     );
-    const activeSkill = actor.characterData.skills.activeSkill;
-    const canCastActive = isUnitReadyForSkill(actor, 'ACTIVE');
 
-    if (canCastActive) {
-      const survival = isSurvivalSkill(activeSkill, actor.rpgRole);
+    // Evaluate Active Skill 2 and Active Skill 1 in priority order
+    const activeOrder: ('ACTIVE_2' | 'ACTIVE_1')[] = ['ACTIVE_2', 'ACTIVE_1'];
+    for (const slotType of activeOrder) {
+      if (!isUnitReadyForSkill(actor, slotType)) continue;
+      const skill = getSkillForSlot(actor, slotType);
+      const survival = isSurvivalSkill(skill, actor.rpgRole);
       const shouldSkipPureHeal =
-        survival && lowestAllyRatio > 0.85 && activeSkill.multiplier <= 0.5;
+        survival && lowestAllyRatio > 0.85 && skill.multiplier <= 0.5;
       if (!shouldSkipPureHeal) {
         return {
-          useSkillType: 'ACTIVE',
-          skill: activeSkill,
-          target: selectTacticalEnemyTarget(actor, aliveEnemies, activeSkill),
+          useSkillType: slotType,
+          skill,
+          target: selectTacticalEnemyTarget(actor, aliveEnemies, skill),
         };
       }
     }

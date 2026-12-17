@@ -46,36 +46,58 @@ import {
 import { soundFX } from './sound';
 import {
   AutoBattleAI,
+  BOSS_RAID_LIST,
+  BossMechanicManager,
   CombatCalculator,
   DEFAULT_FORMATION,
+  DEFAULT_HERO_SKILL_LEVELS,
+  DIFFICULTY_CONFIGS,
   HERO_CHARACTER_DATA,
+  StatCalculator,
   StatusEffectManager,
   TurnManager,
   buildEnemyCharacterData,
+  getBossMechanicForChapter,
+  getBossRaidDefinition,
+  getCharacterData,
   getEffectiveTurnSpeed,
+  getElementDungeonDefinition,
   getFormationSlotSpec,
+  getSkillEffectiveHealRatio,
+  getSkillEffectiveMultiplier,
+  getTowerFloorConfig,
   normalizeFormationId,
+  normalizeHeroSkillLevels,
   selectHeroTargetWithFormation,
   type ActiveStatusEffect,
+  type BossMechanicSpec,
+  type BossRaidId,
   type CharacterData,
+  type DifficultyTier,
+  type EquipmentSetId,
   type FormationId,
   type FormationRow,
+  type HeroSkillLevels,
   type PassiveTriggerHook,
   type QueuedSkillSlotType,
   type RpgElement,
   type RpgRole,
   type SkillDefinition,
   type StatusEffectApplication,
+  type TowerModifierSpec,
   type TurnOrderEntry,
 } from './rpg';
 
 export type CombatTurnPhase =
   | 'IDLE'
   | 'TURN_START'
+  | 'AWAITING_INPUT'
   | 'EXECUTING_ACTION'
   | 'RESOLVING_VFX'
   | 'TURN_END'
   | 'NEXT_TURN';
+
+export type ManualTurnActionType = 'BASIC' | 'ACTIVE_1' | 'ACTIVE_2' | 'ULTIMATE';
 
 export const MAX_SKILL_QUEUE_SIZE = 3;
 
@@ -157,6 +179,7 @@ export interface PendingAttackAction {
   bossElement?: ElementType;
   bossSkillNameThai?: string;
   rpgSkill?: SkillDefinition;
+  bonusStatuses?: StatusEffectApplication[];
 }
 
 export interface DashAfterimage {
@@ -335,12 +358,15 @@ export interface CombatUnit {
   aspdStacks: number; // Lin Yuexin wind-blade ASPD stack (0..3 -> +10% per stack)
   astraeaCleanseTimer: number; // Astraea passive 8s team debuff cleanse accumulator
 
-  // Phase 1 & Phase 2 Turn-Based RPG Architecture: Standardized CharacterData + TurnManager + Formation
+  // Phase 1–3 Turn-Based RPG Architecture: CharacterData + 5-Slot Skills + Equipment Sets + TurnManager + Formation
   characterData: CharacterData;
   rpgElement: RpgElement;
   rpgRole: RpgRole;
   activeStatuses: ActiveStatusEffect[];
   activeSkillCooldown: number;
+  activeSkill2Cooldown: number;
+  skillLevels: HeroSkillLevels;
+  activeEquipmentSets?: EquipmentSetId[];
   turnCount: number;
   turnInProgress: boolean;
   actionValue: number;
@@ -348,6 +374,12 @@ export interface CombatUnit {
   formationSlotIndex: number;
   baseAtkBeforeFormation?: number;
   baseDefBeforeFormation?: number;
+  // Phase 4 Boss Mechanic runtime state
+  isBossCharging?: boolean;
+  bossChargeSkillName?: string;
+  bossPhase?: 1 | 2;
+  bossPhaseShifted?: boolean;
+  bossTintOverrideHex?: string;
 }
 
 export interface ActiveProjectile {
@@ -457,6 +489,14 @@ export interface CombatWorldState {
   skillQueue: QueuedSkillEntry[];
   turnOrderPreview: TurnOrderEntry[];
   formation: FormationId;
+  // Phase 4 PvE Mode & Star/Boss State
+  difficultyTier: DifficultyTier;
+  bossRaidId?: BossRaidId | null;
+  elementDungeonElement?: ElementType | null;
+  towerModifiers: TowerModifierSpec[];
+  heroDeathsThisBattle: number;
+  heroTurnActionsCount: number;
+  pendingBossWarning?: BossWarningCallbackPayload | null;
 }
 
 export interface UltimateCutInCallbackPayload {
@@ -676,16 +716,24 @@ function createBaseUnitState(hx: number, hy: number, idlePhase: number) {
     healShieldPct: 0,
     activeStatuses: [] as ActiveStatusEffect[],
     activeSkillCooldown: 0,
+    activeSkill2Cooldown: 0,
+    skillLevels: { ...DEFAULT_HERO_SKILL_LEVELS },
+    activeEquipmentSets: [] as EquipmentSetId[],
     turnCount: 0,
     turnInProgress: false,
     actionValue: 100,
     formationRow: 'FRONT' as FormationRow,
     formationSlotIndex: 0,
+    isBossCharging: false,
+    bossPhase: 1 as 1 | 2,
+    bossPhaseShifted: false,
   };
 }
 
 type RawEnemyUnit = Omit<CombatUnit, 'characterData' | 'rpgElement' | 'rpgRole'> &
-  Partial<Pick<CombatUnit, 'characterData' | 'rpgElement' | 'rpgRole'>>;
+  Partial<Pick<CombatUnit, 'characterData' | 'rpgElement' | 'rpgRole'>> & {
+    bossMechanics?: BossMechanicSpec[];
+  };
 
 function withEnemyCharacterData(raw: RawEnemyUnit): CombatUnit {
   const rpgElement: RpgElement =
@@ -711,6 +759,7 @@ function withEnemyCharacterData(raw: RawEnemyUnit): CombatUnit {
       critDmg: raw.critDamage,
       ultimateNameThai: raw.ultimateNameThai,
       ultimateMultiplier: raw.ultimateMultiplier,
+      bossMechanics: raw.bossMechanics,
     });
   return {
     ...raw,
@@ -728,7 +777,12 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
     const owned = profile.ownedHeroes[heroId];
     const def = HEROES[heroId];
     if (owned && def) {
-      const stats = calculateHeroStats(owned, profile.gearInventory);
+      const breakdown = StatCalculator.calculateHeroStatBreakdown(
+        owned,
+        profile.gearInventory,
+        profile.rpgEquipmentInventory
+      );
+      const stats = breakdown.final;
       const syn = synergies.perHero[heroId];
       const maxHP = syn ? Math.floor(stats.hp * (1 + syn.hpPct)) : stats.hp;
       const baseAtk = syn ? Math.floor(stats.atk * (1 + syn.atkPct)) : stats.atk;
@@ -738,6 +792,8 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
       const critDamage = stats.critDamage + (syn?.critDmgAdd ?? 0);
       const ultDmgBonus = stats.ultDmgBonus + (syn?.skillDmgPct ?? 0);
       const healShieldPct = stats.healShieldPct + (syn?.healShieldPct ?? 0);
+      const heroSkillLevels = normalizeHeroSkillLevels(owned.skillLevels);
+      const activeEquipmentSets = breakdown.activeSetIds;
 
       // Phase 2 Formation Mechanics: Front Row (+15% DEF), Back Row (+20% ATK)
       const slotSpec = getFormationSlotSpec(formation, idx);
@@ -814,10 +870,65 @@ export function buildHeroCombatUnits(profile: PlayerProfile): CombatUnit[] {
         characterData: charData,
         rpgElement: charData.element,
         rpgRole: charData.role,
+        skillLevels: heroSkillLevels,
+        activeEquipmentSets,
       });
     }
   });
   return units;
+}
+
+/**
+ * Live-sync Hero stats (6-Slot Equipment, Set Bonuses, Skill Levels, Level-Ups) directly into active PixiJS CombatUnits
+ * without resetting the current wave or battle progress.
+ */
+export function syncHeroCombatStatsInPlace(
+  world: CombatWorldState,
+  profile: PlayerProfile
+): void {
+  const formation = normalizeFormationId(profile.settings?.formation ?? world.formation);
+  const synergies = computeTeamSynergies(profile.equippedSquad);
+  for (const unit of world.heroes) {
+    if (!unit.heroId) continue;
+    const owned = profile.ownedHeroes[unit.heroId];
+    const def = HEROES[unit.heroId];
+    if (!owned || !def) continue;
+
+    const breakdown = StatCalculator.calculateHeroStatBreakdown(
+      owned,
+      profile.gearInventory,
+      profile.rpgEquipmentInventory
+    );
+    const stats = breakdown.final;
+    const syn = synergies.perHero[unit.heroId];
+    const newMaxHP = syn ? Math.floor(stats.hp * (1 + syn.hpPct)) : stats.hp;
+    const baseAtk = syn ? Math.floor(stats.atk * (1 + syn.atkPct)) : stats.atk;
+    const baseDef = syn ? Math.floor(stats.def * (1 + syn.defPct)) : stats.def;
+    const prevSpd = getEffectiveTurnSpeed(unit);
+    const newSpd = syn ? Math.floor(stats.spd * (1 + syn.spdPct)) : stats.spd;
+    const slotSpec = getFormationSlotSpec(formation, unit.slotIndex);
+
+    const hpRatio = unit.maxHP > 0 ? unit.hp / unit.maxHP : 1;
+    unit.maxHP = newMaxHP;
+    if (unit.hp > 0) {
+      unit.hp = Math.max(1, Math.min(newMaxHP, Math.round(newMaxHP * hpRatio)));
+    }
+    unit.baseAtkBeforeFormation = baseAtk;
+    unit.baseDefBeforeFormation = baseDef;
+    unit.atk = Math.round(baseAtk * (1 + slotSpec.atkBonusPct));
+    unit.def = Math.round(baseDef * (1 + slotSpec.defBonusPct));
+    unit.spd = newSpd;
+    unit.critRate = Math.min(0.98, stats.critRate + (syn?.critRateAdd ?? 0));
+    unit.critDamage = stats.critDamage + (syn?.critDmgAdd ?? 0);
+    unit.ultDmgBonus = stats.ultDmgBonus + (syn?.skillDmgPct ?? 0);
+    unit.healShieldPct = stats.healShieldPct + (syn?.healShieldPct ?? 0);
+    unit.skillLevels = normalizeHeroSkillLevels(owned.skillLevels);
+    unit.activeEquipmentSets = breakdown.activeSetIds;
+    unit.stars = owned.stars;
+    unit.ultimateMultiplier = Number((def.ultimateMultiplier * stats.ultStarMultiplier).toFixed(2));
+    TurnManager.rescaleActionValueForSpeed(unit, prevSpd);
+  }
+  refreshTurnOrderPreview(world);
 }
 
 /**
@@ -1204,18 +1315,237 @@ export function spawnWorldBossEnemies(
   ];
 }
 
+export function spawnBossRaidEnemies(
+  bossRaidId: BossRaidId = 'Dragon',
+  difficulty: DifficultyTier = 'Normal'
+): CombatUnit[] {
+  const bossDef = getBossRaidDefinition(bossRaidId);
+  const charData = getCharacterData(bossDef.characterId);
+  const diffCfg = DIFFICULTY_CONFIGS[difficulty];
+  const baseStats = charData?.stats ?? {
+    hp: 10500,
+    atk: 420,
+    def: 130,
+    spd: 104,
+    critRate: 0.18,
+    critDmg: 1.7,
+  };
+  const maxHP = Math.round(baseStats.hp * diffCfg.hpMult);
+  const atk = Math.round(baseStats.atk * diffCfg.atkMult);
+  const def = Math.round(baseStats.def * diffCfg.defMult);
+  const spd = Math.round(baseStats.spd + diffCfg.spdBonus);
+  const bx = 272;
+  const by = 122;
+
+  const bossUnit: RawEnemyUnit = {
+    unitId: `boss_raid_${bossRaidId}_${difficulty}`,
+    rarity: charData?.rarity ?? 'UR',
+    spriteRow: bossDef.spriteRow,
+    slotIndex: 0,
+    nameThai: `${bossDef.nameThai} (${diffCfg.shortThai})`,
+    element: bossDef.element,
+    attackType: bossDef.attackType,
+    projectileStyle: bossDef.projectileStyle,
+    accentHex: bossDef.accentHex,
+    isEnemy: true,
+    isBoss: true,
+    facing: 'left',
+    maxHP,
+    hp: maxHP,
+    atk,
+    def,
+    spd,
+    critRate: baseStats.critRate,
+    critDamage: baseStats.critDmg,
+    ultDmgBonus: 0,
+    energyRegenMult: 1,
+    defIgnore: 0.12,
+    energy: 0,
+    attackTimer: 0,
+    ultimateMultiplier: charData?.skills.ultimate.multiplier ?? 2.35,
+    ultimateNameThai: charData?.skills.ultimate.nameThai ?? bossDef.titleThai,
+    hitboxRadius: 30,
+    spriteDrawSize: Math.round(44 * 2.1),
+    ...createBaseUnitState(bx, by, 0.25),
+    bossElement: bossDef.element,
+    bossMechanics: bossDef.mechanics,
+    characterData: charData
+      ? {
+          ...charData,
+          stats: { ...baseStats, hp: maxHP, atk, def, spd },
+          bossMechanics: bossDef.mechanics,
+        }
+      : undefined,
+  };
+
+  return [withEnemyCharacterData(bossUnit)];
+}
+
+export function spawnElementDungeonEnemies(
+  element: ElementType = 'Fire',
+  dungeonWave = 1,
+  difficulty: DifficultyTier = 'Normal'
+): CombatUnit[] {
+  const def = getElementDungeonDefinition(element);
+  const diffCfg = DIFFICULTY_CONFIGS[difficulty];
+  const waveNum = Math.max(1, Math.min(3, Math.floor(dungeonWave)));
+  const elIdxMap: Record<ElementType, number> = { Fire: 0, Water: 1, Wind: 2, Light: 3, Dark: 4 };
+  const tierIndexMult = 1 + (elIdxMap[element] ?? 0) * 0.12;
+  const hpMult = diffCfg.hpMult * tierIndexMult;
+  const atkMult = diffCfg.atkMult * (1 + (elIdxMap[element] ?? 0) * 0.08);
+  const defMult = diffCfg.defMult;
+  const matchingTemplates = ENEMY_TEMPLATES.filter((t) => t.element === element);
+  const pickTpl = (idx: number) =>
+    matchingTemplates.length > 0
+      ? matchingTemplates[idx % matchingTemplates.length]
+      : ENEMY_TEMPLATES[idx % ENEMY_TEMPLATES.length];
+
+  const enemies: RawEnemyUnit[] = [];
+
+  if (waveNum >= 3) {
+    const [bx, by] = BOSS_SLOTS[0];
+    const bossHP = Math.round(8200 * hpMult);
+    enemies.push({
+      unitId: `el_dungeon_boss_${element}_${difficulty}`,
+      rarity: 'UR',
+      spriteRow: def.bossSpriteRow,
+      slotIndex: 0,
+      nameThai: def.bossNameThai,
+      element,
+      attackType: def.bossAttackType,
+      projectileStyle: def.bossProjectileStyle,
+      accentHex: def.accentHex,
+      isEnemy: true,
+      isBoss: true,
+      facing: 'left',
+      maxHP: bossHP,
+      hp: bossHP,
+      atk: Math.round(315 * atkMult),
+      def: Math.round(92 * defMult),
+      spd: 98 + diffCfg.spdBonus,
+      critRate: 0.18,
+      critDamage: 1.7,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0.1,
+      energy: 0,
+      attackTimer: 0,
+      ultimateMultiplier: 2.15,
+      hitboxRadius: 24,
+      spriteDrawSize: 78,
+      ...createBaseUnitState(bx, by, 0.3),
+      bossElement: element,
+      bossMechanics: def.bossMechanics,
+    });
+
+    for (let i = 0; i < 2; i++) {
+      const tpl = pickTpl(i);
+      const [gx, gy] = BOSS_SLOTS[i + 1];
+      const guardHp = Math.round(2450 * hpMult);
+      enemies.push({
+        unitId: `el_dungeon_guard_${element}_${i}`,
+        rarity: 'SR',
+        spriteRow: tpl.spriteRow,
+        slotIndex: i + 1,
+        nameThai: tpl.nameThai,
+        element,
+        attackType: tpl.attackType,
+        projectileStyle: tpl.projectileStyle,
+        accentHex: def.accentHex,
+        isEnemy: true,
+        isBoss: false,
+        facing: 'left',
+        maxHP: guardHp,
+        hp: guardHp,
+        atk: Math.round(145 * atkMult),
+        def: Math.round(48 * defMult),
+        spd: 92 + i * 4 + Math.floor(diffCfg.spdBonus * 0.5),
+        critRate: 0.12,
+        critDamage: 1.5,
+        ultDmgBonus: 0,
+        energyRegenMult: 1,
+        defIgnore: 0,
+        energy: 0,
+        attackTimer: 0.2 * i,
+        ultimateMultiplier: 1.1,
+        hitboxRadius: 14,
+        spriteDrawSize: 44,
+        ...createBaseUnitState(gx, gy, 0.8 + i * 0.6),
+      });
+    }
+    return enemies.map(withEnemyCharacterData);
+  }
+
+  const count = waveNum === 1 ? 3 : 4;
+  for (let i = 0; i < count; i++) {
+    const tpl = pickTpl(i);
+    const [ex, ey] = ENEMY_SLOTS[i % ENEMY_SLOTS.length];
+    const isElite = waveNum === 2 && i === 0;
+    const hp = Math.round((isElite ? 2800 : 1750 + i * 160) * hpMult);
+    enemies.push({
+      unitId: `el_dungeon_${element}_w${waveNum}_${i}`,
+      rarity: isElite ? 'SSR' : 'SR',
+      spriteRow: isElite ? def.bossSpriteRow : tpl.spriteRow,
+      slotIndex: i,
+      nameThai: isElite ? `ผู้พิทักษ์${ELEMENT_INFO[element].nameThai}` : tpl.nameThai,
+      element,
+      attackType: tpl.attackType,
+      projectileStyle: tpl.projectileStyle,
+      accentHex: def.accentHex,
+      isEnemy: true,
+      isBoss: isElite,
+      facing: 'left',
+      maxHP: hp,
+      hp,
+      atk: Math.round((isElite ? 185 : 132 + i * 8) * atkMult),
+      def: Math.round((isElite ? 62 : 42 + i * 3) * defMult),
+      spd: 88 + i * 3 + Math.floor(diffCfg.spdBonus * 0.5),
+      critRate: isElite ? 0.15 : 0.1,
+      critDamage: 1.5,
+      ultDmgBonus: 0,
+      energyRegenMult: 1,
+      defIgnore: 0,
+      energy: 0,
+      attackTimer: 0.2 * i,
+      ultimateMultiplier: isElite ? 1.35 : 1.0,
+      hitboxRadius: isElite ? 16 : 14,
+      spriteDrawSize: isElite ? 52 : 44,
+      ...createBaseUnitState(ex, ey, 0.7 + i * 0.9),
+    });
+  }
+  return enemies.map(withEnemyCharacterData);
+}
+
 export function spawnWaveEnemies(
   wave: number,
   mode: GameMode,
   raidElement: ElementType = 'Fire',
   _raidDifficulty: RaidDifficulty = 'Normal',
   gearDungeonTier = 1,
-  worldBossHp?: { currentHp: number; maxHp: number }
+  worldBossHp?: { currentHp: number; maxHp: number },
+  pveOptions?: {
+    difficultyTier?: DifficultyTier;
+    bossRaidId?: BossRaidId;
+    elementDungeonElement?: ElementType;
+  }
 ): CombatUnit[] {
   if (mode === 'WorldBoss') {
     return spawnWorldBossEnemies(
       worldBossHp?.currentHp ?? WORLD_BOSS_CONFIG.defaultMaxHp,
       worldBossHp?.maxHp ?? WORLD_BOSS_CONFIG.defaultMaxHp
+    );
+  }
+  if (mode === 'BossRaid') {
+    return spawnBossRaidEnemies(
+      pveOptions?.bossRaidId ?? 'Dragon',
+      pveOptions?.difficultyTier ?? 'Normal'
+    );
+  }
+  if (mode === 'ElementDungeon') {
+    return spawnElementDungeonEnemies(
+      pveOptions?.elementDungeonElement ?? raidElement,
+      wave,
+      pveOptions?.difficultyTier ?? 'Normal'
     );
   }
   if (mode === 'ElementalRaid') {
@@ -1264,19 +1594,23 @@ export function spawnWaveEnemies(
   const enemies: RawEnemyUnit[] = [];
 
   if (isBossWave) {
+    const towerBossDef =
+      mode === 'InfiniteTower'
+        ? BOSS_RAID_LIST[Math.max(0, Math.floor(wave / 5) - 1) % BOSS_RAID_LIST.length]
+        : null;
     const boss = BOSS_TEMPLATES[(Math.floor(wave / 5) - 1) % BOSS_TEMPLATES.length];
     const [bx, by] = BOSS_SLOTS[0];
     const bossMaxHP = Math.floor(1450 * hpScale * bossHpMult);
     enemies.push({
       unitId: `boss_${wave}`,
-      rarity: 'SSR',
-      spriteRow: boss.spriteRow,
+      rarity: towerBossDef ? 'UR' : 'SSR',
+      spriteRow: towerBossDef ? towerBossDef.spriteRow : boss.spriteRow,
       slotIndex: 0,
-      nameThai: boss.nameThai,
-      element: boss.element,
-      attackType: boss.attackType,
-      projectileStyle: boss.projectileStyle,
-      accentHex: boss.accentHex,
+      nameThai: towerBossDef ? `ผู้พิทักษ์ชั้น ${wave}: ${towerBossDef.nameThai}` : boss.nameThai,
+      element: towerBossDef ? towerBossDef.element : boss.element,
+      attackType: towerBossDef ? towerBossDef.attackType : boss.attackType,
+      projectileStyle: towerBossDef ? towerBossDef.projectileStyle : boss.projectileStyle,
+      accentHex: towerBossDef ? towerBossDef.accentHex : boss.accentHex,
       isEnemy: true,
       isBoss: true,
       facing: 'left',
@@ -1294,8 +1628,9 @@ export function spawnWaveEnemies(
       attackTimer: 0,
       ultimateMultiplier: 1.8,
       hitboxRadius: 18,
-      spriteDrawSize: 58,
+      spriteDrawSize: towerBossDef ? 74 : 58,
       ...createBaseUnitState(bx, by, 0.3),
+      bossMechanics: towerBossDef ? towerBossDef.mechanics : undefined,
     });
 
     for (let i = 0; i < 2; i++) {
@@ -1374,9 +1709,14 @@ export function spawnWaveEnemies(
   return enemies.map(withEnemyCharacterData);
 }
 
-export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUnit[] {
+export function spawnStoryStageEnemies(
+  chapter: number,
+  stage: number,
+  difficulty: DifficultyTier = 'Normal'
+): CombatUnit[] {
   const chDef = getStoryChapter(chapter);
-  const stageIdx = getStoryStageIndex(chapter, stage); // 1..36
+  const diffCfg = DIFFICULTY_CONFIGS[difficulty];
+  const stageIdx = getStoryStageIndex(chapter, stage); // 1..60
   const isChapterBoss = stage === STORY_STAGES_PER_CHAPTER;
   const isMiniBoss = !isChapterBoss && (stage === 3 || stage === 5);
 
@@ -1400,9 +1740,9 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
         ? atkAt9 * Math.pow(1.105, stageIdx - 9)
         : atkAt36 * Math.pow(1.07, stageIdx - 36);
 
-  const hpScale = rawHpScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief;
-  const atkScale = rawAtkScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief;
-  const defScale = atkScale;
+  const hpScale = rawHpScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief * diffCfg.hpMult;
+  const atkScale = rawAtkScale * GAME_MODES.Campaign.enemyScale * earlyChapterRelief * diffCfg.atkMult;
+  const defScale = atkScale * (diffCfg.defMult / Math.max(1, diffCfg.atkMult));
   const enemies: RawEnemyUnit[] = [];
 
   // Prefer chapter-themed elemental enemies for strong visual identity
@@ -1418,12 +1758,16 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
     const bossAtkMult = 1.25 + (chapter - 1) * 0.08;
     const bossDefMult = 1.15 + (chapter - 1) * 0.08;
     const bossMaxHP = Math.floor(1520 * hpScale * bossHpMult);
+    const chapterMechanic = getBossMechanicForChapter(chapter);
     enemies.push({
-      unitId: `story_boss_${chapter}_${stage}`,
-      rarity: chapter >= 4 ? 'UR' : 'SSR',
+      unitId: `story_boss_${chapter}_${stage}_${difficulty}`,
+      rarity: chapter >= 4 || difficulty !== 'Normal' ? 'UR' : 'SSR',
       spriteRow: chDef.bossSpriteRow,
       slotIndex: 0,
-      nameThai: chDef.bossNameThai,
+      nameThai:
+        difficulty === 'Normal'
+          ? chDef.bossNameThai
+          : `${chDef.bossNameThai} (${diffCfg.shortThai})`,
       element: chDef.element,
       attackType: chDef.bossAttackType,
       projectileStyle: chDef.bossProjectileStyle,
@@ -1435,18 +1779,19 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
       hp: bossMaxHP,
       atk: Math.floor(96 * atkScale * bossAtkMult),
       def: Math.floor(40 * defScale * bossDefMult),
-      spd: Math.min(122, 86 + chapter * 5),
+      spd: Math.min(132, 86 + chapter * 5 + diffCfg.spdBonus),
       critRate: 0.14 + chapter * 0.02,
       critDamage: 1.65 + chapter * 0.05,
       ultDmgBonus: 0,
       energyRegenMult: 1,
-      defIgnore: 0,
+      defIgnore: difficulty === 'Nightmare' ? 0.1 : 0,
       energy: 0,
       attackTimer: 0,
       ultimateMultiplier: 1.85,
       hitboxRadius: 19,
-      spriteDrawSize: 60,
+      spriteDrawSize: 64,
       ...createBaseUnitState(bx, by, 0.3),
+      bossMechanics: [chapterMechanic],
     });
 
     for (let i = 0; i < 2; i++) {
@@ -1470,7 +1815,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
         hp: guardMaxHP,
         atk: Math.floor(48 * atkScale),
         def: Math.floor(20 * defScale),
-        spd: 82 + i * 5,
+        spd: 82 + i * 5 + Math.floor(diffCfg.spdBonus * 0.5),
         critRate: 0.1,
         critDamage: 1.45,
         ultDmgBonus: 0,
@@ -1510,7 +1855,7 @@ export function spawnStoryStageEnemies(chapter: number, stage: number): CombatUn
       hp: mobMaxHP,
       atk: Math.floor((isEliteSlot ? 62 : 43) * atkScale),
       def: Math.floor((isEliteSlot ? 26 : 17) * defScale),
-      spd: 78 + ((i * 5) % 14) + (isEliteSlot ? 6 : 0),
+      spd: 78 + ((i * 5) % 14) + (isEliteSlot ? 6 : 0) + Math.floor(diffCfg.spdBonus * 0.5),
       critRate: isEliteSlot ? 0.14 : 0.08,
       critDamage: isEliteSlot ? 1.55 : 1.4,
       ultDmgBonus: 0,
@@ -1537,7 +1882,12 @@ export function createCombatWorld(
   storyChapter = 1,
   storyStage = 1,
   gearDungeonTier = 1,
-  worldBossHp?: { currentHp: number; maxHp: number }
+  worldBossHp?: { currentHp: number; maxHp: number },
+  pveOptions?: {
+    difficultyTier?: DifficultyTier;
+    bossRaidId?: BossRaidId;
+    elementDungeonElement?: ElementType;
+  }
 ): CombatWorldState {
   const heroes = buildHeroCombatUnits(profile);
   const initialStats: Record<string, HeroBattleStats> = {};
@@ -1551,6 +1901,11 @@ export function createCombatWorld(
       };
     }
   }
+  const difficultyTier: DifficultyTier = pveOptions?.difficultyTier ?? 'Normal';
+  const bossRaidId = pveOptions?.bossRaidId ?? null;
+  const elementDungeonElement = pveOptions?.elementDungeonElement ?? raidElement;
+  const towerModifiers = mode === 'InfiniteTower' ? getTowerFloorConfig(wave).modifiers : [];
+
   const wbMaxHp = Math.max(1, Math.floor(worldBossHp?.maxHp ?? WORLD_BOSS_CONFIG.defaultMaxHp));
   const wbCurHp = Math.max(1, Math.min(wbMaxHp, Math.floor(worldBossHp?.currentHp ?? wbMaxHp)));
   const world: CombatWorldState = {
@@ -1559,8 +1914,16 @@ export function createCombatWorld(
       mode === 'WorldBoss'
         ? spawnWorldBossEnemies(wbCurHp, wbMaxHp)
         : mode === 'Campaign'
-          ? spawnStoryStageEnemies(storyChapter, storyStage)
-          : spawnWaveEnemies(wave, mode, raidElement, raidDifficulty, gearDungeonTier, worldBossHp),
+          ? spawnStoryStageEnemies(storyChapter, storyStage, difficultyTier)
+          : spawnWaveEnemies(
+              wave,
+              mode,
+              raidElement,
+              raidDifficulty,
+              gearDungeonTier,
+              worldBossHp,
+              pveOptions
+            ),
     afterimages: [],
     projectiles: [],
     massiveUlts: [],
@@ -1595,6 +1958,13 @@ export function createCombatWorld(
     skillQueue: [],
     turnOrderPreview: [],
     formation: normalizeFormationId(profile.settings?.formation ?? DEFAULT_FORMATION),
+    difficultyTier,
+    bossRaidId,
+    elementDungeonElement,
+    towerModifiers,
+    heroDeathsThisBattle: 0,
+    heroTurnActionsCount: 0,
+    pendingBossWarning: null,
   };
   triggerBattleStartPassives(world);
   return world;
@@ -1747,6 +2117,38 @@ export function triggerBattleStartPassives(world: CombatWorldState): void {
   for (const e of world.enemies) {
     triggerPassiveHook(world, e, 'onBattleStart');
   }
+
+  // Phase 4: Infinite Tower Floor Modifiers applied cleanly via StatusEffectManager
+  if (world.mode === 'InfiniteTower' && world.towerModifiers.length > 0) {
+    for (const mod of world.towerModifiers) {
+      if (mod.id === 'ENEMY_SPD_UP') {
+        for (const e of world.enemies) {
+          StatusEffectManager.applyStatus(e, { type: 'SPD_UP', duration: 99, value: 0.25, applyTo: 'SELF' }, e);
+        }
+      } else if (mod.id === 'ENEMY_SHIELD_START') {
+        for (const e of world.enemies) {
+          StatusEffectManager.applyStatus(e, { type: 'SHIELD', duration: 4, value: 0.2, applyTo: 'SELF' }, e);
+        }
+      } else if (mod.id === 'ATK_CRIT_FRENZY') {
+        for (const u of [...world.heroes, ...world.enemies]) {
+          StatusEffectManager.applyStatus(u, { type: 'ATK_UP', duration: 99, value: 0.15, applyTo: 'SELF' }, u);
+          StatusEffectManager.applyStatus(u, { type: 'CRIT_UP', duration: 99, value: 0.2, applyTo: 'SELF' }, u);
+        }
+      } else if (mod.id === 'BACK_ROW_ATK_PLUS_30') {
+        for (const h of world.heroes) {
+          if (h.formationRow === 'BACK') {
+            StatusEffectManager.applyStatus(h, { type: 'ATK_UP', duration: 99, value: 0.3, applyTo: 'SELF' }, h);
+          }
+        }
+        for (const e of world.enemies) {
+          if (e.slotIndex >= 2) {
+            StatusEffectManager.applyStatus(e, { type: 'ATK_UP', duration: 99, value: 0.3, applyTo: 'SELF' }, e);
+          }
+        }
+      }
+    }
+  }
+
   // Initialize Phase 2 Turn-Based Action Values & CombatController timeline for the wave
   world.turnPhase = 'IDLE';
   world.turnPhaseTimer = 0;
@@ -1764,6 +2166,9 @@ function finishUnitTurn(unit: CombatUnit): void {
   if (unit.activeSkillCooldown > 0) {
     unit.activeSkillCooldown = Math.max(0, unit.activeSkillCooldown - 1);
   }
+  if (unit.activeSkill2Cooldown > 0) {
+    unit.activeSkill2Cooldown = Math.max(0, unit.activeSkill2Cooldown - 1);
+  }
   StatusEffectManager.processTurnEnd(unit);
   TurnManager.rescaleActionValueForSpeed(unit, prevSpd);
 }
@@ -1772,19 +2177,33 @@ function beginUnitTurn(world: CombatWorldState, unit: CombatUnit): { canAct: boo
   if (unit.hp <= 0) return { canAct: false };
   unit.turnCount += 1;
 
+  const hasBurnMod =
+    world.mode === 'InfiniteTower' && world.towerModifiers.some((m) => m.id === 'BURN_DMG_PLUS_50');
+
   const turnStart = StatusEffectManager.processTurnStart(unit);
   for (const dot of turnStart.dotEvents) {
+    const dotDamage =
+      dot.type === 'BURN' && hasBurnMod ? Math.round(dot.damage * 1.5) : dot.damage;
     const { invulnBlocked } = applyRawHpLossWithShieldAndArchangel(
       world,
       unit,
-      dot.damage,
+      dotDamage,
       dot.labelThai
     );
     if (!invulnBlocked) {
       if (unit.isEnemy) {
-        world.questDamageBuffer += dot.damage;
+        world.questDamageBuffer += dotDamage;
         if (dot.sourceId && HEROES[dot.sourceId]) {
-          ensureHeroBattleStats(world, dot.sourceId).damageDealt += dot.damage;
+          ensureHeroBattleStats(world, dot.sourceId).damageDealt += dotDamage;
+        }
+        const phaseShift = BossMechanicManager.checkPostDamageTransitions(unit);
+        if (phaseShift.triggered) {
+          spawnDamagePopup(world, unit.x, unit.y - 16, 0, true, 'เฟส 2 คลั่ง!', false, 'PHASE 2!');
+          world.pendingBossWarning = {
+            element: unit.bossElement ?? unit.element,
+            bossNameThai: phaseShift.titleThai ?? unit.nameThai,
+            skillNameThai: phaseShift.subtitleThai ?? 'เข้าสู่เฟส 2 คลั่ง!',
+          };
         }
       }
       unit.hitFlashTimer = Math.max(unit.hitFlashTimer, 0.08);
@@ -1792,7 +2211,7 @@ function beginUnitTurn(world: CombatWorldState, unit: CombatUnit): { canAct: boo
         world,
         unit.x,
         unit.y - 6,
-        dot.damage,
+        dotDamage,
         false,
         dot.stacks > 1 ? `${dot.labelThai}×${dot.stacks}` : dot.labelThai,
         false,
@@ -1818,6 +2237,9 @@ function beginUnitTurn(world: CombatWorldState, unit: CombatUnit): { canAct: boo
     return { canAct: false };
   }
 
+  if (!unit.isEnemy) {
+    world.heroTurnActionsCount += 1;
+  }
   unit.turnInProgress = true;
   return { canAct: true };
 }
@@ -1828,7 +2250,8 @@ function computeDamage(
   defender: CombatUnit,
   skillMult: number,
   defIgnore = 0,
-  skill?: SkillDefinition
+  skill?: SkillDefinition,
+  bossMechanicMultiplier = 1
 ) {
   // ShadowMonarch 3-Piece Set Passive: Ignore 30% Target DEF
   const shadowIgnore = !attacker.isEnemy && attacker.activeGearSet === 'ShadowMonarch' ? 0.3 : 0;
@@ -1869,7 +2292,8 @@ function computeDamage(
     extraDefIgnore: defIgnore + shadowIgnore,
     extraCritRate,
     extraCritDmg,
-    externalDamageMultiplier: legacyAtkMult * vanguardDmgMult * gearDmgReductionMult,
+    externalDamageMultiplier:
+      legacyAtkMult * vanguardDmgMult * gearDmgReductionMult * bossMechanicMultiplier,
     defenderDefMultiplier,
     multiplierOverride: skillMult,
   });
@@ -2118,6 +2542,9 @@ function applyRawHpLossWithShieldAndArchangel(
 
   const actualLoss = Math.min(target.hp, remainingDmg);
   target.hp = Math.max(0, target.hp - remainingDmg);
+  if (wasAlive && target.hp <= 0 && !target.isEnemy) {
+    world.heroDeathsThisBattle += 1;
+  }
   if (target.isWorldBoss && actualLoss > 0) {
     world.worldBossDamageDealt += actualLoss;
   }
@@ -2161,21 +2588,57 @@ function applyImpactDamage(
       : isSkill
         ? attacker.characterData.skills.activeSkill
         : attacker.characterData.skills.basicAttack);
+
+  const isAoeHit =
+    isUltimate || resolvedSkill.targetType === 'ALL_ENEMIES' || skillLabel === 'ทะลวง!';
+  const bossHitEval = BossMechanicManager.evaluateIncomingHit(target, resolvedSkill, isAoeHit);
+  if (bossHitEval.hitBlocked) {
+    spawnDamagePopup(
+      world,
+      target.x,
+      target.y,
+      0,
+      false,
+      bossHitEval.popupNote ?? 'หลบเงามายา!',
+      false,
+      'หลบ!'
+    );
+    return;
+  }
+
   const { damage, isCrit, note, triggeredSynergies, bonusStatusesToApply } = computeDamage(
     world,
     attacker,
     target,
     skillMult,
     defIgnore,
-    resolvedSkill
+    resolvedSkill,
+    bossHitEval.damageMultiplier
   );
 
   const wasAlive = target.hp > 0;
-  const { shieldNote } = applyRawHpLossWithShieldAndArchangel(world, target, damage, note);
+  const { shieldNote } = applyRawHpLossWithShieldAndArchangel(
+    world,
+    target,
+    damage,
+    bossHitEval.popupNote ?? note
+  );
 
   if (!attacker.isEnemy && attacker.heroId && damage > 0) {
     ensureHeroBattleStats(world, attacker.heroId).damageDealt += damage;
     world.questDamageBuffer += damage;
+  }
+
+  if (wasAlive && target.isEnemy && target.hp > 0) {
+    const phaseShift = BossMechanicManager.checkPostDamageTransitions(target);
+    if (phaseShift.triggered) {
+      spawnDamagePopup(world, target.x, target.y - 16, 0, true, 'เฟส 2 คลั่ง!', false, 'PHASE 2!');
+      world.pendingBossWarning = {
+        element: target.bossElement ?? target.element,
+        bossNameThai: phaseShift.titleThai ?? target.nameThai,
+        skillNameThai: phaseShift.subtitleThai ?? 'เข้าสู่เฟส 2 คลั่ง!',
+      };
+    }
   }
 
   // Apply standardized RPG skill status effects & conditional synergy bonus statuses
@@ -2670,12 +3133,54 @@ function executeBossSpecialRelease(
         action.skillMult,
         'ULTIMATE',
         false,
-        boss.isWorldBoss ? 0.22 : 0.15,
+        action.defIgnore || (boss.isWorldBoss ? 0.22 : 0.15),
         boss.isWorldBoss
           ? 'อุกกาบาตกลืนดารา!'
-          : (action.bossSkillNameThai ?? 'ท่าไม้ตายบอส!')
+          : (action.bossSkillNameThai ?? 'ท่าไม้ตายบอส!'),
+        action.rpgSkill
       );
+      if (hero.hp > 0 && action.bonusStatuses && action.bonusStatuses.length > 0) {
+        applyRpgStatusEffects(world, boss, hero, action.bonusStatuses, true);
+      }
     }
+    return;
+  }
+
+  // ==================== PHASE 4 DATA-DRIVEN BOSS SKILL 2 (NON-ELEMENTAL RAID) ====================
+  if (!boss.isElementalRaidBoss && action.bonusStatuses) {
+    soundFX.playMeleeSlash(true);
+    world.screenShakeTimer = Math.max(world.screenShakeTimer, 0.26);
+    world.screenShakeIntensity = Math.max(world.screenShakeIntensity, 4.2);
+    const skillTargets =
+      action.allTargetIds.length > 1
+        ? aliveHeroes
+        : [aliveHeroes.find((h) => h.unitId === action.targetUnitId) ?? aliveHeroes[0]];
+    for (const tgt of skillTargets) {
+      applyImpactDamage(
+        world,
+        boss,
+        tgt,
+        action.skillMult,
+        'SKILL',
+        false,
+        action.defIgnore,
+        action.bossSkillNameThai ?? 'สกิลบอส!',
+        action.rpgSkill
+      );
+      if (tgt.hp > 0 && action.bonusStatuses.length > 0) {
+        applyRpgStatusEffects(world, boss, tgt, action.bonusStatuses, true);
+      }
+    }
+    world.bossSkillVfx.push({
+      id: world.nextVfxId++,
+      element: elem,
+      skillTier: 2,
+      originX: muzzle.x,
+      originY: muzzle.y,
+      targetCoords: skillTargets.map((h) => ({ x: h.x, y: h.y })),
+      age: 0,
+      maxLife: 0.72,
+    });
     return;
   }
 
@@ -2821,16 +3326,19 @@ export function enqueueHeroSkill(
   const skill =
     skillType === 'ULTIMATE'
       ? hero.characterData.skills.ultimate
-      : hero.characterData.skills.activeSkill;
+      : skillType === 'ACTIVE_2'
+        ? hero.characterData.skills.activeSkill2
+        : hero.characterData.skills.activeSkill1 ?? hero.characterData.skills.activeSkill;
 
   if (skillType === 'ULTIMATE') {
     const cost = skill.energyCost ?? 100;
     if (hero.energy < cost) return false;
+  } else if (skillType === 'ACTIVE_2') {
+    if (hero.activeSkill2Cooldown > 0) return false;
   } else {
     if (hero.activeSkillCooldown > 0) return false;
   }
 
-  // Avoid duplicate entry for the same unit & skill slot
   const duplicate = world.skillQueue.some(
     (entry) => entry.unitId === hero.unitId && entry.skillType === skillType
   );
@@ -2861,19 +3369,73 @@ export function dequeueHeroSkill(world: CombatWorldState, queueId: string): bool
   return true;
 }
 
-function launchHeroActiveSkillNow(
+function withSkillLevelScaling(skill: SkillDefinition, level: number): SkillDefinition {
+  if (level <= 1) return skill;
+  return {
+    ...skill,
+    multiplier: getSkillEffectiveMultiplier(skill.multiplier, level),
+    healRatio: skill.healRatio ? getSkillEffectiveHealRatio(skill.healRatio, level) : skill.healRatio,
+  };
+}
+
+function launchHeroBasicAttackNow(
   world: CombatWorldState,
   hero: CombatUnit,
   target: CombatUnit
 ): boolean {
   const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
   if (hero.hp <= 0 || aliveEnemies.length === 0) return false;
-  const activeSkillDef = hero.characterData.skills.activeSkill;
+  const actualTarget = target.hp > 0 ? target : aliveEnemies[0];
+  const isRanged = hero.attackType === 'Ranged';
+  const basicSkillDef = withSkillLevelScaling(
+    hero.characterData.skills.basicAttack,
+    hero.skillLevels?.basic ?? 1
+  );
+  const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
+  hero.state = 'WINDUP';
+  hero.stateDuration = windupSec;
+  hero.stateTimer = windupSec;
+  hero.busyElapsed = 0;
+  hero.castKind = 'NORMAL';
+  hero.isUltimateStrike = false;
+  hero.pendingAction = {
+    kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
+    castKind: 'NORMAL',
+    targetUnitId: actualTarget.unitId,
+    allTargetIds: [actualTarget.unitId],
+    skillMult: basicSkillDef.multiplier,
+    defIgnore: basicSkillDef.defIgnore ?? 0,
+    isUltimate: false,
+    rpgSkill: basicSkillDef,
+  };
+  return true;
+}
+
+function launchHeroActiveSkillNow(
+  world: CombatWorldState,
+  hero: CombatUnit,
+  target: CombatUnit,
+  slot: 'ACTIVE_1' | 'ACTIVE_2' = 'ACTIVE_1'
+): boolean {
+  const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
+  if (hero.hp <= 0 || aliveEnemies.length === 0) return false;
+  const rawSkillDef =
+    slot === 'ACTIVE_2'
+      ? hero.characterData.skills.activeSkill2
+      : hero.characterData.skills.activeSkill1 ?? hero.characterData.skills.activeSkill;
+  const skillLv = slot === 'ACTIVE_2' ? (hero.skillLevels?.active2 ?? 1) : (hero.skillLevels?.active1 ?? 1);
+  const activeSkillDef = withSkillLevelScaling(rawSkillDef, skillLv);
   const isRanged = hero.attackType === 'Ranged';
   const isAoe = activeSkillDef.targetType === 'ALL_ENEMIES';
   const actualTarget = target.hp > 0 ? target : aliveEnemies[0];
 
-  hero.activeSkillCooldown = Math.max(1, activeSkillDef.cooldown ?? 3);
+  const cd = Math.max(1, activeSkillDef.cooldown ?? 3);
+  if (slot === 'ACTIVE_2') {
+    hero.activeSkill2Cooldown = cd;
+  } else {
+    hero.activeSkillCooldown = cd;
+  }
+
   hero.state = 'WINDUP';
   hero.stateDuration = ACTIVE_SKILL_WINDUP_SEC;
   hero.stateTimer = ACTIVE_SKILL_WINDUP_SEC;
@@ -2895,6 +3457,68 @@ function launchHeroActiveSkillNow(
   return true;
 }
 
+/**
+ * Execute a player-selected action on the Right-Side Turn Action Panel when in Manual Turn mode
+ * (`world.turnPhase === 'AWAITING_INPUT'`), or enqueue Active/Ultimate when it is not currently that hero's input window.
+ */
+export function submitManualTurnAction(
+  world: CombatWorldState,
+  actionType: ManualTurnActionType,
+  onCutIn?: (payload: UltimateCutInCallbackPayload) => void
+): boolean {
+  if (world.turnPhase !== 'AWAITING_INPUT' || !world.activeTurnUnitId) return false;
+  const hero = world.heroes.find((h) => h.unitId === world.activeTurnUnitId);
+  const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
+  if (!hero || hero.hp <= 0 || aliveEnemies.length === 0) return false;
+
+  let launched = false;
+  if (actionType === 'ULTIMATE') {
+    const ultSkill = hero.characterData.skills.ultimate;
+    const cost = ultSkill.energyCost ?? 100;
+    if (hero.energy >= cost && hero.silenceTimer <= 0) {
+      launched = launchHeroUltimateNow(
+        world,
+        hero,
+        onCutIn,
+        AutoBattleAI.selectTacticalEnemyTarget(hero, aliveEnemies, ultSkill)
+      );
+    }
+  } else if (actionType === 'ACTIVE_2') {
+    if (hero.activeSkill2Cooldown <= 0 && hero.silenceTimer <= 0) {
+      const s2 = hero.characterData.skills.activeSkill2;
+      launched = launchHeroActiveSkillNow(
+        world,
+        hero,
+        AutoBattleAI.selectTacticalEnemyTarget(hero, aliveEnemies, s2),
+        'ACTIVE_2'
+      );
+    }
+  } else if (actionType === 'ACTIVE_1') {
+    if (hero.activeSkillCooldown <= 0 && hero.silenceTimer <= 0) {
+      const s1 = hero.characterData.skills.activeSkill1 ?? hero.characterData.skills.activeSkill;
+      launched = launchHeroActiveSkillNow(
+        world,
+        hero,
+        AutoBattleAI.selectTacticalEnemyTarget(hero, aliveEnemies, s1),
+        'ACTIVE_1'
+      );
+    }
+  } else {
+    const basic = hero.characterData.skills.basicAttack;
+    launched = launchHeroBasicAttackNow(
+      world,
+      hero,
+      AutoBattleAI.selectTacticalEnemyTarget(hero, aliveEnemies, basic)
+    );
+  }
+
+  if (launched) {
+    world.turnPhase = 'EXECUTING_ACTION';
+    world.turnPhaseTimer = 0;
+  }
+  return launched;
+}
+
 function launchHeroUltimateNow(
   world: CombatWorldState,
   hero: CombatUnit,
@@ -2909,13 +3533,17 @@ function launchHeroUltimateNow(
   const aliveEnemies = world.enemies.filter((e) => e.hp > 0);
   if (aliveEnemies.length === 0) return false;
 
-  const ultSkillDef = hero.characterData.skills.ultimate;
+  const ultSkillDef = withSkillLevelScaling(
+    hero.characterData.skills.ultimate,
+    hero.skillLevels?.ultimate ?? 1
+  );
   const primaryTarget =
     preferredTarget && preferredTarget.hp > 0
       ? preferredTarget
       : AutoBattleAI.selectTacticalEnemyTarget(hero, aliveEnemies, ultSkillDef);
   const allTargetIds = aliveEnemies.map((e) => e.unitId);
-  const effectiveSkillMult = hero.ultimateMultiplier * (1 + hero.ultDmgBonus);
+  const ultLevelMult = getSkillEffectiveMultiplier(hero.ultimateMultiplier, hero.skillLevels?.ultimate ?? 1);
+  const effectiveSkillMult = ultLevelMult * (1 + hero.ultDmgBonus);
   const vfx = hero.ultimateVfx || 'FireDragonWave';
 
   let refundedEnergy = 0;
@@ -4045,6 +4673,14 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
 
   world.pendingWaveOutcome = 'NONE';
 
+  // Drain deferred Boss Phase / Charge warnings into UI warning callback cleanly
+  if (world.pendingBossWarning) {
+    const warn = world.pendingBossWarning;
+    world.pendingBossWarning = null;
+    opts.onBossWarning?.(warn);
+    soundFX.playBossWarningHorn();
+  }
+
   // ==================== 7. PHASE 2 SEQUENTIAL TURN-BASED COMBAT CONTROLLER ====================
   // Strict state machine: IDLE -> TURN_START -> EXECUTING_ACTION -> RESOLVING_VFX -> TURN_END -> NEXT_TURN
   // Guarantees zero overlapping animations/VFX while executing queued Active/Ultimate skills cleanly between turns.
@@ -4059,6 +4695,9 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
       if (entry.skillType === 'ULTIMATE') {
         const cost = caster.characterData.skills.ultimate.energyCost ?? 100;
         return caster.energy >= cost;
+      }
+      if (entry.skillType === 'ACTIVE_2') {
+        return caster.activeSkill2Cooldown <= 0;
       }
       return caster.activeSkillCooldown <= 0;
     });
@@ -4090,29 +4729,41 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
         continue;
       }
 
-      const launched =
-        nextQueued.skillType === 'ULTIMATE'
-          ? launchHeroUltimateNow(
-              world,
-              caster,
-              opts.onCutIn,
-              AutoBattleAI.selectTacticalEnemyTarget(
-                caster,
-                aliveEnemies,
-                caster.characterData.skills.ultimate
-              )
-            )
-          : caster.activeSkillCooldown <= 0
-            ? launchHeroActiveSkillNow(
-                world,
-                caster,
-                AutoBattleAI.selectTacticalEnemyTarget(
-                  caster,
-                  aliveEnemies,
-                  caster.characterData.skills.activeSkill
-                )
-              )
-            : false;
+      let launched = false;
+      if (nextQueued.skillType === 'ULTIMATE') {
+        launched = launchHeroUltimateNow(
+          world,
+          caster,
+          opts.onCutIn,
+          AutoBattleAI.selectTacticalEnemyTarget(
+            caster,
+            aliveEnemies,
+            caster.characterData.skills.ultimate
+          )
+        );
+      } else if (nextQueued.skillType === 'ACTIVE_2' && caster.activeSkill2Cooldown <= 0) {
+        launched = launchHeroActiveSkillNow(
+          world,
+          caster,
+          AutoBattleAI.selectTacticalEnemyTarget(
+            caster,
+            aliveEnemies,
+            caster.characterData.skills.activeSkill2
+          ),
+          'ACTIVE_2'
+        );
+      } else if (nextQueued.skillType === 'ACTIVE_1' && caster.activeSkillCooldown <= 0) {
+        launched = launchHeroActiveSkillNow(
+          world,
+          caster,
+          AutoBattleAI.selectTacticalEnemyTarget(
+            caster,
+            aliveEnemies,
+            caster.characterData.skills.activeSkill1 ?? caster.characterData.skills.activeSkill
+          ),
+          'ACTIVE_1'
+        );
+      }
 
       if (launched) {
         world.activeTurnUnitId = caster.unitId;
@@ -4136,6 +4787,34 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
     return;
   }
 
+  // Manual Turn Input Phase: waits for player to tap Basic / Active 1 / Active 2 / Ultimate on Right-Side Panel
+  if (world.turnPhase === 'AWAITING_INPUT') {
+    if (!activeActor || activeActor.hp <= 0 || activeActor.isEnemy) {
+      world.turnPhase = 'TURN_END';
+      world.turnPhaseTimer = 0;
+      return;
+    }
+    // If player toggles Auto-Battle ON while waiting, immediately resume with AutoBattleAI!
+    if (opts.autoBattle) {
+      const decision = AutoBattleAI.chooseHeroTurnAction(
+        activeActor,
+        aliveHeroes,
+        aliveEnemies,
+        true
+      );
+      if (decision.useSkillType === 'ACTIVE_2' && activeActor.activeSkill2Cooldown <= 0 && activeActor.silenceTimer <= 0) {
+        launchHeroActiveSkillNow(world, activeActor, decision.target, 'ACTIVE_2');
+      } else if (decision.useSkillType === 'ACTIVE_1' && activeActor.activeSkillCooldown <= 0 && activeActor.silenceTimer <= 0) {
+        launchHeroActiveSkillNow(world, activeActor, decision.target, 'ACTIVE_1');
+      } else {
+        launchHeroBasicAttackNow(world, activeActor, decision.target);
+      }
+      world.turnPhase = 'EXECUTING_ACTION';
+      world.turnPhaseTimer = 0;
+    }
+    return;
+  }
+
   if (world.turnPhase === 'TURN_START') {
     if (!activeActor || activeActor.hp <= 0) {
       world.activeTurnUnitId = null;
@@ -4147,7 +4826,6 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
 
     const turn = beginUnitTurn(world, activeActor);
     if (!turn.canAct) {
-      // Unit died from DoT or skipped turn due to STUN
       if (activeActor.hp > 0) {
         TurnManager.finishTurnResetAV(activeActor);
       }
@@ -4158,7 +4836,6 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
       return;
     }
 
-    // Re-check alive opponents in case a passive changed battlefield state
     const curAliveHeroes = world.heroes.filter((h) => h.hp > 0);
     const curAliveEnemies = world.enemies.filter((e) => e.hp > 0);
     if (curAliveHeroes.length === 0 || curAliveEnemies.length === 0) {
@@ -4169,35 +4846,26 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
 
     // ---- HERO NATURAL TURN ----
     if (!activeActor.isEnemy) {
+      // Hybrid Turn-Based Manual Control: when Auto-Battle is OFF, pause turn cleanly for Right-Side Action Panel input!
+      if (!opts.autoBattle) {
+        world.turnPhase = 'AWAITING_INPUT';
+        world.turnPhaseTimer = 0;
+        return;
+      }
+
       const decision = AutoBattleAI.chooseHeroTurnAction(
         activeActor,
         curAliveHeroes,
         curAliveEnemies,
-        opts.autoBattle
+        true
       );
 
-      if (decision.useSkillType === 'ACTIVE' && activeActor.activeSkillCooldown <= 0 && activeActor.silenceTimer <= 0) {
-        launchHeroActiveSkillNow(world, activeActor, decision.target);
+      if (decision.useSkillType === 'ACTIVE_2' && activeActor.activeSkill2Cooldown <= 0 && activeActor.silenceTimer <= 0) {
+        launchHeroActiveSkillNow(world, activeActor, decision.target, 'ACTIVE_2');
+      } else if (decision.useSkillType === 'ACTIVE_1' && activeActor.activeSkillCooldown <= 0 && activeActor.silenceTimer <= 0) {
+        launchHeroActiveSkillNow(world, activeActor, decision.target, 'ACTIVE_1');
       } else {
-        const isRanged = activeActor.attackType === 'Ranged';
-        const basicSkillDef = activeActor.characterData.skills.basicAttack;
-        const windupSec = isRanged ? NORMAL_RANGED_WINDUP_SEC : NORMAL_MELEE_WINDUP_SEC;
-        activeActor.state = 'WINDUP';
-        activeActor.stateDuration = windupSec;
-        activeActor.stateTimer = windupSec;
-        activeActor.busyElapsed = 0;
-        activeActor.castKind = 'NORMAL';
-        activeActor.isUltimateStrike = false;
-        activeActor.pendingAction = {
-          kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
-          castKind: 'NORMAL',
-          targetUnitId: decision.target.unitId,
-          allTargetIds: [decision.target.unitId],
-          skillMult: basicSkillDef.multiplier,
-          defIgnore: basicSkillDef.defIgnore ?? 0,
-          isUltimate: false,
-          rpgSkill: basicSkillDef,
-        };
+        launchHeroBasicAttackNow(world, activeActor, decision.target);
       }
 
       world.turnPhase = 'EXECUTING_ACTION';
@@ -4293,6 +4961,125 @@ export function stepCombatWorld(world: CombatWorldState, opts: StepWorldOptions)
           defIgnore: activeActor.isWorldBoss ? 0.1 : 0,
           isUltimate: false,
           rpgSkill: activeActor.characterData.skills.basicAttack,
+        };
+      }
+
+      world.turnPhase = 'EXECUTING_ACTION';
+      world.turnPhaseTimer = 0;
+      return;
+    }
+
+    // ---- PHASE 4 DATA-DRIVEN BOSS MECHANICS TURN (Dragon Charge, Golem, Phantom, Ancient King, Void Beast) ----
+    const bossDecision = BossMechanicManager.decideBossTurnAction(activeActor);
+    if (bossDecision) {
+      const bossElem = activeActor.bossElement ?? activeActor.element;
+      if (bossDecision.kind === 'CHARGE_TELEGRAPH') {
+        activeActor.state = 'STRIKE';
+        activeActor.stateDuration = 0.42;
+        activeActor.stateTimer = 0.42;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = 'SKILL';
+        activeActor.isUltimateStrike = false;
+        activeActor.pendingAction = null;
+        for (const st of bossDecision.bonusStatuses) {
+          StatusEffectManager.applyStatus(activeActor, st, activeActor);
+        }
+        if (bossDecision.selfShieldPct && bossDecision.selfShieldPct > 0) {
+          StatusEffectManager.applyStatus(
+            activeActor,
+            { type: 'SHIELD', duration: 2, value: bossDecision.selfShieldPct, applyTo: 'SELF' },
+            activeActor
+          );
+        }
+        spawnDamagePopup(
+          world,
+          activeActor.x,
+          activeActor.y - 16,
+          0,
+          true,
+          'เตรียมพ่นไฟ AoE!',
+          false,
+          'กำลังชาร์จ!'
+        );
+        opts.onBossWarning?.({
+          element: bossElem,
+          bossNameThai: bossDecision.warningTitleThai ?? activeActor.nameThai,
+          skillNameThai: bossDecision.warningSkillThai ?? bossDecision.skillNameThai,
+        });
+        soundFX.playBossWarningHorn();
+      } else if (bossDecision.isUltimate || bossDecision.isAoe) {
+        const useCalamity = bossDecision.isUltimate;
+        activeActor.state = 'WINDUP';
+        activeActor.stateDuration = useCalamity ? 0.56 : 0.34;
+        activeActor.stateTimer = activeActor.stateDuration;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = useCalamity ? 'ULTIMATE' : 'SKILL';
+        activeActor.isUltimateStrike = useCalamity;
+        if (useCalamity) {
+          world.ultDimDuration = 1.2;
+          world.ultDimTimer = 1.2;
+          world.ultCasterUnitId = activeActor.unitId;
+        }
+        const syntheticSkill: SkillDefinition = {
+          ...(useCalamity
+            ? activeActor.characterData.skills.ultimate
+            : activeActor.characterData.skills.activeSkill),
+          nameThai: bossDecision.skillNameThai,
+          multiplier: bossDecision.skillMultiplier,
+          targetType: 'ALL_ENEMIES',
+          defIgnore: bossDecision.defIgnore,
+          statusEffects: [],
+        };
+        activeActor.pendingAction = {
+          kind: useCalamity ? 'BOSS_CALAMITY_ULT' : 'BOSS_SKILL_2',
+          castKind: useCalamity ? 'ULTIMATE' : 'SKILL',
+          targetUnitId: curAliveHeroes[0].unitId,
+          allTargetIds: curAliveHeroes.map((h) => h.unitId),
+          skillMult: bossDecision.skillMultiplier,
+          defIgnore: bossDecision.defIgnore,
+          isUltimate: useCalamity,
+          bossElement: bossElem,
+          bossSkillNameThai: bossDecision.skillNameThai,
+          rpgSkill: syntheticSkill,
+          bonusStatuses: bossDecision.bonusStatuses,
+        };
+        if (useCalamity) {
+          opts.onBossWarning?.({
+            element: bossElem,
+            bossNameThai: activeActor.nameThai,
+            skillNameThai: bossDecision.skillNameThai,
+          });
+          soundFX.playBossWarningHorn();
+        }
+      } else {
+        const isRanged = activeActor.attackType === 'Ranged';
+        const basicSkill: SkillDefinition = {
+          ...activeActor.characterData.skills.basicAttack,
+          nameThai: bossDecision.skillNameThai,
+          multiplier: bossDecision.skillMultiplier,
+          defIgnore: bossDecision.defIgnore,
+          statusEffects: bossDecision.bonusStatuses,
+        };
+        const target =
+          selectHeroTargetWithFormation(curAliveHeroes, {
+            isMelee: !isRanged,
+            skill: basicSkill,
+          }) ?? curAliveHeroes[0];
+        activeActor.state = 'WINDUP';
+        activeActor.stateDuration = isRanged ? 0.2 : 0.16;
+        activeActor.stateTimer = activeActor.stateDuration;
+        activeActor.busyElapsed = 0;
+        activeActor.castKind = 'NORMAL';
+        activeActor.isUltimateStrike = false;
+        activeActor.pendingAction = {
+          kind: isRanged ? 'RANGED_BASIC' : 'MELEE_BASIC',
+          castKind: 'NORMAL',
+          targetUnitId: target.unitId,
+          allTargetIds: [target.unitId],
+          skillMult: bossDecision.skillMultiplier,
+          defIgnore: bossDecision.defIgnore,
+          isUltimate: false,
+          rpgSkill: basicSkill,
         };
       }
 

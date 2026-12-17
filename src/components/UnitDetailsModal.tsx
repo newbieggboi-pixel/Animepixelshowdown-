@@ -134,6 +134,7 @@ interface UnitDetailsModalProps {
   };
   onBuyEvoKey: () => boolean;
   onOpenEvoDungeon: () => void;
+  onOpenHeroDetail?: (heroId: string) => void;
   shakingGearUid: string | null;
   enhanceFeedback: { uid: string; ok: boolean; msg: string } | null;
 }
@@ -157,6 +158,7 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
   onEvolveHero,
   onBuyEvoKey,
   onOpenEvoDungeon,
+  onOpenHeroDetail,
   shakingGearUid,
   enhanceFeedback,
 }) => {
@@ -697,6 +699,20 @@ export const UnitDetailsModal: React.FC<UnitDetailsModalProps> = ({
               <span>อัปเกรดของ</span>
             </ChamferButton>
           </div>
+
+          {onOpenHeroDetail && (
+            <button
+              type="button"
+              onClick={() => {
+                soundFX.playUiClick();
+                onOpenHeroDetail(heroDef.id);
+              }}
+              className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300/60 bg-amber-500/15 px-3 py-2 text-[11px] font-black text-amber-100 transition hover:bg-amber-500/25"
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-300" />
+              <span>รายละเอียด RPG · 5 สกิล &amp; อุปกรณ์ 6 ช่อง</span>
+            </button>
+          )}
         </section>
 
         {/* ---------- CENTER COLUMN: HERO SHOWCASE, 6-STAR AWAKENING & LEVEL ---------- */}

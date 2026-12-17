@@ -2,6 +2,9 @@
 // Includes: 1.00% UR / 150 UR Pity, Hero Trait System, Auto-Salvage & 1★-6★ Star Limit-Break,
 // Level Cap Breakthrough (20/40/60 -> 80) with Elemental Stones, and Elemental Raid Mode.
 
+import { EquipmentManager } from './rpg/equipmentManager';
+import type { BossRaidId, DifficultyTier, EquipmentData, HeroSkillLevels } from './rpg/types';
+
 export type ElementType = 'Fire' | 'Water' | 'Wind' | 'Light' | 'Dark';
 export type RarityType = 'R' | 'SR' | 'SSR' | 'UR' | 'SECRET';
 export type AttackType = 'Melee' | 'Ranged';
@@ -49,6 +52,8 @@ export type GameMode =
   | 'InfiniteTower'
   | 'Campaign'
   | 'Dungeon'
+  | 'BossRaid'
+  | 'ElementDungeon'
   | 'ElementalRaid'
   | 'LightEvoDungeon'
   | 'GearDungeon'
@@ -197,6 +202,8 @@ export interface OwnedHeroData {
   equippedDamageId?: string | null; // Slot 1: ช่องโจมตี (OFFENSE - Weapons)
   equippedTankId?: string | null; // Slot 2: ช่องป้องกัน (TANK - Armor)
   equippedAccessoryId?: string | null; // Slot 3: ช่องของตกแต่ง (ACCESSORY - Relics)
+  /** Phase 3: 5-Slot RPG Skill Levels (Lv.1..10 each) */
+  skillLevels?: HeroSkillLevels;
 }
 
 export interface GearSetDefinition {
@@ -572,8 +579,11 @@ export function resolveStageBackground(params: {
     return { url: WORLD_BOSS_CONFIG.bannerUrl, isBrightBackdrop: false };
   }
 
-  // 3. Boss waves & Elemental Raid match active Boss's element (ไฟ, น้ำ, แสง, มืด, ลม)
-  if ((mode === 'ElementalRaid' || isBossWave) && bossElement) {
+  // 3. Boss waves, Boss Raid, Element Dungeon & Elemental Raid match active Boss's element
+  if (
+    (mode === 'ElementalRaid' || mode === 'BossRaid' || mode === 'ElementDungeon' || isBossWave) &&
+    bossElement
+  ) {
     const url = STAGE_BACKGROUNDS.bossByElement[bossElement] ?? STAGE_BACKGROUNDS.defaultFallback;
     return {
       url,
@@ -725,6 +735,13 @@ export interface PlayerProfile {
   maxStoryChapter: number; // 1..10 highest unlocked Story chapter
   maxStoryStage: number; // 1..6 highest unlocked sub-stage in maxStoryChapter
   clearedStoryStages: string[]; // e.g. ["1-1", "1-2", ..., "10-6"] for first-clear Gem tracking
+  /** Phase 4 PvE Progression (1-3 Star ratings, Boss Raid, Element Dungeon, Infinite Tower) */
+  adventureStars?: Record<string, number>; // key: "${ch}-${st}:${difficulty}" -> 1..3
+  adventureFirstCleared?: string[]; // key: "${ch}-${st}:${difficulty}"
+  bossRaidBestTiers?: Partial<Record<BossRaidId, DifficultyTier>>;
+  elementDungeonBestTiers?: Partial<Record<ElementType, DifficultyTier>>;
+  clearedElementDungeons?: string[]; // key: "${element}:${difficulty}"
+  highestTowerFloor?: number;
   clearedLightEvoDungeon: boolean; // True once player has cleared Light Evolution Dungeon Wave 3
   clearedGearDungeonTiers: number[]; // Tiers (1..4) cleared at Wave 3 for Sweep access
   enhancementStones: number; // หินตีบวกพื้นฐาน
@@ -742,6 +759,8 @@ export interface PlayerProfile {
   elementalStones: ElementalStoneBag; // หินธาตุ 5 ธาตุ
   ownedHeroes: Record<string, OwnedHeroData>;
   gearInventory: GearInstance[];
+  /** Phase 3: 6-Slot RPG Equipment Inventory with Main Stat, Substats & 4-Piece Set Bonuses */
+  rpgEquipmentInventory?: EquipmentData[];
   equippedSquad: string[];
   quests: QuestProgressState;
   redeemedCodes: string[];
@@ -2244,6 +2263,24 @@ export const GAME_MODES: Record<
     goldMult: 1.5,
     gemBonus: 0,
     dropRate: 1.0,
+  },
+  BossRaid: {
+    id: 'BossRaid',
+    nameThai: 'เรดบอส 5 จักรพรรดิ (Boss Raid)',
+    subtitleThai: 'ท้าดวล 5 บอสกลไกเฉพาะตัว (Dragon, Golem, Phantom, Ancient King, Void Beast)',
+    enemyScale: 1.25,
+    goldMult: 2.2,
+    gemBonus: 50,
+    dropRate: 1.0,
+  },
+  ElementDungeon: {
+    id: 'ElementDungeon',
+    nameThai: 'ดันเจี้ยน 5 ธาตุ (Element Dungeon)',
+    subtitleThai: 'ฟาร์มหินธาตุ หินตีบวก และเซ็ตอุปกรณ์เฉพาะธาตุ (Fire, Water, Wind, Light, Dark)',
+    enemyScale: 1.1,
+    goldMult: 1.6,
+    gemBonus: 20,
+    dropRate: 0.75,
   },
 };
 
@@ -5174,7 +5211,7 @@ export function autoEquipBestTeam(
     }))
     .sort((a, b) => (b.baseCP === a.baseCP ? a.id.localeCompare(b.id) : b.baseCP - a.baseCP));
 
-  const bestSquad = ranked.slice(0, 4).map((r) => r.id);
+  const bestSquad = ranked.slice(0, 5).map((r) => r.id);
   let curOwned = syncedStart.ownedHeroes;
   let curInv = syncedStart.gearInventory;
 
@@ -5878,6 +5915,12 @@ export function createStarterProfile(): PlayerProfile {
     maxStoryChapter: 1,
     maxStoryStage: 1,
     clearedStoryStages: [],
+    adventureStars: {},
+    adventureFirstCleared: [],
+    bossRaidBestTiers: {},
+    elementDungeonBestTiers: {},
+    clearedElementDungeons: [],
+    highestTowerFloor: 1,
     clearedLightEvoDungeon: false,
     clearedGearDungeonTiers: [],
     enhancementStones: 0,
@@ -5911,9 +5954,11 @@ export function createStarterProfile(): PlayerProfile {
         equippedDamageId: null,
         equippedTankId: null,
         equippedAccessoryId: null,
+        skillLevels: { basic: 1, active1: 1, active2: 1, ultimate: 1, passive: 1 },
       },
     },
     gearInventory: [],
+    rpgEquipmentInventory: EquipmentManager.createStarterEquipment(),
     equippedSquad: ['GoldenWarrior'],
     quests: createInitialQuestProgress(),
     redeemedCodes: [],
@@ -6006,6 +6051,15 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
           const mappedTraitId = rawTraitId
             ? (TRAITS[rawTraitId] ? rawTraitId : LEGACY_TRAIT_ID_MAP[rawTraitId] ?? null)
             : null;
+          const rawSkillLevels = (data as Partial<OwnedHeroData>).skillLevels;
+          const clampSkillLv = (v: unknown) => Math.max(1, Math.min(10, Math.floor(Number(v) || 1)));
+          const normalizedSkillLevels: HeroSkillLevels = {
+            basic: clampSkillLv(rawSkillLevels?.basic ?? prev?.skillLevels?.basic ?? 1),
+            active1: clampSkillLv(rawSkillLevels?.active1 ?? prev?.skillLevels?.active1 ?? 1),
+            active2: clampSkillLv(rawSkillLevels?.active2 ?? prev?.skillLevels?.active2 ?? 1),
+            ultimate: clampSkillLv(rawSkillLevels?.ultimate ?? prev?.skillLevels?.ultimate ?? 1),
+            passive: clampSkillLv(rawSkillLevels?.passive ?? prev?.skillLevels?.passive ?? 1),
+          };
           validOwned[id] = {
             id,
             level: Math.max(prev?.level ?? 1, Math.min(cap, Math.max(1, Number(data.level) || 1))),
@@ -6026,6 +6080,7 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
               typeof (data as Partial<OwnedHeroData>).equippedAccessoryId === 'string'
                 ? (data as Partial<OwnedHeroData>).equippedAccessoryId
                 : (prev?.equippedAccessoryId ?? null),
+            skillLevels: normalizedSkillLevels,
           };
         }
       }
@@ -6037,14 +6092,14 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
     if (Array.isArray(parsed.equippedSquad)) {
       for (const rawId of parsed.equippedSquad) {
         const id = resolveHeroId(String(rawId ?? ''));
-        if (id && rawOwnedHeroes[id] && !validSquadSet.has(id) && validSquad.length < 4) {
+        if (id && rawOwnedHeroes[id] && !validSquadSet.has(id) && validSquad.length < 5) {
           validSquadSet.add(id);
           validSquad.push(id);
         }
       }
     }
     const equippedSquad =
-      validSquad.length > 0 ? validSquad : Object.keys(rawOwnedHeroes).slice(0, 4);
+      validSquad.length > 0 ? validSquad : Object.keys(rawOwnedHeroes).slice(0, 5);
 
     // Migrate & deduplicate dual-slot occupancy (1 Damage + 1 Tank per hero, unique gear instanceId/uid)
     const rawMigratedGear: GearInstance[] = [];
@@ -6197,6 +6252,78 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
             )
           )
         : [],
+      adventureStars: (() => {
+        const out: Record<string, number> = {};
+        if (parsed.adventureStars && typeof parsed.adventureStars === 'object') {
+          for (const [k, v] of Object.entries(parsed.adventureStars)) {
+            if (/^([1-9]|10)-[1-6]:(Normal|Hard|Nightmare)$/.test(k)) {
+              const stars = Math.max(1, Math.min(3, Math.floor(Number(v) || 0)));
+              if (stars >= 1) out[k] = stars;
+            }
+          }
+        }
+        // Backfill Normal 3-star? No, preserve stars earned honestly; backfill adventureFirstCleared from legacy clearedStoryStages
+        return out;
+      })(),
+      adventureFirstCleared: (() => {
+        const set = new Set<string>();
+        if (Array.isArray(parsed.adventureFirstCleared)) {
+          for (const k of parsed.adventureFirstCleared) {
+            if (typeof k === 'string' && /^([1-9]|10)-[1-6]:(Normal|Hard|Nightmare)$/.test(k)) {
+              set.add(k);
+            }
+          }
+        }
+        if (Array.isArray(parsed.clearedStoryStages)) {
+          for (const legacy of parsed.clearedStoryStages) {
+            if (typeof legacy === 'string' && /^([1-9]|10)-[1-6]$/.test(legacy)) {
+              set.add(`${legacy}:Normal`);
+            }
+          }
+        }
+        return Array.from(set);
+      })(),
+      bossRaidBestTiers: (() => {
+        const out: Partial<Record<BossRaidId, DifficultyTier>> = {};
+        const validIds = new Set<string>(['Dragon', 'Golem', 'Phantom', 'AncientKing', 'VoidBeast']);
+        const validTiers = new Set<string>(['Normal', 'Hard', 'Nightmare']);
+        if (parsed.bossRaidBestTiers && typeof parsed.bossRaidBestTiers === 'object') {
+          for (const [k, v] of Object.entries(parsed.bossRaidBestTiers)) {
+            if (validIds.has(k) && typeof v === 'string' && validTiers.has(v)) {
+              out[k as BossRaidId] = v as DifficultyTier;
+            }
+          }
+        }
+        return out;
+      })(),
+      elementDungeonBestTiers: (() => {
+        const out: Partial<Record<ElementType, DifficultyTier>> = {};
+        const validEls = new Set<string>(['Fire', 'Water', 'Wind', 'Light', 'Dark']);
+        const validTiers = new Set<string>(['Normal', 'Hard', 'Nightmare']);
+        if (parsed.elementDungeonBestTiers && typeof parsed.elementDungeonBestTiers === 'object') {
+          for (const [k, v] of Object.entries(parsed.elementDungeonBestTiers)) {
+            if (validEls.has(k) && typeof v === 'string' && validTiers.has(v)) {
+              out[k as ElementType] = v as DifficultyTier;
+            }
+          }
+        }
+        return out;
+      })(),
+      clearedElementDungeons: Array.isArray(parsed.clearedElementDungeons)
+        ? Array.from(
+            new Set(
+              parsed.clearedElementDungeons.filter(
+                (k): k is string =>
+                  typeof k === 'string' &&
+                  /^(Fire|Water|Wind|Light|Dark):(Normal|Hard|Nightmare)$/.test(k)
+              )
+            )
+          )
+        : [],
+      highestTowerFloor: Math.max(
+        1,
+        Math.floor(Number(parsed.highestTowerFloor ?? parsed.towerFloor ?? parsed.highestWave ?? 1) || 1)
+      ),
       clearedLightEvoDungeon: Boolean(parsed.clearedLightEvoDungeon),
       clearedGearDungeonTiers: Array.isArray(parsed.clearedGearDungeonTiers)
         ? Array.from(
@@ -6255,6 +6382,10 @@ export function normalizeProfile(raw: unknown): PlayerProfile {
       },
       ownedHeroes,
       gearInventory: Array.isArray(parsed.gearInventory) ? migratedGear : base.gearInventory,
+      rpgEquipmentInventory: EquipmentManager.normalizeEquipmentInventory(
+        parsed.rpgEquipmentInventory,
+        new Set(Object.keys(ownedHeroes))
+      ),
       equippedSquad,
       quests: normalizedQuests,
       redeemedCodes: normalizedRedeemed,

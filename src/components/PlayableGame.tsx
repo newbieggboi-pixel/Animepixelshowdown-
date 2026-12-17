@@ -36,9 +36,13 @@ import {
   ChevronDown,
   Clapperboard,
   Megaphone,
+  Swords,
+  Zap,
+  Star,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AuthModal } from './AuthModal';
+import { HeroDetailModal } from './HeroDetailModal';
 import { UpdateLogModal, UPDATE_LOG_HIDE_TODAY_KEY } from './UpdateLogModal';
 import type { Session } from '@supabase/supabase-js';
 import {
@@ -190,15 +194,20 @@ import {
   spawnWaveEnemies,
   spawnStoryStageEnemies,
   spawnElementalRaidEnemies,
+  spawnElementDungeonEnemies,
   spawnLightEvoDungeonEnemies,
   spawnGearDungeonEnemies,
   createCombatWorld,
   resetBattleStats,
   stepCombatWorld,
+  submitManualTurnAction,
+  syncHeroCombatStatsInPlace,
   triggerBattleStartPassives,
   triggerHeroUltimate,
+  type CombatTurnPhase,
   type CombatWorldState,
   type HeroBattleStats,
+  type ManualTurnActionType,
   type QueuedSkillEntry,
   type UltimateCutInCallbackPayload,
   type BossWarningCallbackPayload,
@@ -206,11 +215,37 @@ import {
 } from '../game/combatEngine';
 import {
   ALL_FORMATION_IDS,
+  BossMechanicManager,
+  DIFFICULTY_CONFIGS,
+  EQUIPMENT_SETS,
+  EQUIPMENT_SLOT_META,
+  EquipmentManager,
+  FORGE_EQUIPMENT_GOLD_COST,
   FORMATION_CONFIGS,
+  HERO_CHARACTER_DATA,
+  MAX_SKILL_LEVEL,
+  RewardManager,
+  RPG_CLASS_META,
+  STATUS_EFFECT_META,
   StatusEffectManager,
+  buildAdventureStageData,
+  getAdventureStageKey,
+  getBossRaidDefinition,
+  getElementDungeonDefinition,
+  getSkillUpgradeCost,
+  getTowerFloorConfig,
   normalizeFormationId,
+  normalizeHeroSkillLevels,
+  type ActiveStatusEffect,
+  type BossActiveIndicator,
+  type BossRaidId,
+  type DifficultyTier,
+  type EquipmentData,
+  type EquipmentSlot,
   type FormationId,
   type FormationRow,
+  type HeroSkillSlotKey,
+  type TowerModifierSpec,
   type TurnOrderEntry,
 } from '../game/rpg';
 import { BattlefieldCanvas } from './BattlefieldCanvas';
@@ -250,19 +285,27 @@ import {
 interface SquadHudSnapshot {
   slotIndex: number;
   unitId: string;
+  heroId: string;
   hp: number;
   maxHP: number;
   energy: number;
   activeSkillCooldown: number;
+  activeSkill2Cooldown: number;
+  basicAttackNameThai: string;
   activeSkillNameThai: string;
+  activeSkill2NameThai: string;
+  ultimateNameThai: string;
   formationRow: FormationRow;
   isStunned: boolean;
+  isActiveTurn: boolean;
+  activeStatuses: ActiveStatusEffect[];
 }
 
 interface BossHudSnapshot {
   element: ElementType;
   nameThai: string;
   titleThai: string;
+  subtitleThai?: string;
   wave: number;
   enrageTier: number;
   hp: number;
@@ -271,6 +314,8 @@ interface BossHudSnapshot {
   maxShieldHp: number;
   bossGauge: number;
   squadDebuffs: string[];
+  indicators?: BossActiveIndicator[];
+  bossUnitId?: string;
 }
 
 interface RaidVictoryLootState {
@@ -304,20 +349,42 @@ interface GearDungeonVictoryState {
   keysLeft: number;
 }
 
+interface PveVictoryModalState {
+  mode: 'BossRaid' | 'ElementDungeon';
+  titleThai: string;
+  subtitleThai: string;
+  difficulty: DifficultyTier;
+  bossRaidId?: BossRaidId;
+  elementDungeonElement?: ElementType;
+  gold: number;
+  gems: number;
+  exp: number;
+  enhanceStones: number;
+  limitedTickets: number;
+  elementalStoneElement?: ElementType;
+  elementalStoneCount?: number;
+  droppedRpgEquipment: EquipmentData[];
+  isFirstClear?: boolean;
+}
+
 interface SweepRewardSummaryState {
-  kind: 'story' | 'lightEvo' | 'gearDungeon';
+  kind: 'story' | 'lightEvo' | 'gearDungeon' | 'elementDungeon';
   titleThai: string;
   subtitleThai: string;
   gold: number;
   exp: number;
   enhanceStones: number;
+  gems?: number;
   gokuEvoStones?: number;
   elementalStones?: number;
   elementalType?: ElementType;
   droppedGearTemplateIds?: string[];
+  droppedRpgEquipment?: EquipmentData[];
   keysLeft?: number;
   chapter?: number;
   stage?: number;
+  difficulty?: DifficultyTier;
+  sweepCount?: 1 | 5;
   tier?: number;
 }
 
@@ -325,6 +392,7 @@ interface StoryOutcomeModalState {
   kind: 'victory' | 'defeat';
   chapter: number;
   stage: number;
+  difficulty: DifficultyTier;
   nextChapter: number;
   nextStage: number;
   isFinalCleared: boolean;
@@ -338,6 +406,9 @@ interface StoryOutcomeModalState {
   elementalStones: number;
   element: ElementType;
   isFirstClear: boolean;
+  starsEarned?: 1 | 2 | 3;
+  limitedTickets?: number;
+  droppedRpgEquipment?: EquipmentData[];
   autoCountdownKind: 'next' | 'repeat' | null;
 }
 
@@ -350,6 +421,9 @@ interface DefeatSummaryModalState {
   wave: number;
   gearTier?: number;
   raidElement?: ElementType;
+  difficulty?: DifficultyTier;
+  bossRaidId?: BossRaidId;
+  elementDungeonElement?: ElementType;
 }
 
 const BOSS_ELEMENTS_ORDER: ElementType[] = ['Fire', 'Water', 'Wind', 'Light', 'Dark'];
@@ -385,6 +459,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [mode, setMode] = useState<GameMode>('Campaign');
   const [storyChapter, setStoryChapter] = useState<number>(() => profile.maxStoryChapter || 1);
   const [storyStage, setStoryStage] = useState<number>(() => profile.maxStoryStage || 1);
+  const [storyDifficulty, setStoryDifficulty] = useState<DifficultyTier>('Normal');
+  const [bossRaidId, setBossRaidId] = useState<BossRaidId>('Dragon');
+  const [elementDungeonEl, setElementDungeonEl] = useState<ElementType>('Fire');
   const [gearDungeonTier, setGearDungeonTier] = useState<number>(1);
   const [currentInfiniteWave, setCurrentInfiniteWave] = useState<number>(() =>
     Math.max(1, profile.currentInfiniteWave || 1)
@@ -456,18 +533,25 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     );
   }
 
-  // Lightweight HUD snapshot for Bottom Squad Bar HP/Energy/Cooldowns + Turn Order + Skill Queue (synced ~15Hz)
+  // Lightweight HUD snapshot for Bottom Character Bar + Right-Side Turn Action Panel (synced ~15Hz)
   const [squadHud, setSquadHud] = useState<SquadHudSnapshot[]>(() =>
     (worldRef.current?.heroes ?? []).map((h) => ({
       slotIndex: h.slotIndex,
       unitId: h.unitId,
+      heroId: h.heroId ?? 'GoldenWarrior',
       hp: h.hp,
       maxHP: h.maxHP,
       energy: h.energy,
       activeSkillCooldown: h.activeSkillCooldown ?? 0,
-      activeSkillNameThai: h.characterData?.skills.activeSkill.nameThai ?? 'สกิล 2',
+      activeSkill2Cooldown: h.activeSkill2Cooldown ?? 0,
+      basicAttackNameThai: h.characterData?.skills.basicAttack.nameThai ?? 'โจมตีพื้นฐาน',
+      activeSkillNameThai: h.characterData?.skills.activeSkill1?.nameThai ?? 'สกิล 1',
+      activeSkill2NameThai: h.characterData?.skills.activeSkill2?.nameThai ?? 'สกิล 2',
+      ultimateNameThai: h.ultimateNameThai || h.characterData?.skills.ultimate.nameThai || 'อัลติเมท',
       formationRow: h.formationRow ?? 'FRONT',
       isStunned: StatusEffectManager.hasStatus(h, 'STUN') || h.stunTimer > 0,
+      isActiveTurn: worldRef.current?.activeTurnUnitId === h.unitId,
+      activeStatuses: (h.activeStatuses ?? []).map((s) => ({ ...s })),
     }))
   );
   const [turnOrderHud, setTurnOrderHud] = useState<TurnOrderEntry[]>(
@@ -476,9 +560,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [skillQueueHud, setSkillQueueHud] = useState<QueuedSkillEntry[]>(
     () => worldRef.current?.skillQueue ?? []
   );
+  const [activeTurnUnitIdHud, setActiveTurnUnitIdHud] = useState<string | null>(
+    () => worldRef.current?.activeTurnUnitId ?? null
+  );
+  const [turnPhaseHud, setTurnPhaseHud] = useState<CombatTurnPhase>(
+    () => worldRef.current?.turnPhase ?? 'IDLE'
+  );
+  const [selectedHudHeroSlot, setSelectedHudHeroSlot] = useState<number>(0);
+  const [heroDetailHeroId, setHeroDetailHeroId] = useState<string | null>(null);
+  const [extraBattleControlsOpen, setExtraBattleControlsOpen] = useState<boolean>(false);
 
-  // Live Top-Center Elemental Raid Boss HUD snapshot
+  // Live Top-Center Boss HUD snapshot & Infinite Tower Modifiers
   const [bossHud, setBossHud] = useState<BossHudSnapshot | null>(null);
+  const [activeTowerMods, setActiveTowerMods] = useState<TowerModifierSpec[]>([]);
   const [bossWarning, setBossWarning] = useState<{
     id: number;
     element: ElementType;
@@ -488,6 +582,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const [raidVictoryLoot, setRaidVictoryLoot] = useState<RaidVictoryLootState | null>(null);
   const [evoDungeonVictory, setEvoDungeonVictory] = useState<EvoDungeonVictoryState | null>(null);
   const [gearDungeonVictory, setGearDungeonVictory] = useState<GearDungeonVictoryState | null>(null);
+  const [pveVictoryModal, setPveVictoryModal] = useState<PveVictoryModalState | null>(null);
   const [storyOutcomeModal, setStoryOutcomeModal] = useState<StoryOutcomeModalState | null>(null);
   const [defeatSummaryModal, setDefeatSummaryModal] = useState<DefeatSummaryModalState | null>(null);
   const [sweepSummary, setSweepSummary] = useState<SweepRewardSummaryState | null>(null);
@@ -563,6 +658,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const modeRef = useRef(mode);
   const storyChapterRef = useRef(storyChapter);
   const storyStageRef = useRef(storyStage);
+  const storyDifficultyRef = useRef(storyDifficulty);
+  const bossRaidIdRef = useRef(bossRaidId);
+  const elementDungeonElRef = useRef(elementDungeonEl);
   const gearDungeonTierRef = useRef(gearDungeonTier);
   const currentInfiniteWaveRef = useRef(currentInfiniteWave);
   const raidElementRef = useRef(raidElement);
@@ -570,6 +668,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   const raidVictoryOpenRef = useRef(false);
   const evoDungeonVictoryOpenRef = useRef(false);
   const gearDungeonVictoryOpenRef = useRef(false);
+  const pveVictoryOpenRef = useRef(false);
   const storyOutcomeOpenRef = useRef(false);
   const defeatSummaryOpenRef = useRef(false);
   const worldBossResultOpenRef = useRef(false);
@@ -615,6 +714,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   profileRef.current = profile;
   waveRef.current = wave;
   modeRef.current = mode;
+  storyDifficultyRef.current = storyDifficulty;
+  bossRaidIdRef.current = bossRaidId;
+  elementDungeonElRef.current = elementDungeonEl;
   gearDungeonTierRef.current = gearDungeonTier;
   currentInfiniteWaveRef.current = currentInfiniteWave;
   raidElementRef.current = raidElement;
@@ -622,6 +724,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
   raidVictoryOpenRef.current = raidVictoryLoot !== null;
   evoDungeonVictoryOpenRef.current = evoDungeonVictory !== null;
   gearDungeonVictoryOpenRef.current = gearDungeonVictory !== null;
+  pveVictoryOpenRef.current = pveVictoryModal !== null;
   storyOutcomeOpenRef.current = storyOutcomeModal !== null;
   defeatSummaryOpenRef.current = defeatSummaryModal !== null;
   worldBossResultOpenRef.current = worldBossResultModal !== null;
@@ -1185,17 +1288,32 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       world.heroes.map((h) => ({
         slotIndex: h.slotIndex,
         unitId: h.unitId,
+        heroId: h.heroId ?? 'GoldenWarrior',
         hp: h.hp,
         maxHP: h.maxHP,
         energy: h.energy,
         activeSkillCooldown: h.activeSkillCooldown ?? 0,
-        activeSkillNameThai: h.characterData?.skills.activeSkill.nameThai ?? 'สกิล 2',
+        activeSkill2Cooldown: h.activeSkill2Cooldown ?? 0,
+        basicAttackNameThai: h.characterData?.skills.basicAttack.nameThai ?? 'โจมตีพื้นฐาน',
+        activeSkillNameThai: h.characterData?.skills.activeSkill1?.nameThai ?? 'สกิล 1',
+        activeSkill2NameThai: h.characterData?.skills.activeSkill2?.nameThai ?? 'สกิล 2',
+        ultimateNameThai: h.ultimateNameThai || h.characterData?.skills.ultimate.nameThai || 'อัลติเมท',
         formationRow: h.formationRow ?? 'FRONT',
         isStunned: StatusEffectManager.hasStatus(h, 'STUN') || h.stunTimer > 0,
+        isActiveTurn: world.activeTurnUnitId === h.unitId,
+        activeStatuses: (h.activeStatuses ?? []).map((s) => ({ ...s })),
       }))
     );
     setTurnOrderHud([...(world.turnOrderPreview ?? [])]);
     setSkillQueueHud([...(world.skillQueue ?? [])]);
+    setActiveTurnUnitIdHud(world.activeTurnUnitId ?? null);
+    setTurnPhaseHud(world.turnPhase);
+    if (world.turnPhase === 'AWAITING_INPUT' && world.activeTurnUnitId) {
+      const actingHero = world.heroes.find((h) => h.unitId === world.activeTurnUnitId);
+      if (actingHero) {
+        setSelectedHudHeroSlot(actingHero.slotIndex);
+      }
+    }
 
     setBattleStatsSnap(
       world.heroes
@@ -1207,6 +1325,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             : { heroId: h.heroId, damageDealt: 0, damageTaken: 0, healingDone: 0 };
         })
     );
+
+    setActiveTowerMods(world.mode === 'InfiniteTower' ? [...(world.towerModifiers ?? [])] : []);
 
     if (world.mode === 'WorldBoss') {
       const wbUnit = world.enemies.find((e) => e.isWorldBoss);
@@ -1222,8 +1342,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }
     setWorldBossHud(null);
 
-    const raidBossUnit = world.enemies.find((e) => e.isElementalRaidBoss && e.bossElement);
-    if (raidBossUnit && raidBossUnit.bossElement) {
+    const bossUnit =
+      world.enemies.find(
+        (e) => (e.isElementalRaidBoss || (e.isBoss && !e.isWorldBoss)) && e.hp > 0
+      ) ??
+      world.enemies.find((e) => e.isElementalRaidBoss || (e.isBoss && !e.isWorldBoss));
+    if (bossUnit) {
       const debuffSet = new Set<string>();
       for (const h of world.heroes) {
         if (h.hp <= 0) continue;
@@ -1234,19 +1358,25 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         if (h.defBreakTimer > 0) debuffSet.add('เกราะแตก');
         if (h.antiHealTimer > 0) debuffSet.add('ตัดฮีล');
       }
-      const bDef = ELEMENTAL_RAID_BOSSES[raidBossUnit.bossElement];
+      const isElRaid = Boolean(bossUnit.isElementalRaidBoss && bossUnit.bossElement);
+      const bDef =
+        isElRaid && bossUnit.bossElement ? ELEMENTAL_RAID_BOSSES[bossUnit.bossElement] : null;
+      const mechTitle = bossUnit.characterData?.bossMechanics?.[0]?.nameThai ?? '';
       setBossHud({
-        element: raidBossUnit.bossElement,
-        nameThai: bDef.bossNameThai,
-        titleThai: bDef.bossTitleThai,
-        wave: raidBossUnit.bossWave,
-        enrageTier: raidBossUnit.bossEnrageTier,
-        hp: Math.max(0, raidBossUnit.hp),
-        maxHP: raidBossUnit.maxHP,
-        shieldHp: Math.max(0, raidBossUnit.shieldHp),
-        maxShieldHp: raidBossUnit.maxShieldHp,
-        bossGauge: Math.max(0, Math.min(100, Math.round(raidBossUnit.bossGauge))),
+        element: bossUnit.bossElement ?? bossUnit.element,
+        nameThai: bDef ? bDef.bossNameThai : bossUnit.nameThai,
+        titleThai: bDef ? bDef.bossTitleThai : mechTitle,
+        subtitleThai: mechTitle,
+        wave: bossUnit.bossWave > 0 ? bossUnit.bossWave : waveRef.current,
+        enrageTier: bossUnit.bossEnrageTier,
+        hp: Math.max(0, Math.round(bossUnit.hp)),
+        maxHP: Math.max(1, Math.round(bossUnit.maxHP)),
+        shieldHp: Math.max(0, Math.round(bossUnit.shieldHp)),
+        maxShieldHp: Math.max(0, Math.round(bossUnit.maxShieldHp)),
+        bossGauge: Math.max(0, Math.min(100, Math.round(bossUnit.bossGauge))),
         squadDebuffs: Array.from(debuffSet),
+        indicators: BossMechanicManager.getActiveBossIndicators(bossUnit),
+        bossUnitId: bossUnit.unitId,
       });
     } else {
       setBossHud(null);
@@ -1311,28 +1441,43 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     }, 1500);
   }, []);
 
-  const castUltimate = useCallback(
-    (slotIndex: number) => {
+  const handleTurnActionButton = useCallback(
+    (slotIndex: number, actionType: ManualTurnActionType) => {
       const world = worldRef.current;
       if (!world) return;
-      if (triggerHeroUltimate(world, slotIndex, showCutInBanner, true)) {
-        soundFX.playConfirmChime();
-        syncSquadHudNow();
+      const targetHero = world.heroes.find((h) => h.slotIndex === slotIndex);
+      if (!targetHero || targetHero.hp <= 0) return;
+
+      // If it is currently this hero's manual input window, execute immediately!
+      if (world.turnPhase === 'AWAITING_INPUT' && world.activeTurnUnitId === targetHero.unitId) {
+        if (submitManualTurnAction(world, actionType, showCutInBanner)) {
+          soundFX.playConfirmChime();
+          syncSquadHudNow();
+          return;
+        }
+      }
+
+      // Otherwise, allow enqueueing Ultimate / Active Skill 2 / Active Skill 1 into the 3-slot Skill Queue!
+      if (actionType === 'ULTIMATE') {
+        if (triggerHeroUltimate(world, slotIndex, showCutInBanner, true)) {
+          soundFX.playConfirmChime();
+          syncSquadHudNow();
+        }
+      } else if (actionType === 'ACTIVE_2' || actionType === 'ACTIVE_1') {
+        if (enqueueHeroSkill(world, slotIndex, actionType, false)) {
+          soundFX.playConfirmChime();
+          syncSquadHudNow();
+        }
       }
     },
     [showCutInBanner, syncSquadHudNow]
   );
 
-  const castActiveSkill = useCallback(
+  const castUltimate = useCallback(
     (slotIndex: number) => {
-      const world = worldRef.current;
-      if (!world) return;
-      if (enqueueHeroSkill(world, slotIndex, 'ACTIVE', false)) {
-        soundFX.playConfirmChime();
-        syncSquadHudNow();
-      }
+      handleTurnActionButton(slotIndex, 'ULTIMATE');
     },
-    [syncSquadHudNow]
+    [handleTurnActionButton]
   );
 
   const handleRemoveQueuedSkill = useCallback(
@@ -1393,6 +1538,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         raidVictoryLoot ||
         evoDungeonVictory ||
         gearDungeonVictory ||
+        pveVictoryModal ||
         storyOutcomeModal ||
         defeatSummaryModal ||
         sweepSummary
@@ -1425,6 +1571,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     raidVictoryLoot,
     evoDungeonVictory,
     gearDungeonVictory,
+    pveVictoryModal,
     storyOutcomeModal,
     defeatSummaryModal,
     sweepSummary,
@@ -1840,78 +1987,267 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
-    // ==================== STORY PROGRESSION MODE (CHAPTERS 1-1 ~ 6-6) ====================
+    // ==================== PHASE 4: BOSS RAID VICTORY ====================
+    if (curMode === 'BossRaid') {
+      const curBossId = world.bossRaidId ?? bossRaidIdRef.current;
+      const curDiff = world.difficultyTier ?? storyDifficultyRef.current;
+      const bossDef = getBossRaidDefinition(curBossId);
+      const prevProfile = profileRef.current;
+      const tierRank: Record<DifficultyTier, number> = { Normal: 1, Hard: 2, Nightmare: 3 };
+      const prevBest = prevProfile.bossRaidBestTiers?.[curBossId];
+      const isFirstClearTier = !prevBest || tierRank[curDiff] > tierRank[prevBest];
+      const bundle = RewardManager.computeBossRaidVictory({
+        bossRaidId: curBossId,
+        difficulty: curDiff,
+        isFirstClearTier,
+      });
+      const { nextProfile, levelUpBonusGems } = RewardManager.applyRewardsToProfile(
+        {
+          ...prevProfile,
+          totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
+        },
+        bundle,
+        {
+          recordDungeonClear: true,
+          clearedBossRaid: { id: curBossId, difficulty: curDiff },
+        }
+      );
+      const updatedBossProfile = incrementQuestMetrics(nextProfile, { wavesCleared: 1 });
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedBossProfile;
+      setProfile(updatedBossProfile);
+      saveProfile(updatedBossProfile);
+      void saveToCloudNow(updatedBossProfile, true);
+      void syncLeaderboardRecord(updatedBossProfile);
+
+      world.afterimages = [];
+      world.bossSkillVfx = [];
+      for (const h of world.heroes) {
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.state = 'VICTORY';
+        h.stateTimer = 0;
+        h.stateDuration = 0;
+        h.isUltimateStrike = false;
+        h.rangedRecoilX = 0;
+        h.pendingAction = null;
+      }
+
+      setPveVictoryModal({
+        mode: 'BossRaid',
+        titleThai: `พิชิต ${bossDef.nameThai} สำเร็จ!`,
+        subtitleThai: `Boss Raid · ระดับ ${DIFFICULTY_CONFIGS[curDiff].shortThai}`,
+        difficulty: curDiff,
+        bossRaidId: curBossId,
+        gold: bundle.gold,
+        gems: bundle.gems + levelUpBonusGems,
+        exp: bundle.accountExp,
+        enhanceStones: bundle.enhancementStones,
+        limitedTickets: bundle.limitedTickets,
+        elementalStoneElement: bossDef.element,
+        elementalStoneCount: bundle.elementalStones[bossDef.element] ?? 0,
+        droppedRpgEquipment: bundle.equipmentDrops,
+        isFirstClear: isFirstClearTier,
+      });
+      showToast(
+        `พิชิต ${bossDef.nameThai}! +${(bundle.gems + levelUpBonusGems).toLocaleString()} เพชร · +${bundle.gold.toLocaleString()} ทอง`
+      );
+      syncSquadHudNow();
+      return;
+    }
+
+    // ==================== PHASE 4: ELEMENT DUNGEON (3 WAVES + SWEEP UNLOCK) ====================
+    if (curMode === 'ElementDungeon') {
+      const curEl = world.elementDungeonElement ?? elementDungeonElRef.current;
+      const curDiff = world.difficultyTier ?? storyDifficultyRef.current;
+      const dgDef = getElementDungeonDefinition(curEl);
+      if (clearedWave < 3) {
+        const nextWave = clearedWave + 1;
+        const isBossNext = nextWave === 3;
+        waveRef.current = nextWave;
+        setWave(nextWave);
+        triggerWaveBanner(nextWave, {
+          isBoss: isBossNext,
+          titleOverride: `${dgDef.nameThai} · เวฟ ${nextWave}/3`,
+          subtitleOverride: isBossNext
+            ? `BOSS · ${dgDef.bossNameThai}`
+            : `ระดับ ${DIFFICULTY_CONFIGS[curDiff].shortThai} · ชนะครบ 3 เวฟรับหินธาตุ`,
+        });
+
+        world.afterimages = [];
+        for (const h of world.heroes) {
+          h.hp =
+            h.hp > 0
+              ? Math.min(h.maxHP, h.hp + Math.floor(h.maxHP * 0.25))
+              : Math.floor(h.maxHP * 0.45);
+          h.x = h.homeX;
+          h.y = h.homeY;
+          h.state = 'IDLE';
+          h.stateTimer = 0;
+          h.stateDuration = 0;
+          h.isUltimateStrike = false;
+          h.rangedRecoilX = 0;
+          h.pendingAction = null;
+          h.archangelReviveUsed = false;
+          h.invulnTimer = 0;
+          h.shieldHp = 0;
+          h.maxShieldHp = 0;
+          h.aspdStacks = 0;
+        }
+        world.enemies = spawnElementDungeonEnemies(curEl, nextWave, curDiff);
+        triggerBattleStartPassives(world);
+        resetBattleStats(world);
+        syncSquadHudNow();
+        return;
+      }
+
+      const prevProfile = profileRef.current;
+      const clearKey = `${curEl}:${curDiff}`;
+      const isFirstClearTier = !(prevProfile.clearedElementDungeons ?? []).includes(clearKey);
+      const bundle = RewardManager.computeElementDungeonRewards({
+        element: curEl,
+        difficulty: curDiff,
+        count: 1,
+        isFirstClearTier,
+      });
+      const { nextProfile, levelUpBonusGems } = RewardManager.applyRewardsToProfile(
+        {
+          ...prevProfile,
+          totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
+        },
+        bundle,
+        {
+          recordDungeonClear: true,
+          clearedElementDungeon: { element: curEl, difficulty: curDiff },
+        }
+      );
+      const updatedElProfile = incrementQuestMetrics(nextProfile, { wavesCleared: 1 });
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedElProfile;
+      setProfile(updatedElProfile);
+      saveProfile(updatedElProfile);
+      void saveToCloudNow(updatedElProfile, true);
+      void syncLeaderboardRecord(updatedElProfile);
+
+      world.afterimages = [];
+      world.bossSkillVfx = [];
+      for (const h of world.heroes) {
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.state = 'VICTORY';
+        h.stateTimer = 0;
+        h.stateDuration = 0;
+        h.isUltimateStrike = false;
+        h.rangedRecoilX = 0;
+        h.pendingAction = null;
+      }
+
+      setPveVictoryModal({
+        mode: 'ElementDungeon',
+        titleThai: `พิชิต ${dgDef.nameThai} สำเร็จ!`,
+        subtitleThai: `ดันเจี้ยนธาตุ${ELEMENT_INFO[curEl].nameThai} · ${DIFFICULTY_CONFIGS[curDiff].shortThai} (ปลดล็อกกวาดล้างแล้ว)`,
+        difficulty: curDiff,
+        elementDungeonElement: curEl,
+        gold: bundle.gold,
+        gems: bundle.gems + levelUpBonusGems,
+        exp: bundle.accountExp,
+        enhanceStones: bundle.enhancementStones,
+        limitedTickets: bundle.limitedTickets,
+        elementalStoneElement: curEl,
+        elementalStoneCount: bundle.elementalStones[curEl] ?? 0,
+        droppedRpgEquipment: bundle.equipmentDrops,
+        isFirstClear: isFirstClearTier,
+      });
+      showToast(
+        `พิชิต ${dgDef.nameThai}! +${bundle.elementalStones[curEl] ?? 0} ${ELEMENT_INFO[curEl].stoneNameThai} · +${(bundle.gems + levelUpBonusGems).toLocaleString()} เพชร`
+      );
+      syncSquadHudNow();
+      return;
+    }
+
+    // ==================== STORY / ADVENTURE PROGRESSION (CHAPTERS 1-1 ~ 10-6 · 3★ + DIFFICULTY) ====================
     if (curMode === 'Campaign') {
       const curCh = storyChapterRef.current;
       const curSt = storyStageRef.current;
+      const curDiff = world.difficultyTier ?? storyDifficultyRef.current;
       const stageId = getStoryStageId(curCh, curSt);
       const stageIdx = getStoryStageIndex(curCh, curSt);
       const chDef = getStoryChapter(curCh);
+      const stageData = buildAdventureStageData(curCh, curSt, curDiff);
       const isChapterBoss = curSt === STORY_STAGES_PER_CHAPTER;
       const prevProfile = profileRef.current;
-      const isFirstClear = !(prevProfile.clearedStoryStages ?? []).includes(stageId);
+      const stageKey = getAdventureStageKey(curCh, curSt, curDiff);
+      const isFirstClear =
+        !(prevProfile.adventureFirstCleared ?? []).includes(stageKey) &&
+        !(curDiff === 'Normal' && (prevProfile.clearedStoryStages ?? []).includes(stageId));
 
-      const goldReward = Math.floor((110 + stageIdx * 42) * (isChapterBoss ? 2.6 : 1));
-      const gemReward = isFirstClear
-        ? getStoryFirstClearGems(curCh, curSt)
-        : isChapterBoss
-          ? 20
-          : 0;
-      const expReward = Math.floor((42 + stageIdx * 16) * (isChapterBoss ? 2.2 : 1));
-      const enhanceStonesGained = isChapterBoss ? 4 : 1;
-      const bonusStones = isChapterBoss ? 3 : 0;
+      const starsEarned = RewardManager.computeAdventureStars({
+        heroDeathsThisBattle: world.heroDeathsThisBattle ?? 0,
+        heroTurnActionsCount: world.heroTurnActionsCount ?? 1,
+        turnLimit: stageData.turnLimit,
+      });
+
+      const bundle = RewardManager.computeAdventureVictory({
+        chapter: curCh,
+        stage: curSt,
+        difficulty: curDiff,
+        isFirstClear,
+        starsEarned,
+      });
+
       const bonusTraitTokens = isChapterBoss ? 1 : 0;
-
-      let nextExp = prevProfile.exp + expReward;
-      let nextLevel = prevProfile.level;
-      let bonusGems = 0;
-      const nextOwned = { ...prevProfile.ownedHeroes };
-
-      while (nextExp >= getExpNeeded(nextLevel)) {
-        nextExp -= getExpNeeded(nextLevel);
-        nextLevel += 1;
-        bonusGems += 50;
-        for (const key of Object.keys(nextOwned)) {
-          const cur = nextOwned[key];
-          nextOwned[key] = {
-            ...cur,
-            level: Math.min(cur.levelCap, Math.max(cur.level, nextLevel)),
-          };
-        }
-      }
-
       const nextPos = getNextStoryStage(curCh, curSt);
       const nextIdx = getStoryStageIndex(nextPos.chapter, nextPos.stage);
       const prevMaxIdx = getStoryStageIndex(
         prevProfile.maxStoryChapter || 1,
         prevProfile.maxStoryStage || 1
       );
-      const unlockedMaxCh = nextIdx > prevMaxIdx ? nextPos.chapter : (prevProfile.maxStoryChapter || 1);
-      const unlockedMaxSt = nextIdx > prevMaxIdx ? nextPos.stage : (prevProfile.maxStoryStage || 1);
-      const nextClearedStages = isFirstClear
-        ? [...(prevProfile.clearedStoryStages ?? []), stageId]
-        : (prevProfile.clearedStoryStages ?? []);
+      const unlockedMaxCh =
+        curDiff === 'Normal' && nextIdx > prevMaxIdx
+          ? nextPos.chapter
+          : (prevProfile.maxStoryChapter || 1);
+      const unlockedMaxSt =
+        curDiff === 'Normal' && nextIdx > prevMaxIdx
+          ? nextPos.stage
+          : (prevProfile.maxStoryStage || 1);
+      const prevCleared = prevProfile.clearedStoryStages ?? [];
+      const nextClearedStages =
+        curDiff === 'Normal' && !prevCleared.includes(stageId)
+          ? [...prevCleared, stageId]
+          : prevCleared;
+
+      const { nextProfile, levelUpBonusGems } = RewardManager.applyRewardsToProfile(
+        prevProfile,
+        bundle,
+        {
+          extraClearedStoryStageKey: {
+            chapter: curCh,
+            stage: curSt,
+            difficulty: curDiff,
+            starsEarned,
+          },
+        }
+      );
+
+      const nextOwned = { ...nextProfile.ownedHeroes };
+      if (nextProfile.level > prevProfile.level) {
+        for (const key of Object.keys(nextOwned)) {
+          const cur = nextOwned[key];
+          nextOwned[key] = {
+            ...cur,
+            level: Math.min(cur.levelCap, Math.max(cur.level, nextProfile.level)),
+          };
+        }
+      }
 
       const nextHighestWave = Math.max(prevProfile.highestWave, stageIdx);
-      const beatPersonalBestWave = nextHighestWave > prevProfile.highestWave;
+      const totalGemsAwarded = bundle.gems + levelUpBonusGems;
 
       const updatedStoryProfile = incrementQuestMetrics(
         {
-          ...prevProfile,
-          gold: prevProfile.gold + goldReward,
-          gems: prevProfile.gems + gemReward + bonusGems,
-          level: nextLevel,
-          exp: nextExp,
-          enhancementStones: (prevProfile.enhancementStones ?? 0) + enhanceStonesGained,
-          traitTokens: prevProfile.traitTokens + bonusTraitTokens,
-          totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
-          elementalStones:
-            bonusStones > 0
-              ? {
-                  ...prevProfile.elementalStones,
-                  [chDef.element]: (prevProfile.elementalStones[chDef.element] ?? 0) + bonusStones,
-                }
-              : prevProfile.elementalStones,
+          ...nextProfile,
+          traitTokens: nextProfile.traitTokens + bonusTraitTokens,
+          totalDamageDealt: (nextProfile.totalDamageDealt ?? 0) + pendingWinDmg,
           highestWave: nextHighestWave,
           campaignStage: Math.max(prevProfile.campaignStage, nextIdx),
           maxStoryChapter: unlockedMaxCh,
@@ -1929,14 +2265,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       void saveToCloudNow(updatedStoryProfile, true);
       void syncLeaderboardRecord(updatedStoryProfile);
       if (activeAfkModeRef.current) {
-        setAfkSessionGold((prev) => prev + goldReward);
-        if (gemReward + bonusGems > 0) setAfkSessionGems((prev) => prev + gemReward + bonusGems);
+        setAfkSessionGold((prev) => prev + bundle.gold);
+        if (totalGemsAwarded > 0) setAfkSessionGems((prev) => prev + totalGemsAwarded);
       }
 
-      const firstClearTag = isFirstClear && gemReward > 0 ? ` · เพชรผ่านครั้งแรก +${gemReward}!` : gemReward > 0 ? ` · +${gemReward} เพชร` : '';
-      const bossNote = isChapterBoss ? ` · +${bonusStones} ${ELEMENT_INFO[chDef.element].stoneNameThai}` : '';
+      const elStonesGained = bundle.elementalStones[chDef.element] ?? 0;
+      const firstClearTag =
+        isFirstClear && totalGemsAwarded > 0
+          ? ` · เพชรผ่านครั้งแรก +${totalGemsAwarded}!`
+          : totalGemsAwarded > 0
+            ? ` · +${totalGemsAwarded} เพชร`
+            : '';
+      const bossNote =
+        elStonesGained > 0
+          ? ` · +${elStonesGained} ${ELEMENT_INFO[chDef.element].stoneNameThai}`
+          : '';
       showToast(
-        `ผ่านด่าน ${stageId}! +${goldReward.toLocaleString()} ทอง${firstClearTag}${bossNote}`
+        `ผ่านด่าน ${stageId} (${starsEarned}★)! +${bundle.gold.toLocaleString()} ทอง${firstClearTag}${bossNote}`
       );
 
       world.afterimages = [];
@@ -1967,22 +2312,131 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         kind: 'victory',
         chapter: curCh,
         stage: curSt,
+        difficulty: curDiff,
         nextChapter: nextPos.chapter,
         nextStage: nextPos.stage,
         isFinalCleared: nextPos.isFinalCleared,
         stageId,
         chapterTitleThai: chDef.titleThai,
         isChapterBoss,
-        gold: goldReward,
-        gems: gemReward + bonusGems,
-        exp: expReward,
-        enhanceStones: enhanceStonesGained,
-        elementalStones: bonusStones,
+        gold: bundle.gold,
+        gems: totalGemsAwarded,
+        exp: bundle.accountExp,
+        enhanceStones: bundle.enhancementStones,
+        elementalStones: elStonesGained,
         element: chDef.element,
         isFirstClear,
+        starsEarned,
+        limitedTickets: bundle.limitedTickets,
+        droppedRpgEquipment: bundle.equipmentDrops,
         autoCountdownKind,
       });
 
+      syncSquadHudNow();
+      return;
+    }
+
+    // ==================== INFINITE TOWER (FLOORS 1-30+ · 6-SLOT EQUIPMENT DROPS & FLOOR MODIFIERS) ====================
+    if (curMode === 'InfiniteTower') {
+      const prevProfile = profileRef.current;
+      const isBossFloor = clearedWave % 5 === 0;
+      const bundle = RewardManager.computeTowerVictory(clearedWave);
+      const { nextProfile, levelUpBonusGems } = RewardManager.applyRewardsToProfile(
+        prevProfile,
+        bundle
+      );
+
+      const nextOwned = { ...nextProfile.ownedHeroes };
+      if (nextProfile.level > prevProfile.level) {
+        for (const key of Object.keys(nextOwned)) {
+          const cur = nextOwned[key];
+          nextOwned[key] = {
+            ...cur,
+            level: Math.min(cur.levelCap, Math.max(cur.level, nextProfile.level)),
+          };
+        }
+      }
+
+      const nextFloor = clearedWave + 1;
+      const nextHighestWave = Math.max(prevProfile.highestWave, clearedWave);
+      const updatedTowerProfile = incrementQuestMetrics(
+        {
+          ...nextProfile,
+          traitTokens: prevProfile.traitTokens + (isBossFloor ? 1 : 0),
+          totalDamageDealt: (prevProfile.totalDamageDealt ?? 0) + pendingWinDmg,
+          highestWave: nextHighestWave,
+          towerFloor: Math.max(prevProfile.towerFloor ?? 1, nextFloor),
+          highestTowerFloor: Math.max(prevProfile.highestTowerFloor ?? 1, clearedWave),
+          ownedHeroes: nextOwned,
+        },
+        { wavesCleared: 1 }
+      );
+
+      skipNextCloudDebounceRef.current = true;
+      profileRef.current = updatedTowerProfile;
+      setProfile(updatedTowerProfile);
+      saveProfile(updatedTowerProfile);
+      void saveToCloudNow(updatedTowerProfile, true);
+      void syncLeaderboardRecord(updatedTowerProfile);
+
+      if (activeAfkModeRef.current) {
+        setAfkSessionGold((prev) => prev + bundle.gold);
+        if (bundle.gems + levelUpBonusGems > 0) {
+          setAfkSessionGems((prev) => prev + bundle.gems + levelUpBonusGems);
+        }
+      }
+
+      const equipNote =
+        bundle.equipmentDrops.length > 0
+          ? ` · ดรอป [${bundle.equipmentDrops[0].rarity}] ${bundle.equipmentDrops[0].nameThai}`
+          : '';
+      const ticketNote =
+        bundle.limitedTickets > 0 ? ` · ตั๋วลิมิเต็ด +${bundle.limitedTickets}` : '';
+      showToast(
+        `ผ่านหอคอยชั้น ${clearedWave}! +${bundle.gold.toLocaleString()} ทอง · +${(bundle.gems + levelUpBonusGems).toLocaleString()} เพชร${ticketNote}${equipNote}`
+      );
+
+      const nextFloorCfg = getTowerFloorConfig(nextFloor);
+      waveRef.current = nextFloor;
+      setWave(nextFloor);
+      triggerWaveBanner(nextFloor, {
+        isBoss: nextFloorCfg.isBossFloor,
+        titleOverride: nextFloorCfg.isBossFloor
+          ? `TOWER BOSS · ชั้น ${nextFloor}`
+          : `TOWER ชั้น ${nextFloor}`,
+        subtitleOverride:
+          nextFloorCfg.modifiers.length > 0
+            ? nextFloorCfg.modifiers.map((m) => m.nameThai).join(' · ')
+            : nextFloorCfg.titleThai,
+      });
+
+      world.afterimages = [];
+      for (const h of world.heroes) {
+        h.hp = h.hp > 0 ? Math.min(h.maxHP, h.hp + Math.floor(h.maxHP * 0.25)) : Math.floor(h.maxHP * 0.45);
+        h.x = h.homeX;
+        h.y = h.homeY;
+        h.state = 'IDLE';
+        h.stateTimer = 0;
+        h.stateDuration = 0;
+        h.isUltimateStrike = false;
+        h.rangedRecoilX = 0;
+        h.pendingAction = null;
+        h.archangelReviveUsed = false;
+        h.invulnTimer = 0;
+        h.shieldHp = 0;
+        h.maxShieldHp = 0;
+        h.aspdStacks = 0;
+        h.activeStatuses = [];
+        h.activeSkillCooldown = 0;
+        h.activeSkill2Cooldown = 0;
+        h.turnInProgress = false;
+      }
+      world.heroDeathsThisBattle = 0;
+      world.heroTurnActionsCount = 0;
+      world.towerModifiers = nextFloorCfg.modifiers;
+      world.enemies = spawnWaveEnemies(nextFloor, 'InfiniteTower');
+      triggerBattleStartPassives(world);
+      resetBattleStats(world);
       syncSquadHudNow();
       return;
     }
@@ -2004,9 +2458,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
           : 0
       : 0;
     const expReward = Math.floor((38 + clearedWave * 14) * (isBoss ? 2 : 1));
-    // Equipment drops EXCLUSIVELY in Infinite Tower ('InfiniteTower') — other waves drop Gold, EXP, Gems, and Enhancement Stones
-    const dropTplId =
-      curMode === 'InfiniteTower' ? rollWaveGearDrop(clearedWave, isBoss, 'InfiniteTower') : null;
     const enhanceStonesGained =
       curMode === 'Dungeon'
         ? isBoss
@@ -2042,24 +2493,6 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         };
       }
     }
-
-    const dropGearUid = dropTplId
-      ? `tower-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-      : null;
-    const nextGear =
-      dropTplId && dropGearUid
-        ? [
-            ...prevProfile.gearInventory,
-            {
-              uid: dropGearUid,
-              instanceId: dropGearUid,
-              templateId: dropTplId,
-              level: 0,
-              limitBroken: false,
-              equippedHeroId: null,
-            },
-          ]
-        : prevProfile.gearInventory;
 
     const nextWave = clearedWave + 1;
     const nextHighestWave = Math.max(prevProfile.highestWave, clearedWave);
@@ -2098,13 +2531,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         currentInfiniteWave: nextCurrentInfiniteWave,
         highestInfiniteWave: nextHighestInfiniteWave,
         highestInfiniteRewardedWave: nextHighestInfiniteRewardedWave,
-        towerFloor:
-          curMode === 'InfiniteTower'
-            ? Math.max(prevProfile.towerFloor ?? 1, clearedWave + 1)
-            : (prevProfile.towerFloor ?? 1),
         campaignStage: prevProfile.campaignStage,
         ownedHeroes: nextOwned,
-        gearInventory: nextGear,
       },
       { wavesCleared: 1 }
     );
@@ -2125,27 +2553,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       void syncLeaderboardRecord(updatedWaveProfile);
     }
 
-    if (dropTplId && curMode === 'InfiniteTower') {
-      const dropId = fxIdRef.current++;
-      setTowerGearDrop({ id: dropId, templateId: dropTplId, floor: clearedWave });
-      window.setTimeout(() => {
-        setTowerGearDrop((prev) => (prev && prev.id === dropId ? null : prev));
-      }, 3400);
-    }
-
-    const dropNote = dropTplId
-      ? ` · ดรอป [${GEAR_TEMPLATES[dropTplId]?.rarity}] ${GEAR_TEMPLATES[dropTplId]?.nameThai}`
-      : enhanceStonesGained > 0
-        ? ` · +${enhanceStonesGained} หินตีบวก`
-        : '';
+    const dropNote = enhanceStonesGained > 0 ? ` · +${enhanceStonesGained} หินตีบวก` : '';
     const gemNote = gemReward > 0 ? ` · +${gemReward} เพชร` : '';
     const bossNote = bonusStones > 0
       ? ` · +${bonusStones} ${ELEMENT_INFO[bonusStoneElem].stoneNameThai} · +1 หินสุ่มนิสัย`
       : '';
     const replayNote = isInfiniteMode && !isNewInfiniteMilestone ? ' (เล่นซ้ำ · ไม่รับเพชรซ้ำ)' : '';
-    const clearLabel = curMode === 'InfiniteTower' ? `หอคอยชั้น ${clearedWave}` : `คลื่น ${clearedWave}`;
     showToast(
-      `ผ่าน${clearLabel}! +${goldReward.toLocaleString()} ทอง · +${expReward} EXP${gemNote}${bossNote}${dropNote}${replayNote}`
+      `ผ่านคลื่น ${clearedWave}! +${goldReward.toLocaleString()} ทอง · +${expReward} EXP${gemNote}${bossNote}${dropNote}${replayNote}`
     );
 
     waveRef.current = nextWave;
@@ -2170,6 +2585,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       h.aspdStacks = 0;
       h.activeStatuses = [];
       h.activeSkillCooldown = 0;
+      h.activeSkill2Cooldown = 0;
       h.turnInProgress = false;
     }
     world.enemies = spawnWaveEnemies(nextWave, curMode);
@@ -2283,9 +2699,48 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       return;
     }
 
+    if (curMode === 'BossRaid') {
+      const curBossId = world.bossRaidId ?? bossRaidIdRef.current;
+      const curDiff = world.difficultyTier ?? storyDifficultyRef.current;
+      const bossDef = getBossRaidDefinition(curBossId);
+      showToast(`พ่ายแพ้ต่อ ${bossDef.nameThai} (${DIFFICULTY_CONFIGS[curDiff].shortThai})`);
+      setDefeatSummaryModal({
+        mode: 'BossRaid',
+        titleThai: `พ่ายแพ้ · ${bossDef.nameThai}`,
+        subtitleThai: `Boss Raid · ระดับ ${DIFFICULTY_CONFIGS[curDiff].shortThai}`,
+        noteThai: bossDef.mechanics[0]?.counterTipThai ?? 'ปรับกลยุทธ์และจัดทีมแก้ทางกลไกบอสแล้วลองใหม่',
+        retryLabelThai: 'ท้าทายบอสใหม่',
+        wave: 1,
+        difficulty: curDiff,
+        bossRaidId: curBossId,
+      });
+      syncSquadHudNow();
+      return;
+    }
+
+    if (curMode === 'ElementDungeon') {
+      const curEl = world.elementDungeonElement ?? elementDungeonElRef.current;
+      const curDiff = world.difficultyTier ?? storyDifficultyRef.current;
+      const dgDef = getElementDungeonDefinition(curEl);
+      showToast(`พ่ายแพ้ใน ${dgDef.nameThai} (เวฟ ${waveRef.current}/3)`);
+      setDefeatSummaryModal({
+        mode: 'ElementDungeon',
+        titleThai: `พ่ายแพ้ · ${dgDef.nameThai}`,
+        subtitleThai: `เวฟ ${waveRef.current}/3 · ${DIFFICULTY_CONFIGS[curDiff].shortThai}`,
+        noteThai: dgDef.advantageTipThai,
+        retryLabelThai: 'เริ่มเวฟ 1 ใหม่',
+        wave: 1,
+        difficulty: curDiff,
+        elementDungeonElement: curEl,
+      });
+      syncSquadHudNow();
+      return;
+    }
+
     if (curMode === 'Campaign') {
       const curCh = storyChapterRef.current;
       const curSt = storyStageRef.current;
+      const curDiff = world.difficultyTier ?? storyDifficultyRef.current;
       const chDef = getStoryChapter(curCh);
       const stageId = getStoryStageId(curCh, curSt);
       const nextPos = getNextStoryStage(curCh, curSt);
@@ -2298,6 +2753,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         kind: 'defeat',
         chapter: curCh,
         stage: curSt,
+        difficulty: curDiff,
         nextChapter: nextPos.chapter,
         nextStage: nextPos.stage,
         isFinalCleared: nextPos.isFinalCleared,
@@ -2364,6 +2820,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
         !raidVictoryOpenRef.current &&
         !evoDungeonVictoryOpenRef.current &&
         !gearDungeonVictoryOpenRef.current &&
+        !pveVictoryOpenRef.current &&
         !storyOutcomeOpenRef.current &&
         !defeatSummaryOpenRef.current &&
         !worldBossResultOpenRef.current &&
@@ -2492,14 +2949,135 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       }
       nextSquad = nextSquad.filter((id) => id !== heroId);
     } else {
-      if (nextSquad.length < 4) nextSquad.push(heroId);
-      else nextSquad[3] = heroId;
+      if (nextSquad.length < 5) nextSquad.push(heroId);
+      else nextSquad[4] = heroId;
     }
     const updated: PlayerProfile = { ...profile, equippedSquad: nextSquad };
     setProfile(updated);
     rebuildSquadInArena(updated);
-    showToast('อัปเดตทีมรบเรียบร้อยแล้ว');
+    showToast('อัปเดตทีมรบเรียบร้อยแล้ว (สูงสุด 5 ตัว)');
   };
+
+  // ==================== Phase 3: Unified Hero Detail Handlers (5-Slot Skill Upgrade + 6-Slot Equipment) ====================
+  const applyProfileWithLiveCombatSync = useCallback(
+    (updated: PlayerProfile) => {
+      profileRef.current = updated;
+      setProfile(updated);
+      saveProfile(updated);
+      void saveToCloudNow(updated, true);
+      if (worldRef.current) {
+        syncHeroCombatStatsInPlace(worldRef.current, updated);
+        syncSquadHudNow();
+      }
+    },
+    [saveToCloudNow, syncSquadHudNow]
+  );
+
+  const handleUpgradeHeroSkill = useCallback(
+    (heroId: string, skillSlot: HeroSkillSlotKey) => {
+      const cur = profileRef.current;
+      const owned = cur.ownedHeroes[heroId];
+      if (!owned) return;
+      const levels = normalizeHeroSkillLevels(owned.skillLevels);
+      const curLv = levels[skillSlot];
+      if (curLv >= MAX_SKILL_LEVEL) return;
+      const cost = getSkillUpgradeCost(curLv);
+      if (cur.gold < cost.gold || cur.enhancementStones < cost.stones) {
+        showToast('ทองหรือหินตีบวกไม่เพียงพอสำหรับอัปสกิล');
+        return;
+      }
+      const nextLevels = { ...levels, [skillSlot]: curLv + 1 };
+      const updated: PlayerProfile = {
+        ...cur,
+        gold: cur.gold - cost.gold,
+        enhancementStones: cur.enhancementStones - cost.stones,
+        ownedHeroes: {
+          ...cur.ownedHeroes,
+          [heroId]: {
+            ...owned,
+            skillLevels: nextLevels,
+          },
+        },
+      };
+      applyProfileWithLiveCombatSync(updated);
+      showToast(`อัปสกิล ${HEROES[heroId]?.nameThai ?? heroId} เป็น Lv.${curLv + 1} แล้ว!`);
+    },
+    [applyProfileWithLiveCombatSync, showToast]
+  );
+
+  const handleEquipRpgEquipment = useCallback(
+    (itemId: string, heroId: string) => {
+      const cur = profileRef.current;
+      const inv = cur.rpgEquipmentInventory ?? [];
+      const nextInv = EquipmentManager.equipItem(inv, itemId, heroId);
+      const updated: PlayerProfile = {
+        ...cur,
+        rpgEquipmentInventory: nextInv,
+      };
+      applyProfileWithLiveCombatSync(updated);
+      showToast(`สวมใส่อุปกรณ์ให้ ${HEROES[heroId]?.nameThai ?? heroId} เรียบร้อย`);
+    },
+    [applyProfileWithLiveCombatSync, showToast]
+  );
+
+  const handleUnequipRpgEquipment = useCallback(
+    (itemId: string) => {
+      const cur = profileRef.current;
+      const inv = cur.rpgEquipmentInventory ?? [];
+      const nextInv = EquipmentManager.unequipItem(inv, itemId);
+      const updated: PlayerProfile = {
+        ...cur,
+        rpgEquipmentInventory: nextInv,
+      };
+      applyProfileWithLiveCombatSync(updated);
+      showToast('ถอดอุปกรณ์เรียบร้อยแล้ว');
+    },
+    [applyProfileWithLiveCombatSync, showToast]
+  );
+
+  const handleUpgradeRpgEquipment = useCallback(
+    (itemId: string) => {
+      const cur = profileRef.current;
+      const inv = cur.rpgEquipmentInventory ?? [];
+      const target = inv.find((it) => it.id === itemId);
+      if (!target) return;
+      const cost = EquipmentManager.getUpgradeCost(target);
+      if (cur.gold < cost) {
+        showToast(`ทองไม่พอ (ต้องการ ${cost.toLocaleString()} ทอง)`);
+        return;
+      }
+      const upgraded = EquipmentManager.upgradeItem(target);
+      const updated: PlayerProfile = {
+        ...cur,
+        gold: cur.gold - cost,
+        rpgEquipmentInventory: inv.map((it) => (it.id === itemId ? upgraded : it)),
+      };
+      applyProfileWithLiveCombatSync(updated);
+      showToast(`ตีบวก ${upgraded.nameThai} เป็น +${upgraded.level} สำเร็จ!`);
+    },
+    [applyProfileWithLiveCombatSync, showToast]
+  );
+
+  const handleForgeRpgEquipment = useCallback(
+    (slot: EquipmentSlot) => {
+      const cur = profileRef.current;
+      if (cur.gold < FORGE_EQUIPMENT_GOLD_COST) {
+        showToast(`ทองไม่พอ (ต้องการ ${FORGE_EQUIPMENT_GOLD_COST} ทอง)`);
+        return;
+      }
+      const created = EquipmentManager.generateEquipmentItem(slot);
+      const updated: PlayerProfile = {
+        ...cur,
+        gold: cur.gold - FORGE_EQUIPMENT_GOLD_COST,
+        rpgEquipmentInventory: [created, ...(cur.rpgEquipmentInventory ?? [])],
+      };
+      applyProfileWithLiveCombatSync(updated);
+      showToast(
+        `ตีเหล็กได้ [${created.rarity}] ${created.nameThai} (${EQUIPMENT_SLOT_META[slot].labelThai})!`
+      );
+    },
+    [applyProfileWithLiveCombatSync, showToast]
+  );
 
   const handleEquipGear = (gearUid: string, heroId: string) => {
     const target = profile.gearInventory.find(
@@ -3413,10 +3991,15 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     [applyAfkGrant]
   );
 
-  const handleStartStoryStage = (chapter: number, stage: number) => {
+  const handleStartStoryStage = (
+    chapter: number,
+    stage: number,
+    difficulty: DifficultyTier = storyDifficultyRef.current
+  ) => {
     clearAutoStageTimer();
     const ch = Math.max(1, Math.min(STORY_CHAPTER_COUNT, Math.floor(chapter) || 1));
     const st = Math.max(1, Math.min(STORY_STAGES_PER_CHAPTER, Math.floor(stage) || 1));
+    const diff: DifficultyTier = difficulty ?? 'Normal';
     const stageIdx = getStoryStageIndex(ch, st);
     const chDef = getStoryChapter(ch);
     const isChBoss = st === STORY_STAGES_PER_CHAPTER;
@@ -3424,6 +4007,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
     setGearDungeonVictory(null);
+    setPveVictoryModal(null);
     setStoryOutcomeModal(null);
     setDefeatSummaryModal(null);
     setBossWarning(null);
@@ -3435,12 +4019,14 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     storyChapterRef.current = ch;
     setStoryStage(st);
     storyStageRef.current = st;
+    setStoryDifficulty(diff);
+    storyDifficultyRef.current = diff;
     setWave(stageIdx);
     waveRef.current = stageIdx;
 
     triggerWaveBanner(stageIdx, {
       isBoss: isChBoss,
-      titleOverride: `ด่าน ${ch}-${st}`,
+      titleOverride: `ด่าน ${ch}-${st} (${DIFFICULTY_CONFIGS[diff].shortThai})`,
       subtitleOverride: isChBoss ? `BOSS · ${chDef.bossNameThai}` : chDef.titleThai,
     });
     worldRef.current = createCombatWorld(
@@ -3450,10 +4036,13 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
       raidElement,
       'Normal',
       ch,
-      st
+      st,
+      1,
+      undefined,
+      { difficultyTier: diff }
     );
     syncSquadHudNow();
-    showToast(`เข้าสู่ด่าน ${ch}-${st} · ${chDef.titleThai}`);
+    showToast(`เข้าสู่ด่าน ${ch}-${st} (${DIFFICULTY_CONFIGS[diff].shortThai}) · ${chDef.titleThai}`);
   };
 
   const handleBuyEvoKey = (): boolean => {
@@ -3578,50 +4167,192 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     return true;
   };
 
-  const handleSweepStoryStage = (chapter: number, stage: number): boolean => {
+  const handleSweepStoryStage = (
+    chapter: number,
+    stage: number,
+    difficulty: DifficultyTier = storyDifficultyRef.current,
+    count: 1 | 5 = 1
+  ): boolean => {
     const cur = profileRef.current;
     const stageId = getStoryStageId(chapter, stage);
-    if (!(cur.clearedStoryStages ?? []).includes(stageId)) {
-      showToast(`ต้องผ่านด่าน ${stageId} อย่างน้อย 1 ครั้งก่อนจึงจะกวาดล้างได้`);
+    const stageKey = getAdventureStageKey(chapter, stage, difficulty);
+    const stars = cur.adventureStars?.[stageKey] ?? 0;
+    if (stars < 3) {
+      showToast(`ต้องเคลียร์ด่าน ${stageId} (${DIFFICULTY_CONFIGS[difficulty].shortThai}) 3★ ก่อนจึงจะกวาดล้างได้`);
       return false;
     }
 
-    const r = computeStoryStageSweepRewards(chapter, stage);
-    let nextExp = cur.exp + r.exp;
-    let nextLevel = cur.level;
-    let bonusGems = 0;
-    const nextOwned = { ...cur.ownedHeroes };
-    while (nextExp >= getExpNeeded(nextLevel)) {
-      nextExp -= getExpNeeded(nextLevel);
-      nextLevel += 1;
-      bonusGems += 50;
+    const bundle = RewardManager.computeAdventureSweep({ chapter, stage, difficulty, count });
+    const { nextProfile, levelUpBonusGems } = RewardManager.applyRewardsToProfile(cur, bundle);
+    const nextOwned = { ...nextProfile.ownedHeroes };
+    if (nextProfile.level > cur.level) {
       for (const key of Object.keys(nextOwned)) {
         const curH = nextOwned[key];
         nextOwned[key] = {
           ...curH,
-          level: Math.min(curH.levelCap, Math.max(curH.level, nextLevel)),
+          level: Math.min(curH.levelCap, Math.max(curH.level, nextProfile.level)),
         };
       }
     }
 
     const updated = incrementQuestMetrics(
       {
-        ...cur,
-        gold: cur.gold + r.gold,
-        gems: cur.gems + bonusGems,
-        level: nextLevel,
-        exp: nextExp,
-        enhancementStones: (cur.enhancementStones ?? 0) + r.enhanceStones,
-        elementalStones:
-          r.elementalStones > 0
-            ? {
-                ...cur.elementalStones,
-                [r.element]: (cur.elementalStones[r.element] ?? 0) + r.elementalStones,
-              }
-            : cur.elementalStones,
+        ...nextProfile,
         ownedHeroes: nextOwned,
       },
-      { wavesCleared: 1 }
+      { wavesCleared: count }
+    );
+
+    skipNextCloudDebounceRef.current = true;
+    profileRef.current = updated;
+    setProfile(updated);
+    saveProfile(updated);
+    void saveToCloudNow(updated, true);
+    soundFX.playConfirmChime();
+
+    const chDef = getStoryChapter(chapter);
+    setSweepSummary({
+      kind: 'story',
+      titleThai: `กวาดล้างด่าน ${stageId} (${DIFFICULTY_CONFIGS[difficulty].shortThai}) x${count} สำเร็จ!`,
+      subtitleThai: chDef.titleThai,
+      gold: bundle.gold,
+      gems: bundle.gems + levelUpBonusGems,
+      exp: bundle.accountExp,
+      enhanceStones: bundle.enhancementStones,
+      elementalStones: bundle.elementalStones[chDef.element] ?? 0,
+      elementalType: chDef.element,
+      droppedRpgEquipment: bundle.equipmentDrops,
+      chapter,
+      stage,
+      difficulty,
+      sweepCount: count,
+    });
+    return true;
+  };
+
+  const handleStartBossRaid = (targetBossId: BossRaidId, difficulty: DifficultyTier) => {
+    clearAutoStageTimer();
+    const bossDef = getBossRaidDefinition(targetBossId);
+    setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setPveVictoryModal(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
+    setBossWarning(null);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setBossRaidId(targetBossId);
+    bossRaidIdRef.current = targetBossId;
+    setStoryDifficulty(difficulty);
+    storyDifficultyRef.current = difficulty;
+    setMode('BossRaid');
+    modeRef.current = 'BossRaid';
+    setWave(1);
+    waveRef.current = 1;
+
+    triggerWaveBanner(1, {
+      isBoss: true,
+      titleOverride: `BOSS RAID · ${DIFFICULTY_CONFIGS[difficulty].shortThai}`,
+      subtitleOverride: `${bossDef.nameThai} · ${bossDef.mechanics[0]?.nameThai ?? ''}`,
+    });
+    worldRef.current = createCombatWorld(
+      profileRef.current,
+      1,
+      'BossRaid',
+      bossDef.element,
+      'Normal',
+      1,
+      1,
+      1,
+      undefined,
+      { difficultyTier: difficulty, bossRaidId: targetBossId }
+    );
+    syncSquadHudNow();
+    showToast(`เข้าท้าทาย ${bossDef.nameThai} (${DIFFICULTY_CONFIGS[difficulty].shortThai})!`);
+  };
+
+  const handleStartElementDungeon = (element: ElementType, difficulty: DifficultyTier) => {
+    clearAutoStageTimer();
+    const dgDef = getElementDungeonDefinition(element);
+    setRaidVictoryLoot(null);
+    setEvoDungeonVictory(null);
+    setGearDungeonVictory(null);
+    setPveVictoryModal(null);
+    setStoryOutcomeModal(null);
+    setDefeatSummaryModal(null);
+    setBossWarning(null);
+    setIsPaused(false);
+    pausedRef.current = false;
+    setElementDungeonEl(element);
+    elementDungeonElRef.current = element;
+    setStoryDifficulty(difficulty);
+    storyDifficultyRef.current = difficulty;
+    setMode('ElementDungeon');
+    modeRef.current = 'ElementDungeon';
+    setWave(1);
+    waveRef.current = 1;
+
+    triggerWaveBanner(1, {
+      isBoss: false,
+      titleOverride: `${dgDef.nameThai} · เวฟ 1/3`,
+      subtitleOverride: `ระดับ ${DIFFICULTY_CONFIGS[difficulty].shortThai} · ชนะครบ 3 เวฟรับหินธาตุ`,
+    });
+    worldRef.current = createCombatWorld(
+      profileRef.current,
+      1,
+      'ElementDungeon',
+      element,
+      'Normal',
+      1,
+      1,
+      1,
+      undefined,
+      { difficultyTier: difficulty, elementDungeonElement: element }
+    );
+    syncSquadHudNow();
+    showToast(`เข้าสู่ ${dgDef.nameThai} (${DIFFICULTY_CONFIGS[difficulty].shortThai})!`);
+  };
+
+  const handleSweepElementDungeon = (
+    element: ElementType,
+    difficulty: DifficultyTier,
+    count: 1 | 5 = 1
+  ): boolean => {
+    const cur = profileRef.current;
+    const clearKey = `${element}:${difficulty}`;
+    if (!(cur.clearedElementDungeons ?? []).includes(clearKey)) {
+      showToast(`ต้องพิชิตดันเจี้ยนธาตุ${ELEMENT_INFO[element].nameThai} (${DIFFICULTY_CONFIGS[difficulty].shortThai}) 1 ครั้งก่อน`);
+      return false;
+    }
+
+    const dgDef = getElementDungeonDefinition(element);
+    const bundle = RewardManager.computeElementDungeonRewards({
+      element,
+      difficulty,
+      count,
+      isFirstClearTier: false,
+    });
+    const { nextProfile, levelUpBonusGems } = RewardManager.applyRewardsToProfile(cur, bundle, {
+      recordDungeonClear: true,
+    });
+    const nextOwned = { ...nextProfile.ownedHeroes };
+    if (nextProfile.level > cur.level) {
+      for (const key of Object.keys(nextOwned)) {
+        const curH = nextOwned[key];
+        nextOwned[key] = {
+          ...curH,
+          level: Math.min(curH.levelCap, Math.max(curH.level, nextProfile.level)),
+        };
+      }
+    }
+
+    const updated = incrementQuestMetrics(
+      {
+        ...nextProfile,
+        ownedHeroes: nextOwned,
+      },
+      { wavesCleared: count }
     );
 
     skipNextCloudDebounceRef.current = true;
@@ -3632,16 +4363,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     soundFX.playConfirmChime();
 
     setSweepSummary({
-      kind: 'story',
-      titleThai: `กวาดล้างด่าน ${stageId} สำเร็จ!`,
-      subtitleThai: getStoryChapter(chapter).titleThai,
-      gold: r.gold,
-      exp: r.exp,
-      enhanceStones: r.enhanceStones,
-      elementalStones: r.elementalStones,
-      elementalType: r.element,
-      chapter,
-      stage,
+      kind: 'elementDungeon',
+      titleThai: `กวาดล้าง ${dgDef.nameThai} x${count} สำเร็จ!`,
+      subtitleThai: `ดันเจี้ยนธาตุ${ELEMENT_INFO[element].nameThai} · ${DIFFICULTY_CONFIGS[difficulty].shortThai}`,
+      gold: bundle.gold,
+      gems: bundle.gems + levelUpBonusGems,
+      exp: bundle.accountExp,
+      enhanceStones: bundle.enhancementStones,
+      elementalStones: bundle.elementalStones[element] ?? 0,
+      elementalType: element,
+      droppedRpgEquipment: bundle.equipmentDrops,
+      difficulty,
+      sweepCount: count,
     });
     return true;
   };
@@ -3911,7 +4644,19 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     clearAutoStageTimer();
     setWorldBossResultModal(null);
     if (nextMode === 'Campaign') {
-      handleStartStoryStage(profile.maxStoryChapter || 1, profile.maxStoryStage || 1);
+      handleStartStoryStage(
+        profile.maxStoryChapter || 1,
+        profile.maxStoryStage || 1,
+        storyDifficultyRef.current
+      );
+      return;
+    }
+    if (nextMode === 'BossRaid') {
+      handleStartBossRaid(bossRaidIdRef.current, storyDifficultyRef.current);
+      return;
+    }
+    if (nextMode === 'ElementDungeon') {
+      handleStartElementDungeon(elementDungeonElRef.current, storyDifficultyRef.current);
       return;
     }
     if (nextMode === 'LightEvoDungeon') {
@@ -3925,6 +4670,7 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     setRaidVictoryLoot(null);
     setEvoDungeonVictory(null);
     setGearDungeonVictory(null);
+    setPveVictoryModal(null);
     setStoryOutcomeModal(null);
     setDefeatSummaryModal(null);
     setBossWarning(null);
@@ -4192,13 +4938,18 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
     if (storyOutcomeModal && storyOutcomeModal.kind === 'victory') {
       if (autoRepeat) {
         autoStageTimerRef.current = window.setTimeout(() => {
-          starterActionsRef.current.startStory(storyOutcomeModal.chapter, storyOutcomeModal.stage);
+          starterActionsRef.current.startStory(
+            storyOutcomeModal.chapter,
+            storyOutcomeModal.stage,
+            storyOutcomeModal.difficulty
+          );
         }, 1500);
       } else if (autoNext && !storyOutcomeModal.isFinalCleared) {
         autoStageTimerRef.current = window.setTimeout(() => {
           starterActionsRef.current.startStory(
             storyOutcomeModal.nextChapter,
-            storyOutcomeModal.nextStage
+            storyOutcomeModal.nextStage,
+            storyOutcomeModal.difficulty
           );
         }, 1500);
       }
@@ -6836,469 +7587,593 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
-          {/* Bottom-Center Collapsible Hero Ultimate & Active Skill Dock + 3-Slot Skill Queue + Formation/Speed */}
-          {activeTab === 'Play' && profile.equippedSquad.length > 0 && (
-            <div className="pointer-events-none absolute right-14 bottom-2 left-14 z-25 flex flex-col items-center sm:right-16 sm:left-16">
-              {bottomSkillDockOpen ? (
-                <div className="pointer-events-auto flex flex-col items-center">
-                  {/* Top Row: Collapse Tab + Compact 3-Slot Skill Queue */}
-                  <div className="mb-0.5 flex flex-wrap items-end justify-center gap-1.5">
+          {/* Active Infinite Tower Floor Modifiers Banner */}
+          {activeTab === 'Play' && mode === 'InfiniteTower' && activeTowerMods.length > 0 && (
+            <div
+              className={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${
+                bossHud ? 'top-[176px] sm:top-[192px]' : 'top-[90px] sm:top-[98px]'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-purple-400/35 bg-slate-950/80 px-2.5 py-1 text-[10px] font-bold text-purple-100 backdrop-blur-xs">
+                <span className="text-purple-300">เงื่อนไขชั้น {wave}:</span>
+                {activeTowerMods.map((mod) => (
+                  <span key={mod.id} className="whitespace-nowrap text-slate-200">
+                    • {mod.nameThai}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ==================== PHASE 3 BATTLE UI OVERHAUL ==================== */}
+          {/* 1. BOTTOM CHARACTER BAR (Horizontal 5-Hero Party Strip) + 2. RIGHT-SIDE TURN ACTION PANEL */}
+          {activeTab === 'Play' && profile.equippedSquad.length > 0 && (() => {
+            const activeHeroUnit =
+              squadHud.find((h) => h.unitId === activeTurnUnitIdHud && h.hp > 0) ??
+              squadHud.find((h) => h.slotIndex === selectedHudHeroSlot && h.hp > 0) ??
+              squadHud.find((h) => h.hp > 0) ??
+              squadHud[0];
+
+            const focusedUnit =
+              turnPhaseHud === 'AWAITING_INPUT' && activeHeroUnit
+                ? activeHeroUnit
+                : squadHud.find((h) => h.slotIndex === selectedHudHeroSlot) ?? activeHeroUnit;
+
+            const focusedHeroDef = focusedUnit ? HEROES[focusedUnit.heroId] : null;
+            const focusedCharData = focusedUnit ? HERO_CHARACTER_DATA[focusedUnit.heroId] : null;
+            const focusedClassMeta = focusedCharData ? RPG_CLASS_META[focusedCharData.rpgClass] : null;
+            const isManualHeroTurn =
+              Boolean(focusedUnit) &&
+              turnPhaseHud === 'AWAITING_INPUT' &&
+              activeTurnUnitIdHud === focusedUnit?.unitId;
+
+            const focusedDead = !focusedUnit || focusedUnit.hp <= 0;
+            const focusedEnergy = focusedUnit ? Math.max(0, Math.min(100, Math.floor(focusedUnit.energy))) : 0;
+            const ultReady = !focusedDead && !focusedUnit.isStunned && focusedEnergy >= 100;
+            const s2Ready = !focusedDead && !focusedUnit.isStunned && focusedUnit.activeSkill2Cooldown <= 0;
+            const s1Ready = !focusedDead && !focusedUnit.isStunned && focusedUnit.activeSkillCooldown <= 0;
+
+            const ultQueuedIdx = focusedUnit
+              ? skillQueueHud.findIndex((q) => q.unitId === focusedUnit.unitId && q.skillType === 'ULTIMATE')
+              : -1;
+            const s2QueuedIdx = focusedUnit
+              ? skillQueueHud.findIndex((q) => q.unitId === focusedUnit.unitId && q.skillType === 'ACTIVE_2')
+              : -1;
+            const s1QueuedIdx = focusedUnit
+              ? skillQueueHud.findIndex((q) => q.unitId === focusedUnit.unitId && q.skillType === 'ACTIVE_1')
+              : -1;
+
+            const curFormation = normalizeFormationId(profile.settings.formation);
+            const cycleFormation = () => {
+              const curIdx = ALL_FORMATION_IDS.indexOf(curFormation);
+              const next = ALL_FORMATION_IDS[(curIdx + 1) % ALL_FORMATION_IDS.length];
+              handleSelectFormation(next);
+            };
+
+            return (
+              <>
+                {/* 1. BOTTOM CHARACTER BAR: Sleek horizontal row of all 5 active party cards */}
+                <div className="pointer-events-none absolute right-[158px] bottom-2 left-2 z-25 flex items-end justify-center sm:right-[194px] sm:left-3">
+                  {bottomSkillDockOpen ? (
+                    <div className="pointer-events-auto flex max-w-full flex-col items-start">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFX.playUiClick();
+                          setBottomSkillDockOpen(false);
+                        }}
+                        title="ย่อแถบตัวละครด้านล่าง"
+                        className="mb-0.5 inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/90 px-2 py-0.5 text-[9.5px] font-bold text-slate-300 backdrop-blur-md hover:text-amber-200"
+                      >
+                        <ChevronDown className="h-3 w-3" />
+                        <span>ซ่อนบาร์ทีม</span>
+                      </button>
+
+                      <div className="flex items-stretch gap-1.5 overflow-x-auto rounded-2xl border border-white/15 bg-slate-950/88 p-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.78)] backdrop-blur-md">
+                        {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
+                          const def = HEROES[heroId];
+                          const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
+                          if (!def || !liveUnit) return null;
+
+                          const hpPct = Math.max(0, Math.min(100, Math.round((liveUnit.hp / Math.max(1, liveUnit.maxHP)) * 100)));
+                          const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
+                          const isDead = liveUnit.hp <= 0;
+                          const isActing = liveUnit.unitId === activeTurnUnitIdHud && !isDead;
+                          const isSelected = focusedUnit?.slotIndex === slotIdx;
+                          const isUltReady = energyPct >= 100 && !isDead && !liveUnit.isStunned;
+                          const rInfo = RARITY_INFO[def.rarity];
+                          const isFrontRow = liveUnit.formationRow === 'FRONT';
+                          const statuses = liveUnit.activeStatuses.slice(0, 4);
+
+                          return (
+                            <div
+                              key={`${heroId}-${slotIdx}`}
+                              onClick={() => {
+                                soundFX.playUiClick();
+                                setSelectedHudHeroSlot(slotIdx);
+                              }}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setSelectedHudHeroSlot(slotIdx);
+                                }
+                              }}
+                              className={`relative flex w-[74px] shrink-0 cursor-pointer flex-col justify-between rounded-xl border p-1.5 transition-all sm:w-[96px] ${
+                                isDead
+                                  ? 'border-slate-800 bg-slate-950/80 opacity-45 grayscale'
+                                  : isActing
+                                    ? 'border-amber-300 bg-gradient-to-b from-amber-500/25 via-slate-900/95 to-slate-950 ring-2 ring-amber-300/80 shadow-[0_0_18px_rgba(251,191,36,0.45)]'
+                                    : isSelected
+                                      ? 'border-sky-400/80 bg-slate-900/95 ring-1 ring-sky-400/50'
+                                      : 'border-white/15 bg-slate-900/85 hover:border-white/35'
+                              }`}
+                            >
+                              {/* Active Turn Ribbon OR Row Tag */}
+                              <div className="flex items-center justify-between gap-1">
+                                <span
+                                  className="font-mono text-[8.5px] font-black leading-none"
+                                  style={{ color: rInfo.colorHex }}
+                                >
+                                  {def.rarity} · {isFrontRow ? 'หน้า' : 'หลัง'}
+                                </span>
+                                <div className="flex items-center gap-0.5">
+                                  <GlowingElementOrb element={def.element} size={11} />
+                                  <button
+                                    type="button"
+                                    title={`ดูรายละเอียด ${def.nameThai} (5 สกิล & อุปกรณ์ 6 ช่อง)`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      soundFX.playUiClick();
+                                      setHeroDetailHeroId(def.id);
+                                    }}
+                                    className="flex h-4 w-4 items-center justify-center rounded bg-slate-800/90 text-slate-300 hover:bg-amber-500/30 hover:text-amber-200"
+                                  >
+                                    <SlidersHorizontal className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Hero Portrait */}
+                              <div className="relative my-0.5 flex h-9 items-center justify-center sm:h-10">
+                                {isActing && (
+                                  <span className="pointer-events-none absolute -top-0.5 left-0 rounded bg-amber-400 px-1 font-mono text-[7.5px] font-black text-slate-950">
+                                    TURN
+                                  </span>
+                                )}
+                                <PixelHeroSprite
+                                  heroId={def.id}
+                                  size={isShortLandscape ? 30 : 36}
+                                  frameCol={SPRITE_COL.IDLE}
+                                  facing="right"
+                                />
+                              </div>
+
+                              {/* HP Bar + Energy Gauge */}
+                              <div className="space-y-1">
+                                <div>
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
+                                    <div
+                                      className={`h-full transition-all duration-150 ${
+                                        hpPct > 50
+                                          ? 'bg-emerald-400'
+                                          : hpPct > 25
+                                            ? 'bg-amber-400'
+                                            : 'bg-rose-500'
+                                      }`}
+                                      style={{ width: `${hpPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
+                                    <div
+                                      className={`h-full transition-all duration-150 ${
+                                        isUltReady
+                                          ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
+                                          : 'bg-gradient-to-r from-sky-500 to-cyan-300'
+                                      }`}
+                                      style={{ width: `${energyPct}%` }}
+                                    />
+                                  </div>
+                                </div>
+                                <div className="flex items-center justify-between font-mono text-[8px] font-bold leading-none tabular-nums">
+                                  <span className={isDead ? 'text-slate-500' : 'text-emerald-300'}>
+                                    {isDead ? 'KO' : `${hpPct}%`}
+                                  </span>
+                                  <span className={isUltReady ? 'text-amber-300' : 'text-sky-300'}>
+                                    {energyPct}%
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Mini Buff/Debuff Icons Strip */}
+                              <div className="mt-1 flex min-h-[13px] flex-wrap items-center gap-0.5">
+                                {statuses.map((st) => {
+                                  const meta = STATUS_EFFECT_META[st.type];
+                                  if (!meta) return null;
+                                  return (
+                                    <span
+                                      key={st.id}
+                                      title={`${meta.nameThai} (${st.duration} เทิร์น)`}
+                                      className="rounded px-1 font-mono text-[7.5px] font-black leading-[12px] text-white tabular-nums"
+                                      style={{
+                                        backgroundColor:
+                                          meta.kind === 'BUFF'
+                                            ? 'rgba(16,185,129,0.75)'
+                                            : 'rgba(239,68,68,0.82)',
+                                      }}
+                                    >
+                                      {meta.badgeCode}{st.duration}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => {
                         soundFX.playUiClick();
-                        setBottomSkillDockOpen(false);
+                        setBottomSkillDockOpen(true);
                       }}
-                      title="ซ่อนแถบสกิลด้านล่างเพื่อดูสนามรบเต็มจอ"
-                      className="inline-flex items-center gap-1 rounded-t-lg border border-b-0 border-white/15 bg-slate-950/88 px-2.5 py-0.5 text-[10px] font-bold text-slate-300 backdrop-blur-md transition-colors hover:border-[#E6C786]/50 hover:text-[#FFF2CC]"
+                      className="pointer-events-auto inline-flex items-center gap-1 rounded-xl border border-amber-300/45 bg-slate-950/90 px-3 py-1.5 text-[11px] font-extrabold text-amber-100 shadow-lg backdrop-blur-md hover:border-amber-300"
                     >
-                      <ChevronDown className="h-3 w-3" />
-                      <span>▼ ซ่อนสกิล</span>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      <span>แสดงทีม ({profile.equippedSquad.length})</span>
                     </button>
+                  )}
+                </div>
 
-                    {/* 3-Slot Tactical Skill Queue Strip */}
-                    <div
-                      title="คิวสกิล (สูงสุด 3 ช่อง) — แตะช่องที่ค้างไว้เพื่อยกเลิก"
-                      className="flex items-center gap-1 rounded-t-lg border border-b-0 border-amber-300/35 bg-slate-950/90 px-2 py-0.5 backdrop-blur-md"
-                    >
-                      <span className="font-mono text-[9px] font-extrabold text-amber-200">
-                        คิวสกิล {skillQueueHud.length}/{MAX_SKILL_QUEUE_SIZE}
+                {/* 2. RIGHT-SIDE TURN ACTION & CONTROL PANEL (Thumb-Friendly Vertical Stack) */}
+                <div className="pointer-events-auto absolute right-2 bottom-2 z-25 flex w-[148px] flex-col gap-1.5 rounded-2xl border border-white/15 bg-slate-950/90 p-2 shadow-[0_14px_34px_rgba(0,0,0,0.82)] backdrop-blur-md sm:w-[178px]">
+                  {/* Active Hero Header */}
+                  {focusedUnit && focusedHeroDef && (
+                    <div className="flex items-center justify-between gap-1 border-b border-white/10 pb-1.5">
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-black text-white">
+                          {focusedHeroDef.nameThai}
+                        </div>
+                        <div className="truncate font-mono text-[9px] font-bold text-slate-400">
+                          {focusedClassMeta ? focusedClassMeta.labelThai : focusedHeroDef.role}
+                          {' · '}
+                          <span className={isManualHeroTurn ? 'text-amber-300' : 'text-emerald-300'}>
+                            {isManualHeroTurn
+                              ? 'ถึงเทิร์น!'
+                              : profile.settings.autoBattle
+                                ? 'AUTO'
+                                : 'MANUAL'}
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFX.playUiClick();
+                          setHeroDetailHeroId(focusedHeroDef.id);
+                        }}
+                        title="เปิดหน้ารายละเอียดฮีโร่ (5 สกิล & อุปกรณ์ 6 ช่อง)"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-slate-900 text-slate-200 hover:border-amber-300/60 hover:text-amber-200"
+                      >
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Vertical Action Buttons: Ultimate -> Active Skill 2 -> Active Skill 1 -> Basic Attack */}
+                  {focusedUnit && (
+                    <div className="flex flex-col gap-1.5">
+                      {/* 1. ULTIMATE */}
+                      <button
+                        type="button"
+                        disabled={!ultReady || ultQueuedIdx !== -1}
+                        onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'ULTIMATE')}
+                        className={`relative flex min-h-[44px] w-full flex-col justify-center rounded-xl border px-2.5 py-1.5 text-left transition ${
+                          ultQueuedIdx !== -1
+                            ? 'border-amber-300 bg-amber-500/30 text-amber-100'
+                            : ultReady
+                              ? 'cursor-pointer border-amber-300 bg-gradient-to-r from-amber-500/35 via-yellow-500/25 to-orange-500/30 text-amber-50 shadow-[0_0_16px_rgba(251,191,36,0.45)] hover:brightness-110'
+                              : 'cursor-not-allowed border-white/10 bg-slate-900/75 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-black tracking-wide uppercase">
+                            <Sparkles className="h-3 w-3 text-amber-300" />
+                            <span>ULTIMATE</span>
+                          </span>
+                          <span className="font-mono text-[9.5px] font-black tabular-nums">
+                            {ultQueuedIdx !== -1
+                              ? `คิว #${ultQueuedIdx + 1}`
+                              : ultReady
+                                ? 'พร้อม!'
+                                : `${focusedEnergy}%`}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] font-bold">
+                          {focusedUnit.ultimateNameThai}
+                        </div>
+                      </button>
+
+                      {/* 2. ACTIVE SKILL 2 */}
+                      <button
+                        type="button"
+                        disabled={!s2Ready || s2QueuedIdx !== -1}
+                        onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'ACTIVE_2')}
+                        className={`flex min-h-[44px] w-full flex-col justify-center rounded-xl border px-2.5 py-1.5 text-left transition ${
+                          s2QueuedIdx !== -1
+                            ? 'border-violet-300 bg-violet-500/30 text-violet-100'
+                            : s2Ready
+                              ? 'cursor-pointer border-violet-400/75 bg-violet-500/20 text-violet-50 hover:bg-violet-500/30'
+                              : 'cursor-not-allowed border-white/10 bg-slate-900/75 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-black uppercase">
+                            <Zap className="h-3 w-3 text-violet-300" />
+                            <span>SKILL 2</span>
+                          </span>
+                          <span className="font-mono text-[9.5px] font-black tabular-nums">
+                            {s2QueuedIdx !== -1
+                              ? `คิว #${s2QueuedIdx + 1}`
+                              : s2Ready
+                                ? 'พร้อม'
+                                : `CD ${focusedUnit.activeSkill2Cooldown}`}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] font-bold">
+                          {focusedUnit.activeSkill2NameThai}
+                        </div>
+                      </button>
+
+                      {/* 3. ACTIVE SKILL 1 */}
+                      <button
+                        type="button"
+                        disabled={!s1Ready || s1QueuedIdx !== -1}
+                        onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'ACTIVE_1')}
+                        className={`flex min-h-[44px] w-full flex-col justify-center rounded-xl border px-2.5 py-1.5 text-left transition ${
+                          s1QueuedIdx !== -1
+                            ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100'
+                            : s1Ready
+                              ? 'cursor-pointer border-cyan-400/75 bg-cyan-500/20 text-cyan-50 hover:bg-cyan-500/30'
+                              : 'cursor-not-allowed border-white/10 bg-slate-900/75 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-black uppercase">
+                            <Zap className="h-3 w-3 text-cyan-300" />
+                            <span>SKILL 1</span>
+                          </span>
+                          <span className="font-mono text-[9.5px] font-black tabular-nums">
+                            {s1QueuedIdx !== -1
+                              ? `คิว #${s1QueuedIdx + 1}`
+                              : s1Ready
+                                ? 'พร้อม'
+                                : `CD ${focusedUnit.activeSkillCooldown}`}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] font-bold">
+                          {focusedUnit.activeSkillNameThai}
+                        </div>
+                      </button>
+
+                      {/* 4. BASIC ATTACK */}
+                      <button
+                        type="button"
+                        disabled={!isManualHeroTurn}
+                        onClick={() => handleTurnActionButton(focusedUnit.slotIndex, 'BASIC')}
+                        className={`flex min-h-[44px] w-full flex-col justify-center rounded-xl border px-2.5 py-1.5 text-left transition ${
+                          isManualHeroTurn
+                            ? 'cursor-pointer border-emerald-400/80 bg-emerald-500/20 text-emerald-50 hover:bg-emerald-500/30'
+                            : 'cursor-default border-white/10 bg-slate-900/70 text-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-black uppercase">
+                            <Swords className="h-3 w-3 text-slate-300" />
+                            <span>BASIC</span>
+                          </span>
+                          <span className="font-mono text-[9px] font-bold text-sky-300 tabular-nums">
+                            +20 ENG
+                          </span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[10.5px] font-bold">
+                          {focusedUnit.basicAttackNameThai}
+                        </div>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Compact 3-Slot Skill Queue Strip */}
+                  <div className="border-t border-white/10 pt-1.5">
+                    <div className="mb-1 flex items-center justify-between font-mono text-[9px] font-bold text-slate-400">
+                      <span>คิวสกิล</span>
+                      <span className="text-amber-300 tabular-nums">
+                        {skillQueueHud.length}/{MAX_SKILL_QUEUE_SIZE}
                       </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
                       {[0, 1, 2].map((qIdx) => {
                         const qEntry = skillQueueHud[qIdx];
                         if (!qEntry) {
                           return (
-                            <span
-                              key={`q-empty-${qIdx}`}
-                              className="flex h-5 w-12 items-center justify-center rounded border border-dashed border-white/15 bg-slate-900/70 font-mono text-[8.5px] font-bold text-slate-500"
+                            <div
+                              key={`rq-empty-${qIdx}`}
+                              className="flex h-6 items-center justify-center rounded border border-dashed border-white/15 bg-slate-900/60 font-mono text-[8.5px] text-slate-500"
                             >
                               #{qIdx + 1}
-                            </span>
+                            </div>
                           );
                         }
                         const isUlt = qEntry.skillType === 'ULTIMATE';
+                        const isS2 = qEntry.skillType === 'ACTIVE_2';
                         return (
                           <button
                             key={qEntry.id}
                             type="button"
                             onClick={() => handleRemoveQueuedSkill(qEntry.id)}
                             title={`${qEntry.heroNameThai} · ${qEntry.skillNameThai} (แตะเพื่อยกเลิก)`}
-                            className={`flex h-5 max-w-[92px] items-center gap-1 rounded border px-1.5 text-[8.5px] font-extrabold transition hover:brightness-110 ${
+                            className={`flex h-6 items-center justify-center gap-0.5 rounded border px-1 font-mono text-[8.5px] font-black transition hover:brightness-110 ${
                               isUlt
                                 ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
-                                : 'border-cyan-400/75 bg-cyan-500/20 text-cyan-100'
+                                : isS2
+                                  ? 'border-violet-400/75 bg-violet-500/25 text-violet-100'
+                                  : 'border-cyan-400/75 bg-cyan-500/25 text-cyan-100'
                             }`}
                           >
-                            <span className="font-mono text-[8px] opacity-80">{qIdx + 1}.</span>
-                            <span className="truncate">
-                              {isUlt ? 'ULT' : 'S2'} {qEntry.heroNameThai}
-                            </span>
-                            <X className="h-2.5 w-2.5 shrink-0 opacity-75" />
+                            <span>{isUlt ? 'ULT' : isS2 ? 'S2' : 'S1'}</span>
+                            <X className="h-2.5 w-2.5 shrink-0 opacity-80" />
                           </button>
                         );
                       })}
                     </div>
                   </div>
 
-                  <div className="flex flex-col items-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/82 px-2.5 py-1.5 shadow-[0_10px_28px_rgba(0,0,0,0.72)] backdrop-blur-md">
-                    {/* Auto Skill + Speed 1x/2x + Formation 2-3/3-2/1-4/4-1 + Cut-In + Stage Controls */}
-                    <div className="flex w-full flex-wrap items-center justify-between gap-1.5 border-b border-white/10 pb-1">
-                      <div className="flex flex-wrap items-center gap-1">
-                        {/* Battle Speed 1x / 2x Toggle */}
-                        <button
-                          type="button"
-                          onClick={handleToggleBattleSpeed}
-                          title="สลับความเร็วการต่อสู้ 1x / 2x (ปรับสปีดแอนิเมชันและเอฟเฟกต์ PixiJS)"
-                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-black transition-all ${
-                            profile.settings.speed >= 2
-                              ? 'border-amber-300/85 bg-amber-500/25 text-amber-100 shadow-[0_0_10px_rgba(251,191,36,0.35)]'
-                              : 'border-white/20 bg-slate-900/85 text-slate-200 hover:border-amber-300/50'
-                          }`}
-                        >
-                          <FastForward className="h-3 w-3 shrink-0" />
-                          <span>{profile.settings.speed >= 2 ? '2x' : '1x'}</span>
-                        </button>
+                  {/* Quick Toggles Row: Auto/Manual + 1x/2x Speed + Formation + Extra Options */}
+                  <div className="grid grid-cols-2 gap-1 border-t border-white/10 pt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setProfile((prev) => ({
+                          ...prev,
+                          settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
+                        }));
+                      }}
+                      className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-black transition ${
+                        profile.settings.autoBattle
+                          ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-100'
+                          : 'border-amber-400/75 bg-amber-500/20 text-amber-100'
+                      }`}
+                    >
+                      <Bot className="h-3 w-3 shrink-0" />
+                      <span>{profile.settings.autoBattle ? 'AUTO' : 'MANUAL'}</span>
+                    </button>
 
-                        {/* Formation Preset Selector (2-3 / 3-2 / 1-4 / 4-1) */}
-                        <div
-                          className="flex items-center gap-0.5 rounded-full border border-indigo-400/40 bg-slate-900/85 px-1 py-0.5"
-                          title="รูปแบบจัดทัพ: แถวหน้า +15% DEF (รับแทงค์) • แถวหลัง +20% ATK (ปลอดภัยจากตีประชิด)"
-                        >
-                          <Shield className="ml-0.5 h-2.5 w-2.5 shrink-0 text-indigo-300" />
-                          {ALL_FORMATION_IDS.map((fId) => {
-                            const active = normalizeFormationId(profile.settings.formation) === fId;
-                            return (
-                              <button
-                                key={fId}
-                                type="button"
-                                onClick={() => handleSelectFormation(fId)}
-                                className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-black transition-all ${
-                                  active
-                                    ? 'bg-indigo-500 text-white shadow-[0_0_8px_rgba(99,102,241,0.65)]'
-                                    : 'text-slate-400 hover:text-slate-100'
-                                }`}
-                              >
-                                {fId}
-                              </button>
-                            );
-                          })}
-                        </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleBattleSpeed}
+                      className={`flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-1.5 font-mono text-[10px] font-black transition ${
+                        profile.settings.speed >= 2
+                          ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                          : 'border-white/20 bg-slate-900 text-slate-200'
+                      }`}
+                    >
+                      <FastForward className="h-3 w-3 shrink-0" />
+                      <span>{profile.settings.speed >= 2 ? '2x' : '1x'}</span>
+                    </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFX.playUiClick();
-                            setProfile((prev) => ({
-                              ...prev,
-                              settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
-                            }));
-                          }}
-                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                            profile.settings.autoBattle
-                              ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.28)]'
-                              : 'border-amber-400/65 bg-amber-500/15 text-amber-200'
-                          }`}
-                        >
-                          <Bot className="h-3 w-3 shrink-0" />
-                          <span>
-                            สกิลอัตโนมัติ: {profile.settings.autoBattle ? 'เปิด' : 'ปิด'}
-                          </span>
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              profile.settings.autoBattle ? 'bg-emerald-400' : 'bg-amber-300'
-                            }`}
-                          />
-                        </button>
+                    <button
+                      type="button"
+                      onClick={cycleFormation}
+                      title="สลับรูปแบบการจัดทัพ (2-3 / 3-2 / 1-4 / 4-1)"
+                      className="flex min-h-[30px] items-center justify-center gap-1 rounded-lg border border-indigo-400/45 bg-indigo-950/50 px-1.5 font-mono text-[9.5px] font-black text-indigo-200 hover:bg-indigo-900/50"
+                    >
+                      <Shield className="h-3 w-3 shrink-0" />
+                      <span>ทัพ {curFormation}</span>
+                    </button>
 
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundFX.playUiClick();
-                            setProfile((prev) => ({
-                              ...prev,
-                              settings: {
-                                ...prev.settings,
-                                ultimateCutIn: !prev.settings.ultimateCutIn,
-                              },
-                            }));
-                          }}
-                          title="เปิด/ปิด คัตอินแถบข้างขนาดกะทัดรัด (0.85 วิ) เมื่อฮีโร่ใช้ท่าไม้ตายในสนามรบ"
-                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                            profile.settings.ultimateCutIn
-                              ? 'border-fuchsia-400/75 bg-fuchsia-500/20 text-fuchsia-100 shadow-[0_0_10px_rgba(217,70,239,0.3)]'
-                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <Clapperboard className="h-3 w-3 shrink-0" />
-                          <span>
-                            คัตอิน: {profile.settings.ultimateCutIn ? 'เปิด' : 'ปิด'}
-                          </span>
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              profile.settings.ultimateCutIn ? 'bg-fuchsia-400' : 'bg-slate-600'
-                            }`}
-                          />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleToggleAutoNextStage}
-                          title="เมื่อผ่านด่านเนื้อเรื่องหรือเรด จะไปด่านถัดไปอัตโนมัติใน 1.5 วินาที (หยุดเมื่อพ่ายแพ้)"
-                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                            profile.settings.autoNextStage
-                              ? 'border-emerald-400/75 bg-emerald-500/25 text-emerald-100 shadow-[0_0_10px_rgba(16,185,129,0.3)]'
-                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <SkipForward className="h-3 w-3 shrink-0" />
-                          <span>ด่านถัดไป</span>
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              profile.settings.autoNextStage ? 'bg-emerald-400' : 'bg-slate-600'
-                            }`}
-                          />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleToggleAutoRepeatStage}
-                          title="เล่นซ้ำด่านปัจจุบันอัตโนมัติ (หยุดอัตโนมัติเมื่อกุญแจหมดหรือพ่ายแพ้)"
-                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                            profile.settings.autoRepeatStage
-                              ? 'border-cyan-400/80 bg-cyan-500/25 text-cyan-100 shadow-[0_0_10px_rgba(34,211,238,0.32)]'
-                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <Repeat className="h-3 w-3 shrink-0" />
-                          <span>เล่นซ้ำ</span>
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              profile.settings.autoRepeatStage ? 'bg-cyan-400' : 'bg-slate-600'
-                            }`}
-                          />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={handleToggleActiveAfkMode}
-                          title="เปิด/ปิด โหมดฟาร์มสดเปิดจอค้าง (Screen Wake Lock + Auto Skill & Stage)"
-                          className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                            activeAfkMode
-                              ? 'border-amber-300/85 bg-amber-500/25 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                              : 'border-white/15 bg-slate-900/80 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          <Clock className="h-3 w-3 shrink-0" />
-                          <span>AFK: {activeAfkMode ? 'เปิด' : 'ปิด'}</span>
-                          <span
-                            className={`inline-block h-1.5 w-1.5 rounded-full ${
-                              activeAfkMode
-                                ? wakeLockStatus === 'active'
-                                  ? 'animate-pulse bg-emerald-400'
-                                  : 'bg-amber-300'
-                                : 'bg-slate-600'
-                            }`}
-                          />
-                        </button>
-
-                        {activeAfkMode && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              soundFX.playUiClick();
-                              setOledSlidePct(0);
-                              setOledDimmerOpen(true);
-                            }}
-                            title="เปิดจอดำประหยัดแบตเตอรี่ OLED ขณะฟาร์มต่อเนื่อง"
-                            className="flex items-center gap-1 rounded-full border border-indigo-400/75 bg-indigo-950/75 px-2 py-0.5 text-[10px] font-bold text-indigo-100 shadow-[0_0_10px_rgba(99,102,241,0.35)] hover:bg-indigo-900/80"
-                          >
-                            <Moon className="h-3 w-3 shrink-0" />
-                            <span>OLED</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Interactive Hero Ultimate + Active Skill Cards */}
-                    <div className="flex items-center justify-center gap-1.5 sm:gap-2">
-                      {profile.equippedSquad.slice(0, 5).map((heroId, slotIdx) => {
-                        const def = HEROES[heroId];
-                        const liveUnit = squadHud.find((h) => h.slotIndex === slotIdx);
-                        if (!def || !liveUnit) return null;
-                        const energyPct = Math.max(0, Math.min(100, Math.floor(liveUnit.energy)));
-                        const isDead = liveUnit.hp <= 0;
-                        const isUltReady = energyPct >= 100 && !isDead && !liveUnit.isStunned;
-                        const isActiveReady = liveUnit.activeSkillCooldown <= 0 && !isDead && !liveUnit.isStunned;
-                        const ultQueueIdx = skillQueueHud.findIndex(
-                          (q) => q.unitId === liveUnit.unitId && q.skillType === 'ULTIMATE'
-                        );
-                        const activeQueueIdx = skillQueueHud.findIndex(
-                          (q) => q.unitId === liveUnit.unitId && q.skillType === 'ACTIVE'
-                        );
-                        const elHex = ELEMENT_INFO[def.element].colorHex;
-                        const isFrontRow = liveUnit.formationRow === 'FRONT';
-
-                        return (
-                          <div
-                            key={`${heroId}-${slotIdx}`}
-                            className={`relative flex w-[62px] flex-col items-center gap-0.5 rounded-xl border p-1 transition-all sm:w-[74px] ${
-                              isDead
-                                ? 'border-slate-700/60 bg-slate-950/75 opacity-45 grayscale'
-                                : ultQueueIdx !== -1
-                                  ? 'border-amber-300 bg-gradient-to-b from-amber-500/35 via-slate-900/90 to-slate-950/95 ring-1 ring-amber-300'
-                                  : isUltReady
-                                    ? 'border-amber-300 bg-gradient-to-b from-amber-500/25 via-slate-900/90 to-slate-950/95 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
-                                    : 'border-white/15 bg-slate-900/85'
-                            }`}
-                          >
-                            {/* Formation Row Badge (Front +15% DEF / Back +20% ATK) */}
-                            <span
-                              title={isFrontRow ? 'แถวหน้า (+15% DEF · รับแทงค์)' : 'แถวหลัง (+20% ATK · ปลอดภัยจากตีประชิด)'}
-                              className={`pointer-events-none absolute -top-1.5 left-1/2 z-20 -translate-x-1/2 rounded px-1 font-mono text-[7.5px] font-black leading-tight ${
-                                isFrontRow
-                                  ? 'bg-sky-600/95 text-white'
-                                  : 'bg-rose-600/95 text-white'
-                              }`}
-                            >
-                              {isFrontRow ? 'หน้า' : 'หลัง'}
-                            </span>
-
-                            {/* Portrait + Ultimate Tap Area */}
-                            <button
-                              type="button"
-                              disabled={!isUltReady || ultQueueIdx !== -1}
-                              onClick={() => castUltimate(slotIdx)}
-                              title={`${def.nameThai} · อัลติเมท: ${def.ultimateNameThai} (${energyPct}%) [ปุ่ม ${slotIdx + 1}]`}
-                              className={`ui-spring-btn relative flex w-full flex-col items-center gap-0.5 ${
-                                isUltReady && ultQueueIdx === -1 ? 'cursor-pointer' : 'cursor-default'
-                              }`}
-                            >
-                              {/* Hotkey Badge */}
-                              <span className="pointer-events-none absolute top-0 left-0 z-20 rounded bg-slate-950/90 px-1 font-mono text-[8px] font-black text-slate-300">
-                                {slotIdx + 1}
-                              </span>
-
-                              {/* Element Orb */}
-                              <span className="pointer-events-none absolute top-0 right-0 z-20">
-                                <GlowingElementOrb element={def.element} size={12} />
-                              </span>
-
-                              {/* Pixel Sprite Preview */}
-                              <div className="relative flex h-8 w-10 items-center justify-center sm:h-9 sm:w-11">
-                                {isUltReady && (
-                                  <span
-                                    className="pointer-events-none absolute inset-0 animate-pulse rounded-lg opacity-50"
-                                    style={{ boxShadow: `inset 0 0 12px ${elHex}` }}
-                                  />
-                                )}
-                                <PixelHeroSprite
-                                  heroId={def.id}
-                                  size={isShortLandscape ? 30 : 34}
-                                  frameCol={SPRITE_COL.IDLE}
-                                  facing="right"
-                                />
-                              </div>
-
-                              {/* Linear Energy Gauge + Ready / Queued Label */}
-                              <div className="w-full space-y-0.5">
-                                <div className="h-1.5 w-full overflow-hidden rounded-full border border-white/10 bg-slate-950">
-                                  <div
-                                    className={`h-full transition-all duration-150 ${
-                                      isUltReady
-                                        ? 'bg-gradient-to-r from-amber-400 via-yellow-200 to-amber-300'
-                                        : 'bg-gradient-to-r from-sky-500 to-cyan-300'
-                                    }`}
-                                    style={{ width: `${energyPct}%` }}
-                                  />
-                                </div>
-                                <div
-                                  className={`text-center font-mono text-[8px] font-extrabold leading-none tabular-nums ${
-                                    isDead
-                                      ? 'text-slate-500'
-                                      : ultQueueIdx !== -1
-                                        ? 'text-amber-300'
-                                        : isUltReady
-                                          ? 'animate-pulse text-amber-200'
-                                          : 'text-sky-200'
-                                  }`}
-                                >
-                                  {isDead
-                                    ? 'ล้ม'
-                                    : ultQueueIdx !== -1
-                                      ? `คิว #${ultQueueIdx + 1}`
-                                      : isUltReady
-                                        ? 'ULT พร้อม!'
-                                        : `${energyPct}%`}
-                                </div>
-                              </div>
-                            </button>
-
-                            {/* Dedicated Active Skill (S2) Queue Button */}
-                            <button
-                              type="button"
-                              disabled={!isActiveReady || activeQueueIdx !== -1}
-                              onClick={() => castActiveSkill(slotIdx)}
-                              title={`สกิล 2: ${liveUnit.activeSkillNameThai}${
-                                liveUnit.activeSkillCooldown > 0
-                                  ? ` (คูลดาวน์ ${liveUnit.activeSkillCooldown} เทิร์น)`
-                                  : ' (พร้อมใส่คิวสกิล)'
-                              }`}
-                              className={`mt-0.5 w-full rounded-md border px-1 py-0.5 font-mono text-[8px] font-black leading-none transition-all ${
-                                isDead
-                                  ? 'cursor-not-allowed border-slate-800 bg-slate-950 text-slate-600'
-                                  : activeQueueIdx !== -1
-                                    ? 'border-cyan-300 bg-cyan-500/30 text-cyan-100'
-                                    : isActiveReady
-                                      ? 'cursor-pointer border-cyan-400/75 bg-cyan-500/20 text-cyan-100 hover:bg-cyan-400/30'
-                                      : 'cursor-default border-white/10 bg-slate-950/80 text-slate-400'
-                              }`}
-                            >
-                              {isDead
-                                ? '—'
-                                : activeQueueIdx !== -1
-                                  ? `S2 #${activeQueueIdx + 1}`
-                                  : isActiveReady
-                                    ? 'S2 พร้อม'
-                                    : `CD ${liveUnit.activeSkillCooldown}`}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundFX.playUiClick();
+                        setExtraBattleControlsOpen((v) => !v);
+                      }}
+                      className={`flex min-h-[30px] items-center justify-center gap-1 rounded-lg border px-1.5 text-[9.5px] font-bold transition ${
+                        extraBattleControlsOpen
+                          ? 'border-amber-300/70 bg-amber-500/20 text-amber-100'
+                          : 'border-white/15 bg-slate-900 text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      <span>ตัวเลือก</span>
+                    </button>
                   </div>
+
+                  {/* Expandable Secondary Battle Options (Cut-in, Auto-Next, Repeat, AFK, OLED) */}
+                  {extraBattleControlsOpen && (
+                    <div className="grid grid-cols-2 gap-1 border-t border-white/10 pt-1.5 text-[9.5px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundFX.playUiClick();
+                          setProfile((prev) => ({
+                            ...prev,
+                            settings: { ...prev.settings, ultimateCutIn: !prev.settings.ultimateCutIn },
+                          }));
+                        }}
+                        className={`flex items-center justify-center gap-1 rounded-lg border py-1 ${
+                          profile.settings.ultimateCutIn
+                            ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100'
+                            : 'border-white/15 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        <Clapperboard className="h-3 w-3 shrink-0" />
+                        <span>คัตอิน</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleAutoNextStage}
+                        className={`flex items-center justify-center gap-1 rounded-lg border py-1 ${
+                          profile.settings.autoNextStage
+                            ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-100'
+                            : 'border-white/15 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        <SkipForward className="h-3 w-3 shrink-0" />
+                        <span>ด่านถัดไป</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleAutoRepeatStage}
+                        className={`flex items-center justify-center gap-1 rounded-lg border py-1 ${
+                          profile.settings.autoRepeatStage
+                            ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
+                            : 'border-white/15 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        <Repeat className="h-3 w-3 shrink-0" />
+                        <span>เล่นซ้ำ</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleActiveAfkMode}
+                        className={`flex items-center justify-center gap-1 rounded-lg border py-1 ${
+                          activeAfkMode
+                            ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                            : 'border-white/15 bg-slate-900 text-slate-400'
+                        }`}
+                      >
+                        <Clock className="h-3 w-3 shrink-0" />
+                        <span>AFK</span>
+                      </button>
+
+                      {activeAfkMode && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundFX.playUiClick();
+                            setOledSlidePct(0);
+                            setOledDimmerOpen(true);
+                          }}
+                          className="col-span-2 flex items-center justify-center gap-1 rounded-lg border border-indigo-400/70 bg-indigo-950/75 py-1 text-indigo-100"
+                        >
+                          <Moon className="h-3 w-3 shrink-0" />
+                          <span>โหมดจอดำ OLED</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
-              ) : (
-                /* Collapsed Sleek Bottom Pill keeping Speed, Auto-Skill & Cut-In accessible while freeing ~100% battlefield view */
-                <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 rounded-full border border-white/20 bg-slate-950/88 px-2.5 py-1 shadow-[0_8px_24px_rgba(0,0,0,0.75)] backdrop-blur-md">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFX.playUiClick();
-                      setBottomSkillDockOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-[#E6C786]/50 bg-[#1B223C] px-2.5 py-0.5 text-[10px] font-extrabold text-[#FFF2CC] hover:border-[#E6C786]"
-                  >
-                    <ChevronUp className="h-3 w-3" />
-                    <span>▲ สกิล</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleBattleSpeed}
-                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-black transition-all ${
-                      profile.settings.speed >= 2
-                        ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
-                        : 'border-white/20 bg-slate-900/85 text-slate-200'
-                    }`}
-                  >
-                    <FastForward className="h-3 w-3 shrink-0" />
-                    <span>{profile.settings.speed >= 2 ? '2x' : '1x'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFX.playUiClick();
-                      setProfile((prev) => ({
-                        ...prev,
-                        settings: { ...prev.settings, autoBattle: !prev.settings.autoBattle },
-                      }));
-                    }}
-                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                      profile.settings.autoBattle
-                        ? 'border-emerald-400/70 bg-emerald-500/20 text-emerald-200'
-                        : 'border-amber-400/65 bg-amber-500/15 text-amber-200'
-                    }`}
-                  >
-                    <Bot className="h-3 w-3 shrink-0" />
-                    <span>สกิลอัตโนมัติ: {profile.settings.autoBattle ? 'เปิด' : 'ปิด'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundFX.playUiClick();
-                      setProfile((prev) => ({
-                        ...prev,
-                        settings: {
-                          ...prev.settings,
-                          ultimateCutIn: !prev.settings.ultimateCutIn,
-                        },
-                      }));
-                    }}
-                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold transition-all ${
-                      profile.settings.ultimateCutIn
-                        ? 'border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-100'
-                        : 'border-white/15 bg-slate-900/80 text-slate-400'
-                    }`}
-                  >
-                    <Clapperboard className="h-3 w-3 shrink-0" />
-                    <span>คัตอิน: {profile.settings.ultimateCutIn ? 'เปิด' : 'ปิด'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+              </>
+            );
+          })()}
 
           {/* Top-Center Direct-Sliced Dragon-Crest BOSS Lv.X HP Bar + Shield + Rage Gauge HUD (UI Kit Section 4) */}
           {bossHud && activeTab === 'Play' && (
@@ -7363,12 +8238,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                       )}
                     </div>
 
-                    {/* Boss Rage / Calamity Gauge (0–100%) + Active Debuffs */}
-                    <div className="mt-1.5 flex items-center gap-2">
+                    {/* Boss Rage / Calamity Gauge (0–100%) + Active Debuffs + Gimmick Indicators */}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
                       <span className="font-mono text-[10px] font-bold tracking-wide text-[#E6C786] whitespace-nowrap">
                         RAGE {bossHud.bossGauge}%
                       </span>
-                      <div className="h-1.5 flex-1 overflow-hidden rounded-full border border-[#E6C786]/35 bg-[#080912]">
+                      <div className="h-1.5 min-w-[70px] flex-1 overflow-hidden rounded-full border border-[#E6C786]/35 bg-[#080912]">
                         <div
                           className={`h-full transition-all duration-150 ${
                             bossHud.bossGauge >= 80
@@ -7384,6 +8259,26 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         </div>
                       )}
                     </div>
+                    {bossHud.indicators && bossHud.indicators.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {bossHud.indicators.map((ind) => (
+                          <span
+                            key={ind.id}
+                            className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold whitespace-nowrap ${
+                              ind.tone === 'danger'
+                                ? 'animate-pulse border-rose-400/75 bg-rose-950/80 text-rose-200'
+                                : ind.tone === 'warning'
+                                  ? 'border-amber-400/70 bg-amber-950/75 text-amber-200'
+                                  : ind.tone === 'vulnerable'
+                                    ? 'border-emerald-400/70 bg-emerald-950/75 text-emerald-200'
+                                    : 'border-sky-400/70 bg-sky-950/75 text-sky-200'
+                            }`}
+                          >
+                            {ind.labelThai}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -8116,14 +9011,152 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             </div>
           )}
 
+          {/* Boss Raid & Element Dungeon Victory Loot Modal */}
+          {pveVictoryModal && activeTab === 'Play' && (
+            <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#04060D]/82 p-3 backdrop-blur-xs">
+              <ChamferedModalFrame
+                className="flex max-h-[88dvh] w-full max-w-lg flex-col"
+                surfaceClassName="overflow-y-auto p-4"
+              >
+                <WingedVictoryBanner subtitle={pveVictoryModal.subtitleThai} />
+                <div className="mt-1 text-center font-display text-sm font-black text-[#FFF2CC]">
+                  {pveVictoryModal.titleThai}
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                  <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
+                    <div className="text-[10px] text-slate-300">ทอง</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-[#FFF2CC] tabular-nums">
+                      +{pveVictoryModal.gold.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
+                    <div className="text-[10px] text-slate-300">เพชร</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-sky-200 tabular-nums">
+                      +{pveVictoryModal.gems.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
+                    <div className="text-[10px] text-slate-300">หินตีบวก</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-amber-300 tabular-nums">
+                      +{pveVictoryModal.enhanceStones}
+                    </div>
+                  </div>
+                </div>
+
+                {(pveVictoryModal.elementalStoneCount ?? 0) > 0 && pveVictoryModal.elementalStoneElement && (
+                  <div className="mt-2 flex items-center justify-between rounded-lg border border-emerald-400/30 bg-emerald-950/35 px-3 py-1.5 text-xs font-bold text-emerald-200">
+                    <span>{ELEMENT_INFO[pveVictoryModal.elementalStoneElement].stoneNameThai}</span>
+                    <span className="font-mono tabular-nums">+{pveVictoryModal.elementalStoneCount}</span>
+                  </div>
+                )}
+
+                {pveVictoryModal.limitedTickets > 0 && (
+                  <div className="mt-2 flex items-center justify-between rounded-lg border border-fuchsia-400/40 bg-fuchsia-950/35 px-3 py-1.5 text-xs font-bold text-fuchsia-200">
+                    <span>ตั๋วอัญเชิญลิมิเต็ด</span>
+                    <span className="font-mono tabular-nums">+{pveVictoryModal.limitedTickets}</span>
+                  </div>
+                )}
+
+                {pveVictoryModal.droppedRpgEquipment.length > 0 && (
+                  <div className="mt-2.5 space-y-1.5 rounded-xl border border-sky-400/40 bg-slate-900/85 p-2.5">
+                    <div className="text-[10.5px] font-bold text-sky-200">
+                      อุปกรณ์ 6 ช่องที่ดรอป:
+                    </div>
+                    {pveVictoryModal.droppedRpgEquipment.map((eq) => (
+                      <div
+                        key={eq.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-950/85 px-2.5 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-bold text-white">
+                            [{eq.rarity}] {eq.nameThai}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {EQUIPMENT_SETS[eq.setId]?.nameThai ?? eq.setId} · {EQUIPMENT_SLOT_META[eq.slot]?.labelThai ?? eq.slot}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
+                  <ChamferButton
+                    variant="confirm"
+                    shimmer
+                    className="w-full"
+                    innerClassName="w-full min-h-[44px] py-2 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playConfirmChime();
+                      if (pveVictoryModal.mode === 'BossRaid' && pveVictoryModal.bossRaidId) {
+                        handleStartBossRaid(pveVictoryModal.bossRaidId, pveVictoryModal.difficulty);
+                      } else if (
+                        pveVictoryModal.mode === 'ElementDungeon' &&
+                        pveVictoryModal.elementDungeonElement
+                      ) {
+                        handleStartElementDungeon(
+                          pveVictoryModal.elementDungeonElement,
+                          pveVictoryModal.difficulty
+                        );
+                      }
+                    }}
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">ลุยอีกรอบ</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full min-h-[44px] py-2 px-2 text-[11px] text-amber-200"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setPveVictoryModal(null);
+                      setActiveTab('Heroes');
+                    }}
+                  >
+                    <span className="truncate">อัปเกรดทีม</span>
+                  </ChamferButton>
+                  <ChamferButton
+                    variant="cancel"
+                    className="w-full"
+                    innerClassName="w-full min-h-[44px] py-2 px-2 text-[11px]"
+                    onClick={() => {
+                      soundFX.playModalOpen();
+                      setPveVictoryModal(null);
+                      setActiveTab('Modes');
+                    }}
+                  >
+                    <Flag className="h-3.5 w-3.5 shrink-0 text-[#E6C786]" />
+                    <span className="truncate">เลือกโหมด</span>
+                  </ChamferButton>
+                </div>
+              </ChamferedModalFrame>
+            </div>
+          )}
+
           {/* Story Mode Victory / Defeat Summary + 1.5s Auto Banner */}
           {storyOutcomeModal && activeTab === 'Play' && (
             storyOutcomeModal.kind === 'victory' && storyOutcomeModal.autoCountdownKind ? (
               <div className="pointer-events-none absolute top-14 left-1/2 z-40 w-[min(92%,460px)] -translate-x-1/2">
                 <div className="pointer-events-auto rounded-2xl border border-amber-300/80 bg-[#0B1022]/92 px-4 py-3 text-center shadow-[0_0_32px_rgba(251,191,36,0.35)] backdrop-blur-md">
                   <WingedVictoryBanner
-                    subtitle={`ผ่านด่าน ${storyOutcomeModal.stageId} · ${storyOutcomeModal.chapterTitleThai}`}
+                    subtitle={`ผ่านด่าน ${storyOutcomeModal.stageId} (${DIFFICULTY_CONFIGS[storyOutcomeModal.difficulty].shortThai}) · ${storyOutcomeModal.chapterTitleThai}`}
                   />
+                  {storyOutcomeModal.starsEarned && (
+                    <div className="mt-1.5 flex items-center justify-center gap-1">
+                      {[1, 2, 3].map((idx) => (
+                        <Star
+                          key={idx}
+                          className={`h-4 w-4 ${
+                            idx <= (storyOutcomeModal.starsEarned ?? 0)
+                              ? 'fill-amber-400 text-amber-300'
+                              : 'text-slate-600'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] font-bold">
                     <span className="rounded-full border border-amber-400/35 bg-amber-950/55 px-2 py-0.5 text-amber-200">
                       +{storyOutcomeModal.gold.toLocaleString()} ทอง
@@ -8165,8 +9198,22 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   {storyOutcomeModal.kind === 'victory' ? (
                     <>
                       <WingedVictoryBanner
-                        subtitle={`ด่าน ${storyOutcomeModal.stageId} · ${storyOutcomeModal.chapterTitleThai}`}
+                        subtitle={`ด่าน ${storyOutcomeModal.stageId} (${DIFFICULTY_CONFIGS[storyOutcomeModal.difficulty].shortThai}) · ${storyOutcomeModal.chapterTitleThai}`}
                       />
+                      {storyOutcomeModal.starsEarned && (
+                        <div className="mt-2 flex items-center justify-center gap-1.5">
+                          {[1, 2, 3].map((idx) => (
+                            <Star
+                              key={idx}
+                              className={`h-5 w-5 ${
+                                idx <= (storyOutcomeModal.starsEarned ?? 0)
+                                  ? 'fill-amber-400 text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.75)]'
+                                  : 'text-slate-600'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      )}
                       <div className="mt-3 grid grid-cols-3 gap-1.5">
                         <div className="rounded-lg border border-[#E6C786]/30 bg-[#12172A] p-2">
                           <div className="flex items-center gap-1 text-[10px] text-slate-300">
@@ -8193,6 +9240,24 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           </div>
                         </div>
                       </div>
+                      {(storyOutcomeModal.limitedTickets ?? 0) > 0 && (
+                        <div className="mt-2 rounded-lg border border-fuchsia-400/40 bg-fuchsia-950/35 px-3 py-1 text-center text-xs font-bold text-fuchsia-200">
+                          โบนัสเคลียร์ครั้งแรก: ตั๋วอัญเชิญลิมิเต็ด +{storyOutcomeModal.limitedTickets}
+                        </div>
+                      )}
+                      {storyOutcomeModal.droppedRpgEquipment &&
+                        storyOutcomeModal.droppedRpgEquipment.length > 0 && (
+                          <div className="mt-2 space-y-1 rounded-lg border border-sky-400/40 bg-slate-900/85 px-2.5 py-2 text-xs">
+                            <div className="text-[10px] font-bold text-sky-200">
+                              อุปกรณ์ 6 ช่องที่ได้รับ:
+                            </div>
+                            {storyOutcomeModal.droppedRpgEquipment.map((eq) => (
+                              <div key={eq.id} className="truncate font-bold text-white">
+                                [{eq.rarity}] {eq.nameThai} ({EQUIPMENT_SETS[eq.setId]?.nameThai ?? eq.setId})
+                              </div>
+                            ))}
+                          </div>
+                        )}
                     </>
                   ) : (
                     <div className="text-center">
@@ -8247,7 +9312,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                           soundFX.playConfirmChime();
                           handleStartStoryStage(
                             storyOutcomeModal.nextChapter,
-                            storyOutcomeModal.nextStage
+                            storyOutcomeModal.nextStage,
+                            storyOutcomeModal.difficulty
                           );
                         }}
                       >
@@ -8282,7 +9348,8 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                         soundFX.playUiClick();
                         handleStartStoryStage(
                           storyOutcomeModal.chapter,
-                          storyOutcomeModal.stage
+                          storyOutcomeModal.stage,
+                          storyOutcomeModal.difficulty
                         );
                       }}
                     >
@@ -8364,7 +9431,23 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     innerClassName="w-full py-1.5 px-2 text-[11px]"
                     onClick={() => {
                       soundFX.playConfirmChime();
-                      if (defeatSummaryModal.mode === 'ElementalRaid' && defeatSummaryModal.raidElement) {
+                      if (defeatSummaryModal.mode === 'BossRaid' && defeatSummaryModal.bossRaidId) {
+                        handleStartBossRaid(
+                          defeatSummaryModal.bossRaidId,
+                          defeatSummaryModal.difficulty ?? 'Normal'
+                        );
+                      } else if (
+                        defeatSummaryModal.mode === 'ElementDungeon' &&
+                        defeatSummaryModal.elementDungeonElement
+                      ) {
+                        handleStartElementDungeon(
+                          defeatSummaryModal.elementDungeonElement,
+                          defeatSummaryModal.difficulty ?? 'Normal'
+                        );
+                      } else if (
+                        defeatSummaryModal.mode === 'ElementalRaid' &&
+                        defeatSummaryModal.raidElement
+                      ) {
                         handleStartElementalRaid(
                           defeatSummaryModal.raidElement,
                           defeatSummaryModal.wave
@@ -8546,6 +9629,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   </div>
                 )}
 
+                {sweepSummary.droppedRpgEquipment &&
+                  sweepSummary.droppedRpgEquipment.length > 0 && (
+                    <div className="mb-2 space-y-1 rounded-xl border border-sky-400/40 bg-slate-900/85 p-2 text-xs">
+                      <div className="text-[10px] font-bold text-sky-200">
+                        อุปกรณ์ 6 ช่องที่ดรอป ({sweepSummary.droppedRpgEquipment.length} ชิ้น):
+                      </div>
+                      {sweepSummary.droppedRpgEquipment.slice(0, 4).map((eq) => (
+                        <div key={eq.id} className="truncate font-bold text-white">
+                          [{eq.rarity}] {eq.nameThai} ({EQUIPMENT_SETS[eq.setId]?.nameThai ?? eq.setId})
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                 <div className="grid grid-cols-3 gap-1.5">
                   <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
                     <div className="flex items-center gap-1 text-[10px] text-slate-300">
@@ -8564,15 +9661,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                   </div>
                   <div className="rounded-lg border border-white/10 bg-[#12172A] px-2 py-1.5">
                     <div className="text-[10px] text-slate-300">
-                      {sweepSummary.elementalStones && sweepSummary.elementalStones > 0
-                        ? 'หินธาตุ/ตีบวก'
-                        : 'หินตีบวก'}
+                      {sweepSummary.gems && sweepSummary.gems > 0
+                        ? 'เพชร / หินตีบวก'
+                        : sweepSummary.elementalStones && sweepSummary.elementalStones > 0
+                          ? 'หินธาตุ/ตีบวก'
+                          : 'หินตีบวก'}
                     </div>
                     <div className="mt-0.5 font-mono text-xs font-bold text-amber-300 tabular-nums">
-                      +{sweepSummary.enhanceStones}
-                      {sweepSummary.elementalStones && sweepSummary.elementalStones > 0
-                        ? ` (+${sweepSummary.elementalStones})`
-                        : ''}
+                      {sweepSummary.gems && sweepSummary.gems > 0
+                        ? `+${sweepSummary.gems} / +${sweepSummary.enhanceStones}`
+                        : `+${sweepSummary.enhanceStones}${
+                            sweepSummary.elementalStones && sweepSummary.elementalStones > 0
+                              ? ` (+${sweepSummary.elementalStones})`
+                              : ''
+                          }`}
                     </div>
                   </div>
                 </div>
@@ -8585,7 +9687,21 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
                     innerClassName="w-full py-1.5 text-xs"
                     onClick={() => {
                       if (sweepSummary.kind === 'story' && sweepSummary.chapter && sweepSummary.stage) {
-                        handleSweepStoryStage(sweepSummary.chapter, sweepSummary.stage);
+                        handleSweepStoryStage(
+                          sweepSummary.chapter,
+                          sweepSummary.stage,
+                          sweepSummary.difficulty ?? 'Normal',
+                          sweepSummary.sweepCount ?? 1
+                        );
+                      } else if (
+                        sweepSummary.kind === 'elementDungeon' &&
+                        sweepSummary.elementalType
+                      ) {
+                        handleSweepElementDungeon(
+                          sweepSummary.elementalType,
+                          sweepSummary.difficulty ?? 'Normal',
+                          sweepSummary.sweepCount ?? 1
+                        );
                       } else if (sweepSummary.kind === 'lightEvo') {
                         const ok = handleSweepLightEvoDungeon();
                         if (!ok) setSweepSummary(null);
@@ -8711,8 +9827,12 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             currentStoryChapter={storyChapter}
             currentStoryStage={storyStage}
             currentInfiniteWave={currentInfiniteWave}
+            currentDifficulty={storyDifficulty}
+            currentBossRaidId={bossRaidId}
+            currentElementDungeonElement={elementDungeonEl}
             onAutoEquipBestTeam={handleAutoEquipBestTeam}
             onAutoEquipBestGear={handleAutoEquipBestGear}
+            onOpenHeroDetail={(id) => setHeroDetailHeroId(id)}
             onToggleHeroInSquad={handleToggleHeroInSquad}
             onRerollTrait={handleRerollTrait}
             onUpgradeHeroStar={handleUpgradeHeroStar}
@@ -8735,6 +9855,9 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onSweepStoryStage={handleSweepStoryStage}
             onSweepLightEvoDungeon={handleSweepLightEvoDungeon}
             onSweepGearDungeon={handleSweepGearDungeon}
+            onStartBossRaid={handleStartBossRaid}
+            onStartElementDungeon={handleStartElementDungeon}
+            onSweepElementDungeon={handleSweepElementDungeon}
             onBuyEvoKey={handleBuyEvoKey}
             onEvolveHero={handleEvolveHero}
             onResetSave={handleResetSave}
@@ -8782,6 +9905,20 @@ export const PlayableGame: React.FC<PlayableGameProps> = ({
             onClaimCollectionHero={handleClaimCollectionHero}
             onClaimAllCollection={handleClaimAllCollection}
           />
+
+          {/* Phase 3 Unified Mobile-First Hero Detail Modal (5-Slot Skills + 6-Slot Equipment + Base+Equip Stats) */}
+          {heroDetailHeroId && (
+            <HeroDetailModal
+              profile={profile}
+              heroId={heroDetailHeroId}
+              onClose={() => setHeroDetailHeroId(null)}
+              onUpgradeHeroSkill={handleUpgradeHeroSkill}
+              onEquipRpgEquipment={handleEquipRpgEquipment}
+              onUnequipRpgEquipment={handleUnequipRpgEquipment}
+              onUpgradeRpgEquipment={handleUpgradeRpgEquipment}
+              onForgeRpgEquipment={handleForgeRpgEquipment}
+            />
+          )}
         </main>
 
         {/* Collapsible Floating Right Squad Drawer (Landscape Mode ONLY): Slides cleanly off-screen to free 100% battlefield width */}

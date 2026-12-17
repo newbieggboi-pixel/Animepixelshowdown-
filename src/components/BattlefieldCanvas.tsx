@@ -1440,6 +1440,33 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             }
           }
 
+          // Phase 4 Boss Mechanic visual telegraphs (Dragon Charging & Ancient King Phase 2)
+          if (!isDead && unit.isBoss && !unit.isWorldBoss) {
+            const t = unit.idlePhase;
+            const bossY = sy - (ultScale - 1) * unit.spriteDrawSize * 0.32 * scale;
+            if (unit.isBossCharging) {
+              const chargeR = (30 + Math.sin(t * 9) * 5) * scale;
+              vfxAddGfx.beginPath().circle(sx, bossY, chargeR).stroke({
+                color: 0xf97316,
+                width: Math.max(2, 2.4 * scale),
+                alpha: 0.78,
+              });
+              vfxAddGfx.beginPath().ellipse(sx, footY, 34 * scale, 8 * scale).fill({
+                color: 0xf97316,
+                alpha: 0.22 + Math.sin(t * 8) * 0.08,
+              });
+            }
+            if (unit.bossPhase === 2) {
+              const p2R = (28 + Math.sin(t * 6) * 4) * scale;
+              vfxAddGfx.beginPath().circle(sx, bossY, p2R).fill({ color: 0xd946ef, alpha: 0.16 });
+              vfxAddGfx.beginPath().ellipse(sx, footY, 34 * scale, 8 * scale).stroke({
+                color: 0xe879f9,
+                width: Math.max(1.8, 2 * scale),
+                alpha: 0.65,
+              });
+            }
+          }
+
           // Get or create GPU UnitVisual
           let uv = unitVisuals.get(unit.unitId);
           if (!uv) {
@@ -1567,7 +1594,11 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             const breathShiftY = (1 - breathScaleY) * targetH * 0.5;
             uv.sprite.position.set(Math.round(sx + spriteOffsetX), Math.round(drawY + spriteOffsetY + breathShiftY));
             uv.sprite.alpha = isDead ? 0.28 : 1;
-            uv.sprite.tint = unit.isEnemy && !unit.isElementalRaidBoss && !unit.isWorldBoss ? 0xd8b4fe : 0xffffff;
+            uv.sprite.tint = unit.bossTintOverrideHex
+              ? hexToNum(unit.bossTintOverrideHex)
+              : unit.isBoss || unit.isElementalRaidBoss || unit.isWorldBoss || !unit.isEnemy
+                ? 0xffffff
+                : 0xd8b4fe;
             uv.sprite.filters = unit.hitFlashTimer > 0 ? [whiteFlashFilter] : null;
           } else {
             uv.sprite.visible = false;
@@ -1636,7 +1667,9 @@ export const BattlefieldCanvas: React.FC<BattlefieldCanvasProps> = ({
             return badgeH + 3;
           };
 
-          if (unit.isElementalRaidBoss) {
+          const usesTopBossBar =
+            unit.isElementalRaidBoss || (unit.isBoss && unit.spriteDrawSize >= 70 && !unit.isWorldBoss);
+          if (usesTopBossBar) {
             uv.hpGfx.clear();
             uv.elemSprite.visible = false;
             uv.nameText.visible = false;

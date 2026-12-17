@@ -19,13 +19,60 @@ import {
 import type {
   CharacterData,
   CharacterSkillKit,
+  HeroSkillLevels,
   PassiveDefinition,
+  RpgClass,
   RpgElement,
   RpgRole,
   SkillDefinition,
   SkillTargetType,
   StatusEffectApplication,
 } from './types';
+
+export const MAX_SKILL_LEVEL = 10;
+
+export const DEFAULT_HERO_SKILL_LEVELS: HeroSkillLevels = {
+  basic: 1,
+  active1: 1,
+  active2: 1,
+  ultimate: 1,
+  passive: 1,
+};
+
+export function normalizeHeroSkillLevels(raw?: Partial<HeroSkillLevels> | null): HeroSkillLevels {
+  const clamp = (v: unknown) => {
+    const n = Math.floor(Number(v) || 1);
+    return Math.max(1, Math.min(MAX_SKILL_LEVEL, n));
+  };
+  return {
+    basic: clamp(raw?.basic),
+    active1: clamp(raw?.active1),
+    active2: clamp(raw?.active2),
+    ultimate: clamp(raw?.ultimate),
+    passive: clamp(raw?.passive),
+  };
+}
+
+/** Upgrade cost in Gold & Enhancement Stones to advance a skill from currentLevel -> currentLevel + 1 */
+export function getSkillUpgradeCost(currentLevel: number): { gold: number; stones: number } {
+  const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.floor(currentLevel)));
+  return {
+    gold: Math.floor(250 * Math.pow(1.45, lv - 1)),
+    stones: lv >= 3 ? Math.floor((lv - 1) * 1.5) : 0,
+  };
+}
+
+/** Each skill level above Lv.1 scales damage multiplier by +8% */
+export function getSkillEffectiveMultiplier(baseMultiplier: number, skillLevel = 1): number {
+  const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.floor(skillLevel)));
+  return Number((baseMultiplier * (1 + (lv - 1) * 0.08)).toFixed(3));
+}
+
+/** Each skill level above Lv.1 scales heal ratio by +6% */
+export function getSkillEffectiveHealRatio(baseHealRatio: number, skillLevel = 1): number {
+  const lv = Math.max(1, Math.min(MAX_SKILL_LEVEL, Math.floor(skillLevel)));
+  return Number((baseHealRatio * (1 + (lv - 1) * 0.06)).toFixed(3));
+}
 
 function mapLegacyRoleToRpgRole(hero: HeroDefinition): RpgRole {
   if (hero.role === 'tank') return 'Tank';
@@ -51,6 +98,16 @@ function mapLegacyRoleToRpgRole(hero: HeroDefinition): RpgRole {
   return hero.rarity === 'UR' || hero.rarity === 'SECRET' || hero.rarity === 'SSR' ? 'Main DPS' : 'Sub DPS';
 }
 
+function mapHeroToRpgClass(hero: HeroDefinition, rpgRole: RpgRole): RpgClass {
+  if (hero.role === 'tank' || rpgRole === 'Tank') return 'Defender';
+  if (hero.role === 'assassin') return 'Assassin';
+  if (hero.role === 'marksman') return 'Ranger';
+  if (hero.role === 'support' || rpgRole === 'Healer' || rpgRole === 'Support') return 'Support';
+  if (rpgRole === 'Debuffer') return 'Debuffer';
+  if (hero.role === 'caster') return 'Mage';
+  return 'Warrior';
+}
+
 const LIGHTNING_HERO_IDS = new Set<string>([
   'GodspeedAssassin',
   'ShadowAvenger',
@@ -73,10 +130,19 @@ function mapUltTargetType(hero: HeroDefinition): SkillTargetType {
   return 'SINGLE_ENEMY';
 }
 
+interface SignatureSkillKitInput {
+  basicAttack: SkillDefinition;
+  activeSkill: SkillDefinition;
+  activeSkill2?: SkillDefinition;
+  ultimate: SkillDefinition;
+  passive: PassiveDefinition;
+}
+
 interface HeroKitOverride {
   element?: RpgElement;
   role?: RpgRole;
-  skills: CharacterSkillKit;
+  rpgClass?: RpgClass;
+  skills: SignatureSkillKitInput;
 }
 
 const SIGNATURE_HERO_OVERRIDES: Record<string, HeroKitOverride> = {
@@ -1148,10 +1214,459 @@ const SIGNATURE_HERO_OVERRIDES: Record<string, HeroKitOverride> = {
   },
 };
 
+/** Handcrafted Active Skill 2 definitions for all 16 signature heroes (complementary team synergy) */
+const SIGNATURE_ACTIVE_SKILL_2: Record<string, SkillDefinition> = {
+  GokuUI: {
+    id: 'goku_ui_active2',
+    name: 'Autonomous Aura Burst',
+    nameThai: 'ออร่าอัตนิยมปะทุ',
+    descriptionThai: 'ปลดปล่อยออร่าสีเงินใส่ศัตรูทั้งหมด เพิ่ม ATK_UP +22% และ SPD_UP +18% ให้ตนเอง 2 เทิร์น',
+    scalingStat: 'ATK',
+    multiplier: 1.68,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 4,
+    energyGain: 32,
+    defIgnore: 0.15,
+    statusEffects: [
+      { type: 'ATK_UP', duration: 2, value: 0.22, chance: 1.0, applyTo: 'SELF' },
+      { type: 'SPD_UP', duration: 2, value: 0.18, stacks: 1, chance: 1.0, applyTo: 'SELF' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'SHOCK',
+      bonusDamagePct: 0.3,
+      labelThai: 'อัตนิยมช็อต +30%',
+    },
+  },
+  LelouchViBritannia: {
+    id: 'lelouch_active2',
+    name: 'Checkmate Command',
+    nameThai: 'คำสั่งรุกฆาตทั้งกระดาน',
+    descriptionThai: 'สั่งการทีมทั้งหมดรับ ATK_UP +22% และ CRIT_UP +18% พร้อมลดเกราะศัตรู (DEF_DOWN -20%)',
+    scalingStat: 'ATK',
+    multiplier: 1.35,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 4,
+    energyGain: 32,
+    statusEffects: [
+      { type: 'ATK_UP', duration: 2, value: 0.22, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'CRIT_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'DEF_DOWN', duration: 2, value: 0.2, chance: 0.9, applyTo: 'TARGET' },
+    ],
+  },
+  Fenghuang: {
+    id: 'fenghuang_active2',
+    name: 'Crimson Feather Tempest',
+    nameThai: 'พายุขนนกหงส์เพลิง',
+    descriptionThai: 'สาดพายุขนนกเพลิงใส่ศัตรูทั้งหมด เผาไหม้ BURN 2 เทิร์น และทำดาเมจเพิ่ม +35% หากศัตรูติด BURN',
+    scalingStat: 'ATK',
+    multiplier: 1.82,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 30,
+    statusEffects: [
+      { type: 'BURN', duration: 2, value: 0.45, stacks: 1, chance: 1.0, applyTo: 'TARGET' },
+      { type: 'ATK_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'SELF' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'BURN',
+      bonusDamagePct: 0.35,
+      labelThai: 'เพลิงหงส์เผาซ้ำ +35%',
+    },
+  },
+  GodspeedAssassin: {
+    id: 'killua_active2',
+    name: 'Whirlwind Volt Dash',
+    nameThai: 'สายฟ้าก้าวพริบตา',
+    descriptionThai: 'พุ่งฟาดสายฟ้าทะลวงศัตรูเดี่ยว เร่ง SPD_UP +22% ให้ทั้งทีม และเพิ่มโอกาสติด STUN หากเป้าหมายติด SHOCK',
+    scalingStat: 'ATK',
+    multiplier: 1.75,
+    targetType: 'SINGLE_ENEMY',
+    cooldown: 3,
+    energyGain: 30,
+    statusEffects: [
+      { type: 'SHOCK', duration: 2, value: 0.42, stacks: 1, chance: 1.0, applyTo: 'TARGET' },
+      { type: 'SPD_UP', duration: 2, value: 0.22, stacks: 1, chance: 1.0, applyTo: 'ALL_ALLIES' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'SHOCK',
+      bonusDamagePct: 0.35,
+      bonusStatus: { type: 'STUN', duration: 1, value: 1, chance: 0.5, applyTo: 'TARGET' },
+      labelThai: 'สายฟ้าช็อตสตั๊น +35%',
+    },
+  },
+  ShadowAvenger: {
+    id: 'sasuke_active2',
+    name: 'Amaterasu Black Flame',
+    nameThai: 'เปลวเพลิงทมิฬอามาเทราสึ',
+    descriptionThai: 'เผาผลาญเป้าหมายด้วยไฟทมิฬ (BURN) และทำลายเกราะ (DEF_DOWN -25%) 2 เทิร์น',
+    scalingStat: 'ATK',
+    multiplier: 1.85,
+    targetType: 'SINGLE_ENEMY',
+    cooldown: 3,
+    energyGain: 30,
+    defIgnore: 0.2,
+    statusEffects: [
+      { type: 'BURN', duration: 3, value: 0.48, stacks: 1, chance: 1.0, applyTo: 'TARGET' },
+      { type: 'DEF_DOWN', duration: 2, value: 0.25, chance: 1.0, applyTo: 'TARGET' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'SHOCK',
+      bonusDamagePct: 0.3,
+      labelThai: 'เพลิงสายฟ้า +30%',
+    },
+  },
+  ShadowMonarch: {
+    id: 'jinwoo_active2',
+    name: 'Monarch Domain Arise',
+    nameThai: 'อาณาเขตจักรพรรดิเงา',
+    descriptionThai: 'ปลุกกองทัพเงาเพิ่ม ATK_UP +22% ให้ทั้งทีม และลดเกราะศัตรูทั้งหมด (DEF_DOWN -22%)',
+    scalingStat: 'ATK',
+    multiplier: 1.72,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 4,
+    energyGain: 32,
+    statusEffects: [
+      { type: 'ATK_UP', duration: 2, value: 0.22, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'DEF_DOWN', duration: 2, value: 0.22, chance: 1.0, applyTo: 'TARGET' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'DEF_DOWN',
+      bonusDamagePct: 0.3,
+      labelThai: 'เงาขยี้เกราะแตก +30%',
+    },
+  },
+  BlindfoldedSorcerer: {
+    id: 'gojo_active2',
+    name: 'Cursed Technique Red',
+    nameThai: 'อาคมหมุนทวนสีแดง',
+    descriptionThai: 'ซัดแรงผลักสีแดงใส่ศัตรูทั้งหมด สร้างโล่มุเก็น (SHIELD 16% HP) และลด ATK ศัตรู',
+    scalingStat: 'ATK',
+    multiplier: 1.78,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 30,
+    defIgnore: 0.2,
+    statusEffects: [
+      { type: 'SHIELD', duration: 2, value: 0.16, chance: 1.0, applyTo: 'SELF' },
+      { type: 'ATK_DOWN', duration: 2, value: 0.22, chance: 0.9, applyTo: 'TARGET' },
+    ],
+  },
+  CurseKingSukuna: {
+    id: 'sukuna_active2',
+    name: 'Divine Flame Fuga',
+    nameThai: 'ศรเพลิงต้องสาปฟูกะ',
+    descriptionThai: 'ยิงศรเพลิงทำลายล้างเผาไหม้ศัตรู (BURN 2 สแตก) และทะลุเกราะเพิ่มเมื่อศัตรูติด DEF_DOWN',
+    scalingStat: 'ATK',
+    multiplier: 1.92,
+    targetType: 'SINGLE_ENEMY',
+    cooldown: 3,
+    energyGain: 30,
+    defIgnore: 0.22,
+    statusEffects: [
+      { type: 'BURN', duration: 2, value: 0.46, stacks: 2, chance: 1.0, applyTo: 'TARGET' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'DEF_DOWN',
+      bonusDamagePct: 0.35,
+      labelThai: 'เพลิงคำสาป +35%',
+    },
+  },
+  SlimeMonarch: {
+    id: 'rimuru_active2',
+    name: 'Raphael Tactical Shield',
+    nameThai: 'เกราะวิเคราะห์ราฟาเอล',
+    descriptionThai: 'สร้างโล่ให้ทั้งทีม (SHIELD 15% HP) ฮีล 12% HP และเพิ่ม SPD_UP +16% 2 เทิร์น',
+    scalingStat: 'HP',
+    multiplier: 1.0,
+    targetType: 'ALL_ALLIES',
+    cooldown: 3,
+    energyGain: 30,
+    healRatio: 0.12,
+    statusEffects: [
+      { type: 'SHIELD', duration: 2, value: 0.15, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'SPD_UP', duration: 2, value: 0.16, stacks: 1, chance: 1.0, applyTo: 'ALL_ALLIES' },
+    ],
+  },
+  AstraeaGoddess: {
+    id: 'astraea_active2',
+    name: 'Starlight Aegis',
+    nameThai: 'เกราะดาราพิทักษ์',
+    descriptionThai: 'มอบโล่แสงดารา (SHIELD 16% HP) และเพิ่ม ATK_UP +18% ให้ทั้งทีม 2 เทิร์น',
+    scalingStat: 'HP',
+    multiplier: 1.0,
+    targetType: 'ALL_ALLIES',
+    cooldown: 3,
+    energyGain: 30,
+    healRatio: 0.12,
+    statusEffects: [
+      { type: 'SHIELD', duration: 2, value: 0.16, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'ATK_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'ALL_ALLIES' },
+    ],
+  },
+  LinYuexin: {
+    id: 'lin_active2',
+    name: 'Moonlit Sword Lotus',
+    nameThai: 'บัวกระบี่จันทร์กระจ่าง',
+    descriptionThai: 'รำกระบี่ใส่ศัตรูทั้งหมด เพิ่ม CRIT_UP +22% ให้ทั้งทีม และลดเกราะศัตรู (DEF_DOWN -18%)',
+    scalingStat: 'ATK',
+    multiplier: 1.65,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 30,
+    statusEffects: [
+      { type: 'CRIT_UP', duration: 2, value: 0.22, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'DEF_DOWN', duration: 2, value: 0.18, chance: 0.85, applyTo: 'TARGET' },
+    ],
+  },
+  GokuGod: {
+    id: 'goku_god_active2',
+    name: 'God Ki Surge',
+    nameThai: 'ปะทุพลังคิเทพเจ้า',
+    descriptionThai: 'ฟาดคลื่นคิเทพเจ้าเผาไหม้ศัตรูทั้งหมด และเพิ่ม ATK_UP +20% + CRIT_UP +18% ให้ตนเอง',
+    scalingStat: 'ATK',
+    multiplier: 1.7,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 30,
+    statusEffects: [
+      { type: 'BURN', duration: 2, value: 0.4, stacks: 1, chance: 0.9, applyTo: 'TARGET' },
+      { type: 'ATK_UP', duration: 2, value: 0.2, chance: 1.0, applyTo: 'SELF' },
+      { type: 'CRIT_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'SELF' },
+    ],
+  },
+  AureliaEmpress: {
+    id: 'aurelia_active2',
+    name: 'Imperial Golden Decree',
+    nameThai: 'ราชโองการจักรพรรดินี',
+    descriptionThai: 'ปลุกขวัญทั้งทีมด้วย ATK_UP +24% และ DEF_UP +18% พร้อมโล่ทองคำ',
+    scalingStat: 'HP',
+    multiplier: 1.0,
+    targetType: 'ALL_ALLIES',
+    cooldown: 3,
+    energyGain: 30,
+    statusEffects: [
+      { type: 'ATK_UP', duration: 2, value: 0.24, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'DEF_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'SHIELD', duration: 2, value: 0.12, chance: 1.0, applyTo: 'ALL_ALLIES' },
+    ],
+  },
+  FlameHashira: {
+    id: 'rengoku_active2',
+    name: 'Flame Breathing: Blooming Undulation',
+    nameThai: 'ปราณเพลิงกระบวนท่าที่ 4',
+    descriptionThai: 'ฟันวนเพลิงปกป้องทั้งทีม มอบ ATK_UP +18% และเผาไหม้ศัตรูทั้งหมด (BURN)',
+    scalingStat: 'ATK',
+    multiplier: 1.65,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 30,
+    statusEffects: [
+      { type: 'BURN', duration: 2, value: 0.42, stacks: 1, chance: 1.0, applyTo: 'TARGET' },
+      { type: 'ATK_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'ALL_ALLIES' },
+    ],
+    synergyCondition: {
+      subject: 'TARGET',
+      requiredStatus: 'BURN',
+      bonusDamagePct: 0.3,
+      labelThai: 'หัวใจเพลิง +30%',
+    },
+  },
+  IgnisGeneral: {
+    id: 'ignisgen_active2',
+    name: 'Magma Provocation Slam',
+    nameThai: 'กระแทกแมกมายั่วยุ',
+    descriptionThai: 'ทุบพื้นแมกมาตามค่า DEF ลด ATK ศัตรูทั้งหมด (ATK_DOWN -22%) และเผาไหม้ (BURN)',
+    scalingStat: 'DEF',
+    multiplier: 1.6,
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 28,
+    statusEffects: [
+      { type: 'ATK_DOWN', duration: 2, value: 0.22, chance: 1.0, applyTo: 'TARGET' },
+      { type: 'BURN', duration: 2, value: 0.34, stacks: 1, chance: 0.9, applyTo: 'TARGET' },
+    ],
+  },
+  ElenaSaintess: {
+    id: 'elena_active2',
+    name: 'Halo of Radiance',
+    nameThai: 'วงแหวนแสงศักดิ์สิทธิ์',
+    descriptionThai: 'มอบโล่ศักดิ์สิทธิ์ (SHIELD 16% HP) และเพิ่ม CRIT_UP +16% + SPD_UP +14% ให้ทั้งทีม',
+    scalingStat: 'HP',
+    multiplier: 1.0,
+    targetType: 'ALL_ALLIES',
+    cooldown: 3,
+    energyGain: 30,
+    healRatio: 0.11,
+    statusEffects: [
+      { type: 'SHIELD', duration: 2, value: 0.16, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'CRIT_UP', duration: 2, value: 0.16, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      { type: 'SPD_UP', duration: 2, value: 0.14, stacks: 1, chance: 1.0, applyTo: 'ALL_ALLIES' },
+    ],
+  },
+};
+
+function buildComplementaryActiveSkill2(
+  idPrefix: string,
+  rpgElement: RpgElement,
+  rpgRole: RpgRole,
+  rpgClass: RpgClass,
+  rarity: RarityType
+): SkillDefinition {
+  const rarityBonus =
+    rarity === 'SECRET' ? 0.35 : rarity === 'UR' ? 0.25 : rarity === 'SSR' ? 0.15 : rarity === 'SR' ? 0.08 : 0;
+
+  if (rpgClass === 'Defender' || rpgRole === 'Tank') {
+    return {
+      id: `${idPrefix}_active2`,
+      name: `${idPrefix} Bastion Taunt`,
+      nameThai: 'แรงกระแทกพิทักษ์ทัพ',
+      descriptionThai: 'โจมตีหมู่ตามค่า DEF ลดพลังโจมตีศัตรู (ATK_DOWN -20%) และเสริมโล่ให้ทั้งทีม',
+      scalingStat: 'DEF',
+      multiplier: Number((1.42 + rarityBonus).toFixed(2)),
+      targetType: 'ALL_ENEMIES',
+      cooldown: 4,
+      energyGain: 28,
+      statusEffects: [
+        { type: 'ATK_DOWN', duration: 2, value: 0.2, chance: 0.9, applyTo: 'TARGET' },
+        { type: 'SHIELD', duration: 2, value: 0.12, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      ],
+    };
+  }
+
+  if (rpgRole === 'Healer' || rpgClass === 'Support') {
+    return {
+      id: `${idPrefix}_active2`,
+      name: `${idPrefix} Tactical Blessing`,
+      nameThai: 'พรเสริมกำลังรบ',
+      descriptionThai: 'ฟื้นฟู 11% HP พร้อมมอบ CRIT_UP +16% และ SPD_UP +14% ให้เพื่อนร่วมทีมทั้งหมด 2 เทิร์น',
+      scalingStat: 'HP',
+      multiplier: 1.0,
+      targetType: 'ALL_ALLIES',
+      cooldown: 4,
+      energyGain: 30,
+      healRatio: 0.11,
+      statusEffects: [
+        { type: 'CRIT_UP', duration: 2, value: 0.16, chance: 1.0, applyTo: 'ALL_ALLIES' },
+        { type: 'SPD_UP', duration: 2, value: 0.14, stacks: 1, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      ],
+    };
+  }
+
+  if (rpgClass === 'Debuffer' || rpgRole === 'Debuffer') {
+    return {
+      id: `${idPrefix}_active2`,
+      name: `${idPrefix} Disruption Pulse`,
+      nameThai: 'คลื่นรบกวนสมดุล',
+      descriptionThai: 'ยิงคลื่นกดดันศัตรูทั้งหมด มีโอกาสสตั๊น (STUN) และเพิ่มพลังโจมตีให้ทั้งทีม',
+      scalingStat: 'ATK',
+      multiplier: Number((1.38 + rarityBonus).toFixed(2)),
+      targetType: 'ALL_ENEMIES',
+      cooldown: 4,
+      energyGain: 28,
+      statusEffects: [
+        { type: 'STUN', duration: 1, value: 1, chance: 0.35, applyTo: 'TARGET' },
+        { type: 'ATK_UP', duration: 2, value: 0.16, chance: 1.0, applyTo: 'ALL_ALLIES' },
+      ],
+    };
+  }
+
+  if (rpgClass === 'Assassin') {
+    return {
+      id: `${idPrefix}_active2`,
+      name: `${idPrefix} Shadow Ambush`,
+      nameThai: 'ลอบสังหารจุดตาย',
+      descriptionThai: 'พุ่งแทงทะลุเกราะ 20% เพิ่ม CRIT_UP +22% และ SPD_UP +16% ให้ตนเอง',
+      scalingStat: 'ATK',
+      multiplier: Number((1.72 + rarityBonus).toFixed(2)),
+      targetType: 'SINGLE_ENEMY',
+      cooldown: 3,
+      energyGain: 28,
+      defIgnore: 0.2,
+      statusEffects: [
+        { type: 'CRIT_UP', duration: 2, value: 0.22, chance: 1.0, applyTo: 'SELF' },
+        { type: 'SPD_UP', duration: 2, value: 0.16, stacks: 1, chance: 1.0, applyTo: 'SELF' },
+      ],
+      synergyCondition: {
+        subject: 'TARGET',
+        requiredStatus: rpgElement === 'Lightning' ? 'SHOCK' : 'DEF_DOWN',
+        bonusDamagePct: 0.3,
+        labelThai: 'สังหารจุดตาย +30%',
+      },
+    };
+  }
+
+  if (rpgClass === 'Ranger') {
+    return {
+      id: `${idPrefix}_active2`,
+      name: `${idPrefix} Piercing Volley`,
+      nameThai: 'ห่าศรเจาะเกราะ',
+      descriptionThai: 'ยิงศรต่อเนื่องใส่ศัตรูทั้งหมด ลดเกราะเป้าหมาย (DEF_DOWN -18%) และเพิ่ม SPD_UP ตนเอง',
+      scalingStat: 'ATK',
+      multiplier: Number((1.52 + rarityBonus).toFixed(2)),
+      targetType: 'ALL_ENEMIES',
+      cooldown: 3,
+      energyGain: 28,
+      statusEffects: [
+        { type: 'DEF_DOWN', duration: 2, value: 0.18, chance: 0.85, applyTo: 'TARGET' },
+        { type: 'SPD_UP', duration: 2, value: 0.14, stacks: 1, chance: 1.0, applyTo: 'SELF' },
+      ],
+    };
+  }
+
+  if (rpgClass === 'Mage') {
+    const dotType = rpgElement === 'Fire' ? 'BURN' : rpgElement === 'Lightning' ? 'SHOCK' : 'DEF_DOWN';
+    return {
+      id: `${idPrefix}_active2`,
+      name: `${idPrefix} Arcane Resonance`,
+      nameThai: 'วงเวทสะท้อนธาตุ',
+      descriptionThai: `ร่ายเวทหมู่ธาตุ ${rpgElement} สร้างสถานะ ${dotType} และเสริม ATK_UP +18% ตนเอง`,
+      scalingStat: 'ATK',
+      multiplier: Number((1.55 + rarityBonus).toFixed(2)),
+      targetType: 'ALL_ENEMIES',
+      cooldown: 3,
+      energyGain: 30,
+      statusEffects: [
+        { type: dotType, duration: 2, value: dotType === 'DEF_DOWN' ? 0.2 : 0.38, stacks: 1, chance: 0.9, applyTo: 'TARGET' },
+        { type: 'ATK_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'SELF' },
+      ],
+      synergyCondition: {
+        subject: 'TARGET',
+        requiredStatus: dotType,
+        bonusDamagePct: 0.28,
+        labelThai: 'เวทประสานธาตุ +28%',
+      },
+    };
+  }
+
+  // Warrior default Active Skill 2
+  return {
+    id: `${idPrefix}_active2`,
+    name: `${idPrefix} Valor Cleave`,
+    nameThai: 'ฟาดฟันปลุกใจ',
+    descriptionThai: 'ฟันกวาดศัตรูทั้งหมด เสริม ATK_UP +18% และ DEF_UP +15% ให้ตนเอง 2 เทิร์น',
+    scalingStat: 'ATK',
+    multiplier: Number((1.56 + rarityBonus).toFixed(2)),
+    targetType: 'ALL_ENEMIES',
+    cooldown: 3,
+    energyGain: 28,
+    statusEffects: [
+      { type: 'ATK_UP', duration: 2, value: 0.18, chance: 1.0, applyTo: 'SELF' },
+      { type: 'DEF_UP', duration: 2, value: 0.15, chance: 1.0, applyTo: 'SELF' },
+    ],
+  };
+}
+
 function buildDefaultHeroSkillKit(
   hero: HeroDefinition,
   rpgElement: RpgElement,
-  rpgRole: RpgRole
+  rpgRole: RpgRole,
+  rpgClass: RpgClass
 ): CharacterSkillKit {
   const idPrefix = hero.id.toLowerCase();
   const isTank = rpgRole === 'Tank';
@@ -1400,14 +1915,43 @@ function buildDefaultHeroSkillKit(
     };
   }
 
-  return { basicAttack, activeSkill, ultimate, passive };
+  const activeSkill2 = buildComplementaryActiveSkill2(
+    idPrefix,
+    rpgElement,
+    rpgRole,
+    rpgClass,
+    hero.rarity
+  );
+
+  return {
+    basicAttack,
+    activeSkill1: activeSkill,
+    activeSkill,
+    activeSkill2,
+    ultimate,
+    passive,
+  };
 }
 
 function migrateHeroToCharacterData(hero: HeroDefinition): CharacterData {
   const override = SIGNATURE_HERO_OVERRIDES[hero.id];
   const element = override?.element ?? mapLegacyElementToRpgElement(hero.id, hero.element);
   const role = override?.role ?? mapLegacyRoleToRpgRole(hero);
-  const skills = override?.skills ?? buildDefaultHeroSkillKit(hero, element, role);
+  const rpgClass = override?.rpgClass ?? mapHeroToRpgClass(hero, role);
+
+  const skills: CharacterSkillKit = override?.skills
+    ? {
+        basicAttack: override.skills.basicAttack,
+        activeSkill1: override.skills.activeSkill,
+        activeSkill: override.skills.activeSkill,
+        activeSkill2:
+          override.skills.activeSkill2 ??
+          SIGNATURE_ACTIVE_SKILL_2[hero.id] ??
+          buildComplementaryActiveSkill2(hero.id.toLowerCase(), element, role, rpgClass, hero.rarity),
+        ultimate: override.skills.ultimate,
+        passive: override.skills.passive,
+      }
+    : buildDefaultHeroSkillKit(hero, element, role, rpgClass);
 
   return {
     id: hero.id,
@@ -1416,6 +1960,7 @@ function migrateHeroToCharacterData(hero: HeroDefinition): CharacterData {
     rarity: hero.rarity,
     element,
     role,
+    rpgClass,
     isEnemy: false,
     isBoss: false,
     stats: {
@@ -1464,6 +2009,7 @@ export interface EnemyCharacterFactoryParams {
   critDmg: number;
   ultimateNameThai?: string;
   ultimateMultiplier?: number;
+  bossMechanics?: import('./types').BossMechanicSpec[];
 }
 
 /** Build a standardized CharacterData instance for any enemy, raid boss, story boss, or World Boss */
@@ -1483,6 +2029,43 @@ export function buildEnemyCharacterData(params: EnemyCharacterFactoryParams): Ch
 
   const ultMult = params.ultimateMultiplier ?? (params.isBoss ? 2.1 : 1.35);
 
+  const enemyActive1: SkillDefinition = {
+    id: `${params.id}_active`,
+    name: 'Enemy Signature Skill',
+    nameThai: params.isBoss ? 'สกิลธาตุบอส' : 'โจมตีหนัก',
+    descriptionThai: 'ปล่อยพลังธาตุและสร้างสถานะผิดปกติใส่ฝ่ายฮีโร่',
+    scalingStat: 'ATK',
+    multiplier: params.isBoss ? 1.45 : 1.25,
+    targetType: params.isBoss ? 'ALL_ENEMIES' : 'SINGLE_ENEMY',
+    cooldown: params.isBoss ? 3 : 4,
+    energyGain: 26,
+    statusEffects: [elemStatus],
+  };
+
+  const enemyActive2: SkillDefinition = {
+    id: `${params.id}_active2`,
+    name: 'Enemy Rally Assault',
+    nameThai: params.isBoss ? 'คลื่นกดดันจอมบอส' : 'คำรามเสริมพลัง',
+    descriptionThai: 'เพิ่มพลังโจมตีให้ตนเองและโจมตีฝ่ายฮีโร่',
+    scalingStat: 'ATK',
+    multiplier: params.isBoss ? 1.55 : 1.15,
+    targetType: params.isBoss ? 'ALL_ENEMIES' : 'SINGLE_ENEMY',
+    cooldown: params.isBoss ? 4 : 5,
+    energyGain: 24,
+    statusEffects: [{ type: 'ATK_UP', duration: 2, value: 0.14, chance: 0.85, applyTo: 'SELF' }],
+  };
+
+  const enemyClass: RpgClass =
+    role === 'Tank'
+      ? 'Defender'
+      : role === 'Healer' || role === 'Support'
+        ? 'Support'
+        : role === 'Debuffer'
+          ? 'Debuffer'
+          : params.attackType === 'Ranged'
+            ? 'Mage'
+            : 'Warrior';
+
   return {
     id: params.id,
     name: params.id,
@@ -1490,6 +2073,7 @@ export function buildEnemyCharacterData(params: EnemyCharacterFactoryParams): Ch
     rarity: params.rarity,
     element: rpgElement,
     role,
+    rpgClass: enemyClass,
     isEnemy: true,
     isBoss: Boolean(params.isBoss),
     stats: {
@@ -1512,18 +2096,9 @@ export function buildEnemyCharacterData(params: EnemyCharacterFactoryParams): Ch
         energyGain: 22,
         statusEffects: params.isBoss ? [{ ...elemStatus, chance: 0.35 }] : [],
       },
-      activeSkill: {
-        id: `${params.id}_active`,
-        name: 'Enemy Signature Skill',
-        nameThai: params.isBoss ? 'สกิลธาตุบอส' : 'โจมตีหนัก',
-        descriptionThai: 'ปล่อยพลังธาตุและสร้างสถานะผิดปกติใส่ฝ่ายฮีโร่',
-        scalingStat: 'ATK',
-        multiplier: params.isBoss ? 1.45 : 1.25,
-        targetType: params.isBoss ? 'ALL_ENEMIES' : 'SINGLE_ENEMY',
-        cooldown: params.isBoss ? 3 : 4,
-        energyGain: 26,
-        statusEffects: [elemStatus],
-      },
+      activeSkill1: enemyActive1,
+      activeSkill: enemyActive1,
+      activeSkill2: enemyActive2,
       ultimate: {
         id: `${params.id}_ult`,
         name: 'Enemy Calamity Ultimate',
@@ -1560,6 +2135,7 @@ export function buildEnemyCharacterData(params: EnemyCharacterFactoryParams): Ch
     accentHex: params.accentHex,
     secondaryHex: params.accentHex,
     legacyElement: params.element,
+    bossMechanics: params.bossMechanics,
   };
 }
 
@@ -1633,6 +2209,162 @@ export const ENEMY_CHARACTER_DATA: Record<string, CharacterData> = (() => {
       ultimateNameThai: raid.skill3.nameThai,
       ultimateMultiplier: 2.35,
     });
+  });
+
+  // Phase 4: 5 Distinct Boss Raid Encounters with Data-Driven Mechanics
+  map.raid_boss_dragon = buildEnemyCharacterData({
+    id: 'raid_boss_dragon',
+    nameThai: 'มังกรเพลิงพิโรธ อิ๊กนิส',
+    rarity: 'UR',
+    element: 'Fire',
+    role: 'Main DPS',
+    isBoss: true,
+    spriteRow: 14,
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    accentHex: '#F97316',
+    hp: 9800,
+    atk: 410,
+    def: 110,
+    spd: 102,
+    critRate: 0.18,
+    critDmg: 1.7,
+    ultimateNameThai: 'มังกรพิโรธ: ลมหายใจอัคคี',
+    ultimateMultiplier: 2.45,
+    bossMechanics: [
+      {
+        id: 'DRAGON_CHARGE_BREATH',
+        nameThai: 'ชาร์จลมหายใจมังกร',
+        summaryThai: 'ชาร์จพลังล่วงหน้า 1 เทิร์น แล้วปล่อยไฟ AoE + เผาไหม้ BURN รุนแรงทั้งทีม',
+        counterTipThai: 'เตรียมโล่ SHIELD หรือเก็บฮีลไว้ใช้ในเทิร์นถัดไปทันทีที่ขึ้นเตือน',
+        threshold: 1,
+        accentHex: '#F97316',
+      },
+    ],
+  });
+
+  map.raid_boss_golem = buildEnemyCharacterData({
+    id: 'raid_boss_golem',
+    nameThai: 'โกเลมศิลาอมตะ ไททัน',
+    rarity: 'UR',
+    element: 'Wind',
+    role: 'Tank',
+    isBoss: true,
+    spriteRow: 13,
+    attackType: 'Melee',
+    projectileStyle: 'None',
+    accentHex: '#F59E0B',
+    hp: 12400,
+    atk: 365,
+    def: 165,
+    spd: 86,
+    critRate: 0.14,
+    critDmg: 1.6,
+    ultimateNameThai: 'พสุธาถล่มปฐพี',
+    ultimateMultiplier: 2.15,
+    bossMechanics: [
+      {
+        id: 'GOLEM_STONE_ARMOR',
+        nameThai: 'เกราะศิลา (-65% DMG)',
+        summaryThai: 'ลดดาเมจที่ได้รับ 65% ตลอดเวลา จนกว่าจะติดดีบัฟ DEF_DOWN (เกราะแตก +25% DMG)',
+        counterTipThai: 'ใช้สกิลลดเกราะ DEF_DOWN เพื่อทำลายเกราะศิลา',
+        threshold: 0.65,
+        accentHex: '#D97706',
+      },
+    ],
+  });
+
+  map.raid_boss_phantom = buildEnemyCharacterData({
+    id: 'raid_boss_phantom',
+    nameThai: 'ภูตเงาลวงตา น็อกทิส',
+    rarity: 'UR',
+    element: 'Dark',
+    role: 'Sub DPS',
+    isBoss: true,
+    spriteRow: 3,
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    accentHex: '#A855F7',
+    hp: 10800,
+    atk: 455,
+    def: 120,
+    spd: 118,
+    critRate: 0.24,
+    critDmg: 1.75,
+    ultimateNameThai: 'คมมีดมายาราตรี',
+    ultimateMultiplier: 2.25,
+    bossMechanics: [
+      {
+        id: 'PHANTOM_EVASION',
+        nameThai: 'เงาหลบหลีก (หลบโจมตีเดี่ยว)',
+        summaryThai: 'มีโอกาสหลบ 40% หรือลดดาเมจ 45% ต่อสกิลเป้าหมายเดี่ยว · แพ้ทางสกิล AoE และ SHOCK (+35% DMG)',
+        counterTipThai: 'เน้นสกิลโจมตีหมู่ (ALL_ENEMIES) หรือแปะสถานะ SHOCK',
+        threshold: 0.4,
+        accentHex: '#A855F7',
+      },
+    ],
+  });
+
+  map.raid_boss_ancient_king = buildEnemyCharacterData({
+    id: 'raid_boss_ancient_king',
+    nameThai: 'ราชันย์โบราณ เซราฟิม',
+    rarity: 'SECRET',
+    element: 'Light',
+    role: 'Main DPS',
+    isBoss: true,
+    spriteRow: 10,
+    attackType: 'Ranged',
+    projectileStyle: 'LightningBolt',
+    accentHex: '#FACC15',
+    hp: 14500,
+    atk: 495,
+    def: 145,
+    spd: 112,
+    critRate: 0.22,
+    critDmg: 1.8,
+    ultimateNameThai: 'พระอาญาแห่งราชันย์นิรันดร์',
+    ultimateMultiplier: 2.55,
+    bossMechanics: [
+      {
+        id: 'ANCIENT_KING_PHASE_SHIFT',
+        nameThai: 'ราชันย์คลั่ง (เปลี่ยนเฟส <50% HP)',
+        summaryThai: 'เมื่อ HP ต่ำกว่า 50% ล้างดีบัฟทั้งหมด บัฟ ATK+SPD และปล่อยท่าหมู่มหาประลัย',
+        counterTipThai: 'เร่งปิดฉากหรือเตรียมดีบัฟ/โล่ชุดใหม่หลังบอสเข้าเฟส 2',
+        threshold: 0.5,
+        accentHex: '#E879F9',
+      },
+    ],
+  });
+
+  map.raid_boss_void_beast = buildEnemyCharacterData({
+    id: 'raid_boss_void_beast',
+    nameThai: 'อสูรมิติสุญญตา ออบลิเวียน',
+    rarity: 'SECRET',
+    element: 'Water',
+    role: 'Debuffer',
+    isBoss: true,
+    spriteRow: 7,
+    attackType: 'Ranged',
+    projectileStyle: 'EnergyOrb',
+    accentHex: '#EC4899',
+    hp: 16800,
+    atk: 520,
+    def: 155,
+    spd: 114,
+    critRate: 0.22,
+    critDmg: 1.85,
+    ultimateNameThai: 'กลืนกินห้วงอเวจี (Void Cataclysm)',
+    ultimateMultiplier: 2.5,
+    bossMechanics: [
+      {
+        id: 'VOID_BEAST_CORRUPTION',
+        nameThai: 'อสูรสุญญตา (สะสมดีบัฟ DoT)',
+        summaryThai: 'โจมตีแปะ BURN, ATK_DOWN และ STUN ต่อเนื่อง กดดันแนวหน้าและจังหวะเทิร์น',
+        counterTipThai: 'พกฮีลเลอร์/ตัวล้างดีบัฟ หรือเร่งเบิร์สดาเมจด้วยคริติคอล',
+        threshold: 0.35,
+        accentHex: '#EC4899',
+      },
+    ],
   });
 
   map.world_boss_colossus = buildEnemyCharacterData({
